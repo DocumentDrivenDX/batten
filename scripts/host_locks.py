@@ -6,12 +6,10 @@ development lock, and writes `<profile>.json` and its hash-checked install file
 file, or the decision record differs from what is committed.
 
 The host's start check (`batten.hosting.databricks._lock.differences`) compares
-names and versions only; `pip` and `setuptools` are tooling entries that may be
-absent. Wheel hashes are checked only when the install file is installed, where
-every line carries a hash, so pip runs with hash checking. That leaves open a
-distribution already installed at the locked version, which pip does not hash, and
-a same-version distribution placed by other means with no `direct_url.json`
-(ADR-023, decision 5).
+names and versions, and the digest of each installed RECORD with the `records`
+read from the locked wheels on PyPI; `pip` and `setuptools` are tooling entries
+that may be absent. A profile's `seeded` digests add the RECORD of a tooling
+distribution its runtime installs changed (ADR-024, decision 4).
 """
 
 from __future__ import annotations
@@ -31,7 +29,7 @@ from typing import Any
 
 from packaging.tags import Tag, compatible_tags, cpython_tags, mac_platforms
 from packaging.utils import parse_wheel_filename
-from wheel_tops import annotate
+from wheel_records import annotate
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCKS = ROOT / "packages/batten-local/src/batten/hosting/locks"
@@ -71,11 +69,20 @@ class Profile:
     extras: tuple[str, ...]
     picks: tuple[tuple[str, str], ...]
     targets: dict[str, str]
+    seeded: tuple[tuple[str, str], ...] = ()
 
 
 PROFILES = {
     "databricks-apps": Profile(
-        ("lakebase", "serving"), (("authoring", "umf-access"),), LINUX
+        ("lakebase", "serving"),
+        (("authoring", "umf-access"),),
+        LINUX,
+        (
+            (
+                "pip",
+                "sha256:a4facfe5ccfe447eb3d111dfda112da1fde132e712ef9837cd661177b2b9c380",
+            ),
+        ),
     ),
     "local": Profile(("authoring",), (), {**MACOS, **LINUX}),
 }
@@ -286,6 +293,10 @@ def resolve(name: str, profile: Profile, decision: str = DECISION) -> dict[str, 
         }
     lock = merge(name, profile, compiled, development_wheels(), decision)
     annotate(lock, OWN)
+    seeded = dict(profile.seeded)
+    for entry in lock["distributions"]:
+        if entry["name"] in seeded:
+            entry["records"] = sorted({*entry["records"], seeded[entry["name"]]})
     return lock
 
 
@@ -347,6 +358,7 @@ def problems(
 
 
 def main() -> None:
+    sys.path.append(str(ROOT / OWN["novirhyza-batten-local"] / "src"))
     parser = argparse.ArgumentParser()
     parser.add_argument("command", choices=("write", "check", "requirements"))
     parser.add_argument("profile", nargs="?")

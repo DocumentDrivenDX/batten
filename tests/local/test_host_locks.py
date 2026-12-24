@@ -24,14 +24,14 @@ LOCK: dict[str, Any] = {
             "version": "1.0",
             "targets": ["linux-x86_64-py3.11", "darwin-arm64-py3.11"],
             "hashes": ["sha256:aa"],
-            "top": ["alpha"],
+            "records": [],
         },
         {
             "name": "beta",
             "version": "2.0",
             "targets": ["linux-x86_64-py3.11"],
             "hashes": ["sha256:bb", "sha256:cc"],
-            "top": ["beta.py"],
+            "records": [],
         },
     ],
 }

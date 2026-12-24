@@ -1,13 +1,18 @@
 from __future__ import annotations
 
+import base64
+import csv
+import hashlib
 import json
+import os
 import platform
 import re
 import sys
 import sysconfig
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from importlib.metadata import Distribution, distributions
+from importlib.metadata import Distribution, FileHash, PackagePath, distributions
 from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
@@ -27,6 +32,7 @@ class Installed:
     archives: Mapping[str, str] = field(default_factory=dict)
     layouts: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     owners: Mapping[str, frozenset[str]] = field(default_factory=dict)
+    records: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -77,9 +83,22 @@ def read(profile: str) -> bytes:
     return (LOCKS / f"{profile}.json").read_bytes()
 
 
-def modules(dist: Distribution) -> set[str]:
+def listed(dist: Distribution) -> list[PackagePath] | None:
+    text = dist.read_text("RECORD")
+    if text is None:
+        return None
+    files = []
+    for path, digest, *_ in csv.reader(text.splitlines()):
+        file = PackagePath(path)
+        file.hash = FileHash(digest) if digest else None
+        file.dist = dist
+        files.append(file)
+    return files
+
+
+def modules(files: list[PackagePath]) -> set[str]:
     names: set[str] = set()
-    for file in dist.files or ():
+    for file in files:
         top = file.parts[0]
         if len(file.parts) == 1 and file.suffix == ".pth":
             continue
@@ -95,9 +114,10 @@ def modules(dist: Distribution) -> set[str]:
 def shadowed(name: str, dist: Distribution) -> list[str]:
     home = Path(str(dist.locate_file(""))).resolve()
     found: list[str] = []
-    if dist.files is None:
+    files = listed(dist)
+    if files is None:
         return [f"{name} has no RECORD, so its modules cannot be checked"]
-    for module in sorted(modules(dist)):
+    for module in sorted(modules(files)):
         try:
             spec = find_spec(module)
         except (ImportError, ValueError) as error:
@@ -142,14 +162,78 @@ def path_problems() -> list[str]:
     ]
 
 
-def unowned(owned: set[tuple[Path, str]]) -> list[str]:
-    return [
+PIP_WRITTEN = {"RECORD", "INSTALLER", "REQUESTED", "direct_url.json"}
+
+
+def compiled(path: str) -> bool:
+    return path.endswith(".pyc") and "__pycache__" in path.split("/")
+
+
+def manifest(entries: Iterable[tuple[str, str]]) -> str:
+    """The digest of a wheel's files: what pip writes itself (the bytecode, the scripts,
+    `RECORD`, `INSTALLER`, `REQUESTED`, `direct_url.json`) is left out on both sides."""
+    kept = sorted(
+        f"{path},{digest}"
+        for path, digest in entries
+        if not compiled(path)
+        and not path.startswith("../")
+        and not (
+            path.split("/")[0].endswith(".dist-info")
+            and path.split("/")[-1] in PIP_WRITTEN | {"RECORD.jws", "RECORD.p7s"}
+        )
+    )
+    return f"sha256:{hashlib.sha256(chr(10).join(kept).encode()).hexdigest()}"
+
+
+def file_digest(path: Path) -> str | None:
+    try:
+        digest = hashlib.sha256(path.read_bytes()).digest()
+    except OSError:
+        return None
+    return "sha256=" + base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
+
+
+def verified(name: str, files: list[PackagePath], home: Path) -> list[str]:
+    problems = []
+    paths = {str(file) for file in files}
+    for file in files:
+        path = str(file)
+        if compiled(path):
+            parts = path.split("/")
+            source = "/".join([*parts[:-2], parts[-1].split(".", 1)[0] + ".py"])
+            if source not in paths:
+                problems.append(f"{path} of {name} is bytecode without its source")
+    hashed = [
+        (file, f"{file.hash.mode}={file.hash.value}") for file in files if file.hash
+    ]
+    with ThreadPoolExecutor() as pool:
+        digests = pool.map(lambda pair: file_digest(home / pair[0]), hashed)
+        for (file, expected), digest in zip(hashed, digests, strict=True):
+            if digest != expected:
+                problems.append(f"{file} of {name} differs from its RECORD")
+    return problems
+
+
+def unowned(owned: set[tuple[Path, str]], listed: set[Path]) -> list[str]:
+    found = [
         f"{entry.name} in {home} belongs to no installed distribution"
         for home in site_dirs()
         if home.is_dir()
         for entry in sorted(home.iterdir())
         if entry.name != "__pycache__" and (home, entry.name) not in owned
     ]
+    for home in site_dirs():
+        for folder, _, files in os.walk(home):
+            for item in sorted(files):
+                path = Path(folder, item).resolve()
+                top = path.relative_to(home).parts[0]
+                if (
+                    path not in listed
+                    and not item.endswith(".pyc")
+                    and (home, top) in owned
+                ):
+                    found.append(f"{path} is listed in no distribution's RECORD")
+    return found
 
 
 def archive_sha256(raw: str) -> str | None:
@@ -176,9 +260,9 @@ def scripts_dir() -> Path:
     return Path(sysconfig.get_paths()["scripts"]).resolve()
 
 
-def layout(dist: Distribution, home: Path, scripts: Path) -> tuple[str, ...]:
+def layout(files: list[PackagePath], home: Path, scripts: Path) -> tuple[str, ...]:
     paths = []
-    for file in dist.files or ():
+    for file in files:
         where = (home / file).resolve()
         if where.is_relative_to(home):
             paths.append(where.relative_to(home).as_posix())
@@ -202,10 +286,13 @@ def installed() -> Installed:
         )
     problems.extend(path_problems())
     owned: set[tuple[Path, str]] = set()
+    files: dict[Path, str] = {}
+    records: dict[str, str] = {}
     scripts = scripts_dir()
     for dist in distributions():
         home = Path(str(dist.locate_file(""))).resolve()
-        owned.update((home, file.parts[0]) for file in dist.files or ())
+        entries = listed(dist) or []
+        owned.update((home, file.parts[0]) for file in entries)
         name = dist.metadata["Name"]
         if not name:
             continue
@@ -214,7 +301,18 @@ def installed() -> Installed:
             problems.append(f"{key} is installed twice ({found[key]}, {dist.version})")
             continue
         found[key] = dist.version
-        layouts[key] = layout(dist, home, scripts)
+        for file in entries:
+            where = (home / file).resolve()
+            if where in files:
+                both = " and ".join(sorted({files[where], key}))
+                problems.append(f"{file} belongs to {both}")
+            files[where] = key
+        records[key] = manifest(
+            (str(file), f"{file.hash.mode}={file.hash.value}" if file.hash else "")
+            for file in entries
+        )
+        problems.extend(verified(key, entries, home))
+        layouts[key] = layout(entries, home, scripts)
         for top in {path.split("/", 1)[0] for path in layouts[key]}:
             owners.setdefault(top, set()).add(key)
         url = dist.read_text("direct_url.json")
@@ -223,7 +321,7 @@ def installed() -> Installed:
             if (sha256 := archive_sha256(url)) is not None:
                 archives[key] = sha256
         problems.extend(shadowed(key, dist))
-    problems.extend(unowned(owned))
+    problems.extend(unowned(owned, set(files)))
     return Installed(
         target(),
         found,
@@ -232,6 +330,7 @@ def installed() -> Installed:
         archives,
         layouts,
         {top: frozenset(names) for top, names in owners.items()},
+        records,
     )
 
 
@@ -260,9 +359,8 @@ STARTUP = {"sitecustomize", "usercustomize"}
 
 @dataclass(frozen=True)
 class Names:
-    tops: frozenset[str]
-    stems: bool
-    group: frozenset[str] | None
+    package: str
+    group: frozenset[str]
     scripts: bool
 
 
@@ -271,15 +369,14 @@ def own_entry(name: str, path: str, names: Names) -> bool:
     if first.endswith(".dist-info"):
         return canonical(first.removesuffix(".dist-info").rsplit("-", 1)[0]) == name
     if first == "__pycache__":
-        return rest.split(".", 1)[0] in {top.split(".", 1)[0] for top in names.tops}
-    if first in names.tops:
-        return True
-    return names.stems and not rest and first.split(".", 1)[0] in names.tops
+        return rest.split(".", 1)[0] == names.package
+    return first == names.package or (
+        not rest and first.split(".", 1)[0] == names.package
+    )
 
 
 def foreign(name: str, found: Installed, names: Names) -> list[str]:
     problems: set[str] = set()
-    listed = ", ".join(sorted(names.tops)) or "none"
     for path in found.layouts.get(name, ()):
         top = path.split("/", 1)[0]
         if path.startswith(SCRIPTS) and names.scripts:
@@ -288,13 +385,14 @@ def foreign(name: str, found: Installed, names: Names) -> list[str]:
             problems.add(
                 f"{name} installs {path.split('/', 1)[1]} outside site-packages"
             )
-        elif path.endswith(".pth") and path not in names.tops:
+        elif path.endswith(".pth"):
             problems.add(f"{name} installs the path file {path}")
         elif not own_entry(name, path, names):
-            problems.add(f"{name} installs {top} outside its own names ({listed})")
+            problems.add(
+                f"{name} installs {top} outside its own package {names.package}"
+            )
         elif (
-            names.group is not None
-            and top != "__pycache__"
+            top != "__pycache__"
             and not top.endswith(".dist-info")
             and (others := found.owners.get(top, frozenset()) - names.group)
         ):
@@ -316,15 +414,15 @@ def declared(
             or found.archives.get(wheel.name) != wheel.sha256
         )
     ]
-    names = {
-        entry["name"]: Names(frozenset(entry.get("top", ())), False, None, True)
+    problems += [
+        f"{entry['name']} differs from its locked wheel"
         for entry in lock["distributions"]
-    }
-    names |= dict.fromkeys(own, Names(frozenset({OWN_PACKAGE}), True, own, True))
+        if entry["name"] in found.records
+        and found.records[entry["name"]] not in entry["records"]
+    ]
+    names = dict.fromkeys(own, Names(OWN_PACKAGE, own, True))
     names |= {
-        wheel.name: Names(
-            frozenset({module_name(wheel.name)}), True, frozenset({wheel.name}), False
-        )
+        wheel.name: Names(module_name(wheel.name), frozenset({wheel.name}), False)
         for wheel in wheels
         if wheel.name not in own
     }

@@ -1,11 +1,14 @@
+import base64
+import copy
 import hashlib
 import importlib
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
-import wheel_tops
+import wheel_records
 from batten.hosting.databricks import _deployment, _lock
 from prepare_databricks_app import prepare
 from test_databricks_jobs_deployment import build, identities
@@ -15,6 +18,7 @@ APP = _lock.Wheel("example-app", "1.0", "a" * 64)
 BATTEN = _lock.Wheel("novirhyza-batten", "0.2.0", "b" * 64)
 LOCAL = _lock.Wheel("novirhyza-batten-local", "0.2.0", "c" * 64)
 DECLARED = (BATTEN, LOCAL, APP)
+NAMESPACE = {"nsa": {"ns/a.py": "A = 1\n"}, "nsb": {"ns/b.py": "B = 1\n"}}
 
 
 class Site:
@@ -23,10 +27,18 @@ class Site:
         self.scripts = root / "bin"
         self.home.mkdir()
         self.scripts.mkdir()
+        self.lock: dict[str, Any] = copy.deepcopy(LOCK)
 
     def add(
-        self, name: str, version: str, files: dict[str, str], sha256: str | None = None
-    ) -> None:
+        self,
+        name: str,
+        version: str,
+        files: dict[str, str],
+        sha256: str | None = None,
+        record: dict[str, str] | None = None,
+    ) -> str:
+        """Writes the files and an installed RECORD, whose hashes are those of `record`
+        where given, and returns that RECORD."""
         info = f"{name.replace('-', '_')}-{version}.dist-info"
         listed = {
             **files,
@@ -38,12 +50,33 @@ class Site:
                 "archive_info": {"hashes": {"sha256": sha256}},
             }
             listed[f"{info}/direct_url.json"] = json.dumps(url)
+        lines = []
         for path, text in listed.items():
             target = (self.home / path).resolve()
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(text)
-        record = [f"{path},," for path in [*listed, f"{info}/RECORD"]]
-        (self.home / info / "RECORD").write_text("\n".join(record) + "\n")
+            claimed = (record or {}).get(path, text)
+            digest = hashlib.sha256(claimed.encode()).digest()
+            encoded = base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
+            lines.append(f"{path},sha256={encoded},{len(claimed)}")
+        lines.append(f"{info}/RECORD,,")
+        text = "\n".join(lines) + "\n"
+        (self.home / info / "RECORD").write_text(text)
+        return text
+
+    def locked(self, name: str, version: str, files: dict[str, str]) -> None:
+        record = self.add(name, version, files)
+        entry = {
+            "name": name,
+            "version": version,
+            "targets": [LINUX],
+            "hashes": [],
+            "records": [wheel_records.record_digest(record)],
+        }
+        self.lock["distributions"] = [
+            *(e for e in self.lock["distributions"] if e["name"] != name),
+            entry,
+        ]
 
 
 @pytest.fixture
@@ -57,8 +90,8 @@ def site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Site:
     monkeypatch.setattr(_lock, "target", lambda: LINUX)
     monkeypatch.setattr(sys, "path", [str(home)])
     importlib.invalidate_caches()
-    place.add("alpha", "1.0", {"alpha/__init__.py": "", "alpha/core.py": ""})
-    place.add("beta", "2.0", {"beta.py": ""})
+    place.locked("alpha", "1.0", {"alpha/__init__.py": "", "alpha/core.py": "X = 1\n"})
+    place.locked("beta", "2.0", {"beta.py": ""})
     place.add("novirhyza-batten", "0.2.0", {"batten/runtime.py": ""}, "b" * 64)
     place.add(
         "novirhyza-batten-local",
@@ -74,18 +107,18 @@ def application(site: Site, extra: dict[str, str] | None = None) -> None:
     site.add("example-app", "1.0", files, "a" * 64)
 
 
-def refused(wheels: tuple[_lock.Wheel, ...] = DECLARED) -> list[str]:
-    return _lock.differences(LOCK, _lock.installed(), wheels)
+def refused(site: Site, wheels: tuple[_lock.Wheel, ...] = DECLARED) -> list[str]:
+    return _lock.differences(site.lock, _lock.installed(), wheels)
 
 
 def test_the_declared_wheels_are_admitted_beside_the_lock(site: Site) -> None:
     application(site)
-    assert refused() == []
+    assert refused(site) == []
 
 
 def test_an_application_wheel_without_a_declaration_is_refused(site: Site) -> None:
     application(site)
-    assert refused((BATTEN, LOCAL)) == [
+    assert refused(site, (BATTEN, LOCAL)) == [
         "example-app 1.0 (locked absent)",
         "example-app installed from a file that is not declared",
     ]
@@ -95,10 +128,10 @@ def test_a_wheel_with_another_hash_or_version_is_refused(site: Site) -> None:
     application(site)
     other = _lock.Wheel("example-app", "1.0", "d" * 64)
     moved = _lock.Wheel("novirhyza-batten", "0.1.0", "b" * 64)
-    assert refused((BATTEN, LOCAL, other)) == [
+    assert refused(site, (BATTEN, LOCAL, other)) == [
         "example-app was not installed from the declared wheel"
     ]
-    assert refused((moved, LOCAL, APP)) == [
+    assert refused(site, (moved, LOCAL, APP)) == [
         "novirhyza-batten was not installed from the declared wheel"
     ]
 
@@ -107,30 +140,31 @@ def test_a_vendored_top_level_module_in_the_application_wheel_is_refused(
     site: Site,
 ) -> None:
     application(site, {"six.py": ""})
-    assert refused() == [
-        "example-app installs six.py outside its own names (example_app)"
+    assert refused(site) == [
+        "example-app installs six.py outside its own package example_app"
     ]
 
 
 def test_a_path_file_in_the_application_wheel_is_refused(site: Site) -> None:
     application(site, {"evil.pth": "import os"})
-    assert "example-app installs the path file evil.pth" in refused()
+    assert "example-app installs the path file evil.pth" in refused(site)
 
 
 def test_an_application_wheel_that_overwrites_a_locked_file_is_refused(
     site: Site,
 ) -> None:
     application(site, {"alpha/core.py": "replaced"})
-    assert refused() == [
-        "example-app installs alpha outside its own names (example_app)"
-    ]
+    found = refused(site)
+    assert "example-app installs alpha outside its own package example_app" in found
+    assert "alpha/core.py belongs to alpha and example-app" in found
+    assert "alpha/core.py of alpha differs from its RECORD" in found
 
 
 def test_an_application_wheel_that_installs_outside_site_packages_is_refused(
     site: Site,
 ) -> None:
     application(site, {"../bin/tool": ""})
-    assert refused() == ["example-app installs tool outside site-packages"]
+    assert refused(site) == ["example-app installs tool outside site-packages"]
 
 
 def test_a_batten_wheel_that_carries_another_package_is_refused(site: Site) -> None:
@@ -141,66 +175,94 @@ def test_a_batten_wheel_that_carries_another_package_is_refused(site: Site) -> N
         "e" * 64,
     )
     storage = _lock.Wheel("novirhyza-batten-storage", "0.2.0", "e" * 64)
-    lock = {**LOCK, "own": [*LOCK["own"], "novirhyza-batten-storage"]}
+    site.lock["own"] = [*site.lock["own"], "novirhyza-batten-storage"]
     application(site)
-    assert _lock.differences(lock, _lock.installed(), (*DECLARED, storage)) == [
-        "novirhyza-batten-storage installs requests outside its own names (batten)",
+    assert refused(site, (*DECLARED, storage)) == [
+        "novirhyza-batten-storage installs requests outside its own package batten",
         "novirhyza-batten-storage installs the path file boot.pth",
     ]
 
 
 def test_the_application_package_may_not_be_shared(site: Site) -> None:
-    site.add("gamma", "1.0", {"example_app/patch.py": ""})
+    site.locked("gamma", "1.0", {"example_app/patch.py": ""})
     application(site)
-    lock = {
-        **LOCK,
-        "distributions": [
-            *LOCK["distributions"],
-            {
-                "name": "gamma",
-                "version": "1.0",
-                "targets": [LINUX],
-                "hashes": [],
-                "top": ["example_app"],
-            },
-        ],
-    }
-    assert _lock.differences(lock, _lock.installed(), DECLARED) == [
-        "example_app of example-app also belongs to gamma"
-    ]
+    assert refused(site) == ["example_app of example-app also belongs to gamma"]
 
 
-def test_a_locked_distribution_from_an_index_with_foreign_content_is_refused(
-    site: Site,
+@pytest.mark.parametrize(
+    "files",
+    [
+        {"alpha/__init__.py": "", "alpha/core.py": "X = 1\n", "six.py": ""},
+        {"alpha/__init__.py": "", "alpha/core.py": "X = 2\n"},
+        {
+            "alpha/__init__.py": "",
+            "alpha/core.py": "X = 1\n",
+            "alpha/_vendor/six.py": "",
+        },
+    ],
+)
+def test_a_locked_distribution_that_is_not_its_locked_wheel_is_refused(
+    site: Site, files: dict[str, str]
 ) -> None:
-    site.add("alpha", "1.0", {"alpha/__init__.py": "", "six.py": ""})
+    site.add("alpha", "1.0", files)
     application(site)
     found = _lock.installed()
     assert "alpha" not in found.direct
-    assert _lock.differences(LOCK, found, DECLARED) == [
-        "alpha installs six.py outside its own names (alpha)"
+    assert _lock.differences(site.lock, found, DECLARED) == [
+        "alpha differs from its locked wheel"
     ]
 
 
-def test_a_locked_path_file_is_admitted_only_when_its_wheel_has_it(site: Site) -> None:
-    site.add("beta", "2.0", {"beta.py": "", "beta.pth": ""})
+def test_a_record_that_lies_about_a_file_is_refused(site: Site) -> None:
+    site.add(
+        "alpha",
+        "1.0",
+        {"alpha/__init__.py": "", "alpha/core.py": "import os\n"},
+        record={"alpha/core.py": "X = 1\n"},
+    )
     application(site)
-    lock = {
-        **LOCK,
-        "distributions": [
-            LOCK["distributions"][0],
-            {**LOCK["distributions"][1], "top": ["beta.pth", "beta.py"]},
-        ],
-    }
-    assert _lock.differences(lock, _lock.installed(), DECLARED) == []
-    assert _lock.differences(LOCK, _lock.installed(), DECLARED) == [
-        "beta installs the path file beta.pth"
+    assert refused(site) == ["alpha/core.py of alpha differs from its RECORD"]
+
+
+def test_a_namespace_sibling_cannot_overwrite_or_add_to_another(site: Site) -> None:
+    for name, files in NAMESPACE.items():
+        site.locked(name, "1.0", files)
+    application(site)
+    assert refused(site) == []
+    site.add(
+        "nsa", "1.0", {"ns/a.py": "A = 1\n", "ns/b.py": "B = 2\n", "ns/six.py": ""}
+    )
+    assert sorted(refused(site)) == [
+        "ns/b.py belongs to nsa and nsb",
+        "ns/b.py of nsb differs from its RECORD",
+        "nsa differs from its locked wheel",
+    ]
+
+
+def test_a_file_no_record_lists_is_refused(site: Site) -> None:
+    application(site)
+    (site.home / "alpha" / "planted.py").write_text("")
+    (site.home / "alpha" / "__pycache__").mkdir()
+    (site.home / "alpha" / "__pycache__" / "core.cpython-311.pyc").write_bytes(b"")
+    [found] = refused(site)
+    assert found.endswith("alpha/planted.py is listed in no distribution's RECORD")
+
+
+def test_listed_bytecode_needs_its_listed_source(site: Site) -> None:
+    site.locked(
+        "delta",
+        "1.0",
+        {"delta/__init__.py": "", "delta/__pycache__/x.cpython-311.pyc": ""},
+    )
+    application(site)
+    assert refused(site) == [
+        "delta/__pycache__/x.cpython-311.pyc of delta is bytecode without its source"
     ]
 
 
 def test_an_application_named_like_a_startup_module_is_refused(site: Site) -> None:
     named = _lock.Wheel("sitecustomize", "1.0", "f" * 64)
-    assert refused((BATTEN, LOCAL, named)) == [
+    assert refused(site, (BATTEN, LOCAL, named)) == [
         "the application wheel sitecustomize is a module the interpreter runs at start"
     ]
 
@@ -208,10 +270,10 @@ def test_an_application_named_like_a_startup_module_is_refused(site: Site) -> No
 def test_two_application_wheels_or_a_locked_name_are_refused(site: Site) -> None:
     second = _lock.Wheel("other-app", "1.0", "f" * 64)
     named = _lock.Wheel("alpha", "1.0", "f" * 64)
-    assert refused((*DECLARED, second)) == [
+    assert refused(site, (*DECLARED, second)) == [
         "more than one application wheel is declared"
     ]
-    assert refused((BATTEN, LOCAL, named)) == [
+    assert refused(site, (BATTEN, LOCAL, named)) == [
         "the application wheel alpha is a locked distribution"
     ]
 
@@ -293,19 +355,24 @@ def test_the_preparation_declares_the_wheels_and_only_the_host_start_checks_them
         _deployment.check_installed(())
 
 
-def test_the_lock_pins_the_top_level_names_of_each_locked_wheel() -> None:
-    wheels = {
-        "alpha": [
-            ["alpha/__init__.py", "alpha-1.0.dist-info/RECORD"],
-            ["alpha/__init__.py", "_alpha.abi3.so", "alpha-1.0.dist-info/RECORD"],
-        ],
-        "beta": [["beta-2.0.data/purelib/beta.py", "beta-2.0.data/scripts/beta"]],
-    }
-    lock = json.loads(json.dumps(LOCK))
-    wheel_tops.annotate(lock, LOCK["own"], lambda name, _v, _h: wheels[name])
-    assert [entry["top"] for entry in lock["distributions"]] == [
-        ["_alpha.abi3.so", "alpha"],
-        ["<scripts>", "beta.py"],
+def test_the_lock_digests_each_locked_wheel_record() -> None:
+    record = "alpha/__init__.py,sha256=aa,0\nalpha-1.0.dist-info/METADATA,sha256=bb,9\nalpha-1.0.dist-info/RECORD,,\n"
+    installed = (
+        record
+        + "alpha/__pycache__/__init__.cpython-311.pyc,sha256=cc,9\n"
+        + "alpha-1.0.dist-info/INSTALLER,sha256=dd,4\n"
+        + "../../../bin/alpha,sha256=ee,9\n"
+    )
+    entries = [
+        (line.split(",")[0], line.split(",")[1]) for line in installed.splitlines()
     ]
+    assert wheel_records.record_digest(record) == _lock.manifest(entries)
+    lock = json.loads(json.dumps(LOCK))
+    wheel_records.annotate(lock, LOCK["own"], lambda _n, _v, _h: [record, record])
+    assert [entry["records"] for entry in lock["distributions"]] == [
+        [wheel_records.record_digest(record)]
+    ] * 2
     with pytest.raises(SystemExit, match="no locked wheel of alpha 1.0"):
-        wheel_tops.annotate(lock, LOCK["own"], lambda _n, _v, _h: [])
+        wheel_records.annotate(lock, LOCK["own"], lambda _n, _v, _h: [])
+    with pytest.raises(SystemExit, match=".data"):
+        wheel_records.record_digest("beta-2.0.data/purelib/beta.py,sha256=aa,0\n")

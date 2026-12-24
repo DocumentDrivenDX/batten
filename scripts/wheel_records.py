@@ -1,7 +1,7 @@
-"""The top-level names each locked wheel installs, read from PyPI (ADR-024).
+"""The digest of each locked wheel's files, read from its RECORD on PyPI (ADR-024).
 
-Only the zip's central directory is fetched, with HTTP range requests, so a lock is
-annotated without downloading its wheels.
+Only the zip's central directory and the RECORD member are fetched, with HTTP range
+requests, so a lock is annotated without downloading its wheels.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 INDEX = "https://pypi.org/pypi"
-Lister = Callable[[str, str, list[str]], list[list[str]]]
+Lister = Callable[[str, str, list[str]], list[str]]
 
 
 class Remote(io.RawIOBase):
@@ -52,23 +52,33 @@ class Remote(io.RawIOBase):
         return len(data)
 
 
-def top_level(names: Iterable[str]) -> set[str]:
-    found: set[str] = set()
-    for name in names:
-        first, _, rest = name.partition("/")
-        if first.endswith(".dist-info"):
+def record_digest(record: str) -> str:
+    from batten.hosting.databricks._lock import manifest
+
+    entries = []
+    for line in record.splitlines():
+        if not line.strip():
             continue
-        if first.endswith(".data"):
-            kind, _, inner = rest.partition("/")
-            found.add(
-                inner.split("/")[0] if kind in {"purelib", "platlib"} else f"<{kind}>"
+        path, digest, _ = line.rsplit(",", 2)
+        if ".data/" in path.split("/", 1)[0] + "/":
+            raise SystemExit(
+                f"a locked wheel installs {path} from .data, which is not supported"
             )
-        else:
-            found.add(first)
-    return found
+        entries.append((path, digest))
+    return manifest(entries)
 
 
-def from_pypi(name: str, version: str, hashes: list[str]) -> list[list[str]]:
+def read_record(url: str) -> str:
+    archive = zipfile.ZipFile(io.BufferedReader(Remote(url), 65536))
+    [record] = [
+        n
+        for n in archive.namelist()
+        if n.count("/") == 1 and n.endswith(".dist-info/RECORD")
+    ]
+    return archive.read(record).decode()
+
+
+def from_pypi(name: str, version: str, hashes: list[str]) -> list[str]:
     with urllib.request.urlopen(f"{INDEX}/{name}/{version}/json") as response:
         files = json.load(response)["urls"]
     urls = {
@@ -76,11 +86,10 @@ def from_pypi(name: str, version: str, hashes: list[str]) -> list[list[str]]:
         for item in files
         if item["filename"].endswith(".whl")
     }
-    return [
-        zipfile.ZipFile(io.BufferedReader(Remote(urls[digest]), 65536)).namelist()
-        for digest in hashes
-        if digest in urls
-    ]
+    published = {f"sha256:{item['digests']['sha256']}" for item in files}
+    if unknown := sorted(set(hashes) - published):
+        raise SystemExit(f"{name} {version}: locked hashes not on PyPI: {unknown}")
+    return [read_record(urls[digest]) for digest in hashes if digest in urls]
 
 
 def annotate(
@@ -89,7 +98,7 @@ def annotate(
     for entry in lock["distributions"]:
         if entry["name"] in own:
             continue
-        wheels = lister(entry["name"], entry["version"], entry["hashes"])
-        if not wheels:
+        records = lister(entry["name"], entry["version"], entry["hashes"])
+        if not records:
             raise SystemExit(f"no locked wheel of {entry['name']} {entry['version']}")
-        entry["top"] = sorted(set().union(*(top_level(names) for names in wheels)))
+        entry["records"] = sorted({record_digest(record) for record in records})
