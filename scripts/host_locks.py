@@ -35,7 +35,7 @@ from packaging.utils import parse_wheel_filename
 ROOT = Path(__file__).resolve().parents[1]
 LOCKS = ROOT / "packages/batten-local/src/batten/hosting/locks"
 RECORDS = ROOT / "docs/helix/02-design/adr"
-DECISION = "ADR-023"
+DECISION = "ADR-024"
 EXCLUDE_NEWER = "2026-12-23T12:00:00Z"
 PYTHON = "3.11"
 MACOS_VERSION = "14.0"
@@ -43,6 +43,7 @@ OWN = {
     "novirhyza-batten-storage": "packages/batten-storage",
     "novirhyza-batten": "packages/batten",
     "novirhyza-batten-local": "packages/batten-local",
+    "novirhyza-batten-tether": "packages/batten-tether",
 }
 LINUX = {f"linux-x86_64-py{PYTHON}": "x86_64-manylinux_2_34"}
 MACOS = {f"darwin-arm64-py{PYTHON}": "aarch64-apple-darwin"}
@@ -72,7 +73,9 @@ class Profile:
 
 
 PROFILES = {
-    "databricks-apps": Profile(("lakebase",), (("authoring", "umf-access"),), LINUX),
+    "databricks-apps": Profile(
+        ("lakebase", "serving"), (("authoring", "umf-access"),), LINUX
+    ),
     "local": Profile(("authoring",), (), {**MACOS, **LINUX}),
 }
 

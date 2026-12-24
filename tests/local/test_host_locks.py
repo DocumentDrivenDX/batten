@@ -87,13 +87,14 @@ def test_the_host_refuses_an_installed_set_that_is_not_the_lock(
         exact.target, {**exact.distributions, "mini-racer": "0.14.1"}
     )
     monkeypatch.setattr(_deployment, "installed", lambda: extra)
+    _deployment.check_cohort(_deployment.installed_cohort())
     with pytest.raises(
         ValueError,
         match=r"dependency_unapproved: .*databricks-apps lock: mini-racer 0\.14\.1 \(locked absent\)",
     ):
-        _deployment.check_cohort(_deployment.installed_cohort())
+        _deployment.check_installed(None)
     monkeypatch.setattr(_deployment, "installed", lambda: exact)
-    _deployment.check_cohort(_deployment.installed_cohort())
+    _deployment.check_installed(None)
 
 
 @pytest.mark.parametrize("profile", sorted(host_locks.PROFILES))
@@ -446,3 +447,18 @@ def test_the_host_start_commands_use_safe_path(path: str) -> None:
         for marker in ("  - python\n  - -P\n", "[python, -P,", '["python", "-P",')
     )
     assert "[python, run" not in text and '["python", "app.py' not in text
+
+
+def test_installed_records_the_archive_hash_of_a_direct_install(
+    env: tuple[Path, Path],
+) -> None:
+    _, home = env
+    info = home / "ownedpkg-1.0.dist-info"
+    (info / "direct_url.json").write_text(
+        '{"url": "file:///w.whl", "archive_info": {"hashes": {"sha256": "ef"}}}'
+    )
+    with (info / "RECORD").open("a") as record:
+        record.write(f"{info.name}/direct_url.json,,\n")
+    found = _lock.installed()
+    assert found.direct == {"ownedpkg"}
+    assert found.archives == {"ownedpkg": "ef"}

@@ -8,20 +8,25 @@ documents and stores application rows and action receipts in Lakebase.
 ## Stage the release
 
 Set `APP_SOURCE` to an absolute path outside the Git checkout. From the
-Batten checkout, build the three wheels for that directory.
+Batten checkout, build Batten's four wheels for that directory. The App runs on
+Python 3.11, the only Python of the `databricks-apps` lock (ADR-024).
 
 ```sh
 mkdir -p "$APP_SOURCE/deployment" "$APP_SOURCE/wheels"
-uv build --wheel packages/batten-storage --out-dir "$APP_SOURCE/wheels"
-uv build --wheel packages/batten --out-dir "$APP_SOURCE/wheels"
-uv build --wheel packages/batten-local --out-dir "$APP_SOURCE/wheels"
+for p in batten-storage batten batten-local batten-tether; do
+  uv build --wheel "packages/$p" --out-dir "$APP_SOURCE/wheels"
+done
+rm "$APP_SOURCE/wheels/.gitignore"
 cp examples/time-tracker/databricks/app.yaml "$APP_SOURCE/app.yaml"
 ```
 
 Install these wheels with the Batten local `authoring` extra in the build
 environment that generates the deployment documents. Generate the app source
 directory's `requirements.txt` from the `databricks-apps` lock (ADR-023): it
-lists the three wheels and every locked distribution with its hashes. The host
+lists the wheels and every locked distribution with its hashes. An application
+that ships its own wheel puts it in `wheels/` too and passes it to the
+preparation script with `--wheel`; the host admits that one wheel beside the
+lock (ADR-024). The host
 refuses to start when the installed distributions differ from that lock.
 
 ```sh

@@ -1,10 +1,10 @@
 {
   "profile": "databricks-apps",
-  "decision": "ADR-023",
+  "decision": "ADR-024",
   "python": "3.11",
   "excludeNewer": "2026-12-23T12:00:00Z",
   "roots": [
-    "novirhyza-batten-local[lakebase]",
+    "novirhyza-batten-local[lakebase,serving]",
     "umf-access>=0.10.24,<0.11"
   ],
   "targets": {
@@ -13,9 +13,20 @@
   "own": [
     "novirhyza-batten",
     "novirhyza-batten-local",
-    "novirhyza-batten-storage"
+    "novirhyza-batten-storage",
+    "novirhyza-batten-tether"
   ],
   "distributions": [
+    {
+      "name": "annotated-doc",
+      "version": "0.0.7",
+      "targets": [
+        "linux-x86_64-py3.11"
+      ],
+      "hashes": [
+        "sha256:6bc31bbbec6dfaaedc1676dbc11dbda96fe22a2b5c400e9ebad113fec44a9dc6"
+      ]
+    },
     {
       "name": "annotated-types",
       "version": "0.8.0",
@@ -104,6 +115,16 @@
       ]
     },
     {
+      "name": "fastapi",
+      "version": "0.162.0",
+      "targets": [
+        "linux-x86_64-py3.11"
+      ],
+      "hashes": [
+        "sha256:3785963de305dd09912426cb81f2d230fce98ab3521cdfe97265c8d14983128c"
+      ]
+    },
+    {
       "name": "fasteners",
       "version": "0.20",
       "targets": [
@@ -111,6 +132,16 @@
       ],
       "hashes": [
         "sha256:9422c40d1e350e4259f509fb2e608d6bc43c0136f79a00db1b49046029d0b3b7"
+      ]
+    },
+    {
+      "name": "genai-prices",
+      "version": "0.3.0",
+      "targets": [
+        "linux-x86_64-py3.11"
+      ],
+      "hashes": [
+        "sha256:f0a70d1116f6ec0df62986daa6f0323ba72e0f7cd6fb6877d9f08855df39475e"
       ]
     },
     {
@@ -124,6 +155,16 @@
       ]
     },
     {
+      "name": "griffelib",
+      "version": "2.4.1",
+      "targets": [
+        "linux-x86_64-py3.11"
+      ],
+      "hashes": [
+        "sha256:76bc562f936ad1ce198d2cf6d0731bd5c92a7d934b69ef828ef22ee0ffdb62ce"
+      ]
+    },
+    {
       "name": "h11",
       "version": "0.16.0",
       "targets": [
@@ -134,6 +175,26 @@
       ]
     },
     {
+      "name": "httpcore2",
+      "version": "2.16.0",
+      "targets": [
+        "linux-x86_64-py3.11"
+      ],
+      "hashes": [
+        "sha256:5c4358319f2602d984ad93182c9fee5160f22e9da7babdda870a5e7c4e2dc34f"
+      ]
+    },
+    {
+      "name": "httpx2",
+      "version": "2.16.0",
+      "targets": [
+        "linux-x86_64-py3.11"
+      ],
+      "hashes": [
+        "sha256:fd2c5d7909e8d86fe92d53020c310ca0e4e431b838c207c5754b9bbf0308d49a"
+      ]
+    },
+    {
       "name": "idna",
       "version": "3.20",
       "targets": [
@@ -141,6 +202,56 @@
       ],
       "hashes": [
         "sha256:ab7ae7122974553370f0bdb919e1a960b2cd1bc1ef0276416d896db81c14582c"
+      ]
+    },
+    {
+      "name": "jiter",
+      "version": "0.19.0",
+      "targets": [
+        "linux-x86_64-py3.11"
+      ],
+      "hashes": [
+        "sha256:cc4a2b70ecd4f102583344c1f8cc5dc11618665b1889286bb3b4279c19b337dd"
+      ]
+    },
+    {
+      "name": "logfire-api",
+      "version": "6.2.0",
+      "targets": [
+        "linux-x86_64-py3.11"
+      ],
+      "hashes": [
+        "sha256:d3dda93e1a41c21912f54a65a27a80a2f13dcc4e222fd7c6e42b2bf4d3c490e3"
+      ]
+    },
+    {
+      "name": "novirhiza-tether",
+      "version": "0.4.2",
+      "targets": [
+        "linux-x86_64-py3.11"
+      ],
+      "hashes": [
+        "sha256:105ba80aa397c4e766f82c4e86ca56ce677ad3b3c76f8669a77d2ccf2dcb1edd"
+      ]
+    },
+    {
+      "name": "novirhiza-tether-web-api",
+      "version": "0.4.2",
+      "targets": [
+        "linux-x86_64-py3.11"
+      ],
+      "hashes": [
+        "sha256:49e8ffd76a5a62f594d2008addf7707b61821ba56c4f483fddade3d9043957ec"
+      ]
+    },
+    {
+      "name": "openai",
+      "version": "3.37.0",
+      "targets": [
+        "linux-x86_64-py3.11"
+      ],
+      "hashes": [
+        "sha256:d9f5b000f52397a7f9f946012744c5bc4c962eed3c100385252464c273a63e57"
       ]
     },
     {
@@ -337,6 +448,16 @@
       ]
     },
     {
+      "name": "pydantic-ai-slim",
+      "version": "2.62.0",
+      "targets": [
+        "linux-x86_64-py3.11"
+      ],
+      "hashes": [
+        "sha256:91194f1cb8c51e66268f46b3203376f504648b3b9e59efe4e8fcda0f8d33d9b0"
+      ]
+    },
+    {
       "name": "pydantic-core",
       "version": "2.50.2",
       "targets": [
@@ -344,6 +465,27 @@
       ],
       "hashes": [
         "sha256:86e7abd24a67f61a4bfe8df059b67a2bdd8bf33705178e98463195d140bd3780"
+      ]
+    },
+    {
+      "name": "pydantic-graph",
+      "version": "2.62.0",
+      "targets": [
+        "linux-x86_64-py3.11"
+      ],
+      "hashes": [
+        "sha256:c7479adbd8901dca8315daa0eddfd2a8b32dcd5a23ebc386bb553cb9a02f8703"
+      ]
+    },
+    {
+      "name": "regex",
+      "version": "2026.12.10",
+      "targets": [
+        "linux-x86_64-py3.11"
+      ],
+      "hashes": [
+        "sha256:113192f44b92db7db5e7256e904542cb7d4b238f359c82d9b3d2067ab320fcaa",
+        "sha256:df5b6948bd7fe173fdb83f07a28906fa24bcd799f621b77f60d2540d0fb84cc5"
       ]
     },
     {
@@ -369,6 +511,16 @@
       "tooling": true
     },
     {
+      "name": "sniffio",
+      "version": "1.3.1",
+      "targets": [
+        "linux-x86_64-py3.11"
+      ],
+      "hashes": [
+        "sha256:2f6da418d1f1e0fddd844478f41680e794e6051915791a034ff65e5f100525a2"
+      ]
+    },
+    {
       "name": "starlette",
       "version": "1.10.0",
       "targets": [
@@ -376,6 +528,26 @@
       ],
       "hashes": [
         "sha256:478c0ab3b4ced6e82719849c118fa406f0278a3499c1a898cd15cd31bdc38ce4"
+      ]
+    },
+    {
+      "name": "tiktoken",
+      "version": "0.14.0",
+      "targets": [
+        "linux-x86_64-py3.11"
+      ],
+      "hashes": [
+        "sha256:f5e7665f6624e052e5e7f6a36919ab69279decdc976d7b16b4fa15e1897d0513"
+      ]
+    },
+    {
+      "name": "truststore",
+      "version": "0.10.5",
+      "targets": [
+        "linux-x86_64-py3.11"
+      ],
+      "hashes": [
+        "sha256:9aaaedaefaf06d8b206278cf8b5012bc897f485a874503501e12d776df78951c"
       ]
     },
     {

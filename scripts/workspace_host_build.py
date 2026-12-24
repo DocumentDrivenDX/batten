@@ -10,7 +10,7 @@ import time
 import zipfile
 from pathlib import Path
 
-from host_locks import LOCKS, install_file
+from host_locks import LOCKS, OWN, install_file
 from workspace_host_names import COMPONENTS, SCHEMA, HostNames, app_info, workspace
 from workspace_stores import ROOT, databricks
 
@@ -105,15 +105,15 @@ def release(folder: Path) -> Path:
 
 
 def build_wheels(root: Path) -> tuple[Path, str, list[str]]:
-    """The three wheels under one fresh version, and the lines of `requirements.txt`."""
+    """Batten's own wheels under one fresh version, and the lines of `requirements.txt`."""
     wheels = root / "wheels"
-    for package in ("batten", "batten-storage", "batten-local"):
+    for package in OWN.values():
         subprocess.run(
             [
                 "uv",
                 "build",
                 "--wheel",
-                str(ROOT / "packages" / package),
+                str(ROOT / package),
                 "--out-dir",
                 str(wheels),
             ],

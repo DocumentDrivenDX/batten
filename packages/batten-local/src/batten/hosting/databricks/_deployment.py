@@ -117,7 +117,28 @@ def locked() -> _lock.Installed:
 def check_cohort(cohort: object) -> None:
     if cohort != installed_cohort():
         raise ValueError("unsupported Databricks host profile")
-    found = _lock.differences(_lock.load(LOCK), installed())
+
+
+def declared_wheel(value: object) -> _lock.Wheel | None:
+    if value is None:
+        return None
+    fields = object_fields(value, "name version sha256", "application wheel")
+    name, version, sha256 = fields["name"], fields["version"], fields["sha256"]
+    if (
+        not isinstance(name, str)
+        or name != _lock.canonical(name)
+        or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name)
+        or not isinstance(version, str)
+        or not re.fullmatch(r"[A-Za-z0-9.+!-]+", version)
+        or not isinstance(sha256, str)
+        or not re.fullmatch(r"[0-9a-f]{64}", sha256)
+    ):
+        raise ValueError("unsupported application wheel declaration")
+    return _lock.Wheel(name, version, sha256)
+
+
+def check_installed(wheel: _lock.Wheel | None) -> None:
+    found = _lock.differences(_lock.load(LOCK), installed(), wheel)
     if found:
         raise ValueError(
             f"dependency_unapproved: installed distributions differ from the {LOCK} lock: "
@@ -184,6 +205,7 @@ class Deployment:
     entitlements: EntitlementSettings | None = None
     group_names: GroupNames = None
     invitations: InvitationsPlan | None = None
+    wheel: _lock.Wheel | None = None
 
     def __post_init__(self) -> None:
         for function in sorted(self.jobs.functions if self.jobs else ()):
@@ -311,7 +333,12 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
     )
     app_raw, app = descriptor(directory, "application")
     host_raw, host = descriptor(directory, "host")
-    object_fields(app, "kind id version sdk requires artifacts hooks", "application")
+    object_fields(
+        app,
+        "kind id version sdk requires artifacts hooks"
+        + (" wheel" if "wheel" in app else ""),
+        "application",
+    )
     object_fields(
         host, "kind id version mode modules bindings identity limits cohort", "host"
     )
@@ -410,6 +437,7 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
         release.entitlements,
         group_names(env),
         invited,
+        declared_wheel(app.get("wheel")),
     )
 
 

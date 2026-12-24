@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import pkgutil
 import sys
@@ -49,6 +50,7 @@ from batten.hosting.local.artifacts import (
     with_operations,
 )
 from batten.umf_postgres.local.install_plan import INSTALL_PLAN, write_install_plan
+from packaging.utils import canonicalize_name, parse_wheel_filename
 from prepare_postgres_install import compile_install_statements
 
 OWN_BUNDLE = "application.bab"
@@ -71,6 +73,15 @@ def write_descriptor(directory: Path, kind: str, payload: dict[str, Any]) -> byt
     ).encode()
     (directory / f"{kind}.umf.json").write_bytes(content)
     return content
+
+
+def declare_wheel(path: Path) -> dict[str, str]:
+    name, version, _, _ = parse_wheel_filename(path.name)
+    return {
+        "name": canonicalize_name(name),
+        "version": str(version),
+        "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+    }
 
 
 def read_jobs(path: Path | None) -> dict[str, Any]:
@@ -238,13 +249,15 @@ def prepare(
     *,
     entitlements: Mapping[str, object] | None = None,
     job_operations: Collection[str] = (),
+    wheel: Path | None = None,
 ) -> str:
     """`data` selects the app-data provider (the prepared worker by DSN when omitted). An
     `embedded` deployment has no renderer files: the application serves its own pages.
     `operations` are the ones the application gives its local host, and `roles` who may call
     each. They are written into a copy of the bundle, `folder / OWN_BUNDLE`, which is then the
     one to deploy, with `entitlements`, the settings of the local host, and `job: true` on the
-    ones in `job_operations`: only those may be job functions."""
+    ones in `job_operations`: only those may be job functions. `wheel` is the application's
+    own wheel, which the host admits at start beside its lock (ADR-024)."""
     data = data or DataBinding()
     if (operations is None) != (roles is None):
         raise ValueError("operations and the roles that may call them go together")
@@ -294,6 +307,7 @@ def prepare(
                 ],
                 "artifacts": artifacts,
                 "hooks": hooks,
+                **({"wheel": declare_wheel(wheel)} if wheel is not None else {}),
             },
         ),
     )
@@ -422,6 +436,11 @@ def main() -> None:
         metavar="MODULE:NAME",
         help="the application's own `batten.entitlements` settings, written beside the operations",
     )
+    parser.add_argument(
+        "--wheel",
+        type=Path,
+        help="the application's own wheel, installed beside the host's lock (ADR-024)",
+    )
     args = parser.parse_args()
     chosen = None
     if args.data_binding is not None:
@@ -442,6 +461,7 @@ def main() -> None:
             read_roles(args.operation_roles),
             entitlements=named(args.entitlements),
             job_operations=args.job_operation,
+            wheel=args.wheel,
         )
     )
 

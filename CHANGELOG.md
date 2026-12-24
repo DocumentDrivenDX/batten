@@ -5,6 +5,8 @@ separate GitHub prereleases (`runtime-v*`, `storage-v*`).
 
 ## Unreleased
 
+- The Databricks Apps host admits one application wheel (ADR-024). `prepare_databricks_app.py --wheel FILE` declares the application's own wheel (name, version, sha256) in `application.umf.json`; at start the host admits that distribution beside the lock only when it is installed at that version from a file whose hash, recorded by pip in `direct_url.json`, is the declared one. `novirhyza-batten-tether` is one of Batten's own distributions, and the `databricks-apps` lock now holds it and Tether's closure (the `serving` extra); no locked version moved. The Apps profile is Python 3.11 only. The installed environment is checked when the host starts (`admit`), not when documents are read, so the preparation runs in a build environment again. CI installs the profile with pip on Python 3.11 and runs the start check (`scripts/apps_profile.py`).
+
 ## 0.1.0a5 - 2026-12-24
 
 - The Databricks host's start check also covers the import path (ADR-023). It refuses a host not started with `python -P` (the example and generated App commands now pass it), any `sys.path` entry other than the base interpreter's standard library or the environment's `site-packages` (`PYTHONPATH`, the user site, `.pth` lines, the working directory) an entry in `site-packages` that no distribution's `RECORD` lists (an unowned `.pth` or module), a locked distribution without a `RECORD` or whose top-level module resolves outside its install directory, and a distribution installed twice. It runs after `.pth` files and `sitecustomize` have executed, so it does not detect hostile code already in the environment. ADR-023 notes that setuptools' `distutils-precedence.pth` runs in every host process.
