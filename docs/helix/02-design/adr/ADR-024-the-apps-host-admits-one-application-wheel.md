@@ -1,0 +1,105 @@
+---
+ddx:
+  id: ADR-024
+  type: adr
+  activity: design
+  authoring:
+    home: repo
+  links:
+    - id: ADR-023
+      kind: derived_from
+    - id: SD-037
+      kind: informed_by
+    - id: ADR-022
+      kind: informed_by
+---
+
+# ADR-024: The Apps host runs Python 3.11, Batten's own packages and one declared application wheel
+
+**Status**: Accepted (owner direction, 2026-12-24). It amends ADR-023: decisions 1 and 3
+there are narrowed by decisions 1 to 4 here, and the approved lock digests are now listed
+here.
+
+## Problem
+
+ADR-023 refuses to start a Databricks host unless every installed distribution is in the
+`databricks-apps` lock. Two things an application that embeds the host needs are refused:
+
+- `novirhyza-batten-tether`, Batten's agent binding (ADR-022), and Tether with it. Neither
+  is in the lock.
+- The application's own wheel. It is absent from the lock, and it is installed from a local
+  file, which ADR-023 allows only for Batten's own distributions.
+
+The owner's intent for the check: users cannot add arbitrary Python packages to a host.
+An application fits the host's stack. It does not bring its own.
+
+## Decision
+
+1. **One Python for Apps: 3.11.** The `databricks-apps` lock, the host profile, the start
+   check and the prepare and deploy path are defined only for CPython 3.11 on Linux x86_64
+   with glibc 2.34 or later. That is the Apps managed environment (3.11.18, glibc 2.35, as
+   ADR-023 measured). The host refuses any other interpreter minor version, because its
+   target is not in the lock. An App installs from `requirements.txt`. It does not use the
+   Apps uv project form to choose another Python. An application that does not install on
+   3.11 is not deployed on this host.
+2. **`novirhyza-batten-tether` is one of Batten's own distributions.** Both locks list it in
+   `own`, at the release version. The `databricks-apps` lock is resolved with the
+   `lakebase` and `serving` extras. It now also holds Tether, its web API, the `postgres` and
+   `openai` extras and their closure: 17 distributions, among them `openai`,
+   `pydantic-ai-slim`, `fastapi` and three with compiled extension modules (`jiter`,
+   `regex`, `tiktoken`). No locked version moved. None of the 17 is an interpreter.
+3. **An application may declare exactly one wheel of its own.**
+   `prepare_databricks_app.py --wheel FILE` writes `wheel: {name, version, sha256}` into
+   `application.umf.json`. The environment digest pins that document. At start the host
+   admits that one distribution beside the lock, and only when:
+   - it is installed at the declared version;
+   - it was installed from a file (`direct_url.json`), and the archive hash recorded there
+     equals the declared `sha256`. pip records that hash when it installs the line
+     `./wheels/<file> --hash=sha256:...`, which `host_locks.py requirements --wheels`
+     writes (checked with pip 24.0);
+   - its name is not a locked or Batten distribution.
+
+   Its dependencies must be in the lock. pip in hash-checking mode refuses one that is
+   missing from the install file, and the host refuses one that is not in the lock. No
+   other distribution is admitted, and the wheel adds no module that hooks may import. The
+   wheel's code is the application's own reviewed code, which the operator approves
+   through the environment digest.
+4. **The installed environment is checked when the host starts, not when documents are
+   read.** `load` checks the documents and that the host descriptor pins the lock's digest.
+   `admit` loads them and then compares the installed distributions with the lock and the
+   declared wheel. Everything that starts from a deployment calls `admit`: the App, an
+   embedding application, jobs and operator commands. `prepare_databricks_app.py` calls
+   only `load`, so it runs in a build environment that holds the `authoring` extra. Since
+   ADR-023 that environment was refused.
+5. **CI installs the Apps profile on Python 3.11.** The `check` job (Ubuntu x86_64, Python
+   3.11) runs `scripts/apps_profile.py`. It builds Batten's four wheels and a fabricated
+   application wheel, writes the install file, and installs it with pip into a fresh
+   environment. It then runs the start check under `python -P`. The check must pass with
+   the declaration, and must refuse when the declaration is missing and when it gives
+   another hash.
+
+What this does not do: it does not check the hashes of Batten's own wheels at start. It
+does not let an application add a third-party package, and it does not use the Apps uv form.
+On the dev workspace on 2026-12-24, the uv form installed `pyproject.toml` and `uv.lock`
+with uv 0.13.5 into `.venv`, on a CPython that uv downloaded (3.13.17 when asked). It added
+no file outside a `RECORD`, and `-P` held. But uv wrote no hash into `direct_url.json`
+(`"archive_info": {}`), so the declared hash could not be checked there.
+
+## Approved locks
+
+| Profile | Lock digest |
+|---|---|
+| `databricks-apps` | `sha256:8ca18bc239f0d2ed546da79b557494405b4c6a8931c6493650ddf7bc9d42b9d4` |
+| `local` | `sha256:e5420d6bbd070da6eb478a93276e3fd2c8bb42ed860e909940798e19ebaebe12` |
+
+## Consequences
+
+- Every App installs Tether and its closure, whether or not it runs agents, as it already
+  installs `databricks-sdk`.
+- The `local` lock gains `novirhyza-batten-tether` and Tether's base closure.
+- An application that embeds the host deploys as follows. It supports Python 3.11. It keeps
+  build-time packages (`authoring`) out of its wheel's dependencies, and it takes the lock's
+  versions for its own dependencies. It ships `requirements.txt` from
+  `host_locks.py requirements databricks-apps --wheels DIR`, runs `python -P -m <module>`,
+  and passes `--wheel` to the preparation.
+- gRPC export, presence, Lintel and the MCP server are still in no host lock.

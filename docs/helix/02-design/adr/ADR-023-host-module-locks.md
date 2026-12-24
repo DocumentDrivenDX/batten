@@ -20,7 +20,10 @@ ddx:
 
 # ADR-023: Each host profile runs one locked, design-time module set
 
-**Status**: Accepted
+**Status**: Accepted. Amended by [ADR-024](ADR-024-the-apps-host-admits-one-application-wheel.md):
+`novirhyza-batten-tether` is one of Batten's own distributions, an App may declare one wheel
+of its own, the installed environment is checked at host start, and the approved digests are
+listed there.
 
 ## Problem
 
@@ -118,6 +121,9 @@ packages, hashes and anything else installed were unchecked, and an App's
    a provider without them exists.
 
 ## Approved locks
+
+The digests approved by this record were superseded by ADR-024, which the committed locks
+name.
 
 | Profile | Lock digest |
 |---|---|
