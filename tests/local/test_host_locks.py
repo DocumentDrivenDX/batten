@@ -8,6 +8,7 @@ from typing import Any
 
 import host_locks
 import pytest
+import umf_codegen
 from batten.hosting.databricks import _deployment, _lock
 
 LOCK: dict[str, Any] = {
@@ -110,6 +111,24 @@ def test_no_host_lock_carries_a_javascript_runtime(profile: str) -> None:
     names = {entry["name"] for entry in _lock.load(profile)["distributions"]}
     assert not names & {"umf-truss", "mini-racer", "nodejs-bin", "pythonmonkey"}
     assert all(entry["hashes"] for entry in _lock.load(profile)["distributions"])
+
+
+def test_the_apps_lock_carries_every_distribution_that_serving_tables_imports() -> None:
+    needed = {
+        "umf": "umf-core",
+        "umf_access": "umf-access",
+        "umf_codegen": "umf-codegen",
+        "weft": "umf-weft",
+    }
+    owners = importlib.metadata.packages_distributions()
+    locked = {entry["name"] for entry in _lock.load("databricks-apps")["distributions"]}
+    for module, distribution in needed.items():
+        assert importlib.util.find_spec(module)
+        assert distribution.replace("-", "_") in [
+            name.replace("-", "_") for name in owners[module]
+        ]
+        assert distribution in locked, module
+    assert hasattr(umf_codegen, "verify_table_deployment")
 
 
 def test_hook_modules_are_marked_in_the_lock() -> None:

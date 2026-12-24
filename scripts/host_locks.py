@@ -72,7 +72,13 @@ class Profile:
 
 
 PROFILES = {
-    "databricks-apps": Profile(("lakebase",), (("authoring", "umf-access"),), LINUX),
+    "databricks-apps": Profile(
+        ("lakebase",),
+        tuple(
+            ("authoring", name) for name in ("umf-access", "umf-codegen", "umf-weft")
+        ),
+        LINUX,
+    ),
     "local": Profile(("authoring",), (), {**MACOS, **LINUX}),
 }
 

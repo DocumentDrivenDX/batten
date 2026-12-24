@@ -5,7 +5,9 @@
   "excludeNewer": "2026-12-23T12:00:00Z",
   "roots": [
     "novirhyza-batten-local[lakebase]",
-    "umf-access>=0.10.24,<0.11"
+    "umf-access>=0.10.24,<0.11",
+    "umf-codegen>=0.10.24,<0.11",
+    "umf-weft>=0.4.57,<0.5"
   ],
   "targets": {
     "linux-x86_64-py3.11": "x86_64-manylinux_2_34"
@@ -412,6 +414,16 @@
       ]
     },
     {
+      "name": "umf-codegen",
+      "version": "0.10.24",
+      "targets": [
+        "linux-x86_64-py3.11"
+      ],
+      "hashes": [
+        "sha256:801f6d140f112bb43c72fcd27ad023945e138e6f3b070d928998838a9c2566ab"
+      ]
+    },
+    {
       "name": "umf-core",
       "version": "0.10.24",
       "targets": [
@@ -419,6 +431,16 @@
       ],
       "hashes": [
         "sha256:697e5f7641af58dee17edb75d2981fed3bc4ba3fcc85832cc7d324c8281ba47d"
+      ]
+    },
+    {
+      "name": "umf-weft",
+      "version": "0.4.59",
+      "targets": [
+        "linux-x86_64-py3.11"
+      ],
+      "hashes": [
+        "sha256:c0b5acdbcc57e8c007e73382cf8a391ae89fa6a46ac9278785759d538de21a04"
       ]
     },
     {

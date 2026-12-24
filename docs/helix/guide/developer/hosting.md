@@ -1164,6 +1164,18 @@ object that holds `schema` and `ownerRole`. The role names here are made up:
   A pattern, an empty list, or a name that does not exist is refused. Batten has no default list and adds
   no name.
 
+Leave out `toleratedFunctions` and `toleratedGrantees` and `install_tables` is refused with the
+`umf_access` `CatalogError` `external-authority-present`: the three event-trigger functions in `public`
+and the platform roles are already in the database when UMF looks.
+
+Two more facts bite when you deploy a host App:
+
+- An App keeps its virtual environment between deployments, and pip does not reinstall a local wheel
+  whose version is already installed. Restamp the wheels with a fresh version on every build, as
+  `scripts/workspace_host_build.py` does.
+- A `POST` through the Apps proxy needs an `Origin` header equal to the App's origin, or the host
+  refuses it.
+
 What you accept:
 
 - **The platform's superuser role holds every right on the application's tables, with grant option.** It

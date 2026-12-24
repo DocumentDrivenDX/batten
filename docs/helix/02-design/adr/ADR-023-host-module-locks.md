@@ -121,13 +121,19 @@ packages, hashes and anything else installed were unchecked, and an App's
 
 | Profile | Lock digest |
 |---|---|
-| `databricks-apps` | `sha256:6dde1d4c9927f81cc9d44aa0316cf98dc3176e19484e89072fcfc11edaa35e18` |
+| `databricks-apps` | `sha256:15cb4c52871da99208963efa1cd354cb326637b9be37310033d7ef7192ad65a5` |
 | `local` | `sha256:c1c6a6b29166a218e0b68b92f3f8a0316a637689070286500a051a96b8f30854` |
 
 ## Consequences
 
-- Every App installs the same set, including `databricks-sdk` and `umf-access`, whether
-  or not it binds Lakebase or tables. An App that also installs `batten-tether`, Truss,
+- Every App installs the same set, including `databricks-sdk`, `umf-access`,
+  `umf-codegen` and `umf-weft`, whether or not it binds Lakebase or tables. Serving
+  tables imports all four UMF distributions: the table head check imports
+  `umf_codegen` at start (without it the host dies with `ModuleNotFoundError`), and
+  every table call needs `weft`, the logical compiler (without it each call returns
+  `provider_unconfirmed`). A package added by hand is refused by the lock, so the
+  roots of `databricks-apps` pick `umf-codegen` and `umf-weft` from the `authoring` extra
+  with `umf-access`; a test checks that the lock carries each of them. An App that also installs `batten-tether`, Truss,
   gRPC export or the presence extra is refused until a profile's lock includes it.
 - The whole-set check sees everything on the interpreter's path. On the dev workspace an
   App deployed with the generated `requirements.txt` passed it (45 distributions: the
