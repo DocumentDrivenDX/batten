@@ -532,7 +532,9 @@ Still open:
 5. **When a verified email the host knows arrives with a new platform user id, should the host merge them?** That
    happens when an account is deleted and made again, or when an address passes to somebody else, and the two cannot
    be told apart. **Recommended: refuse until the operator confirms**, with an audited operator command that links
-   them; never merge automatically on the email alone.
+   them; never merge automatically on the email alone. **Decided by the owner, 2026-12-25: merge automatically on
+   the verified email.** Recorded in SD-039 section 9, with when a merge is made and refused in SD-039 3.10. On this
+   host, which forwarded emails count as verified is question 7.
 6. **A shared link carries no address. Should the host send a one-time confirmation link to the signed-in person's
    email, and admit them only when that same signed-in person opens it?** It is the only way the host itself verifies
    the email, as the decision on question 4 asks. **Recommended: yes**, valid 30 minutes, single use, sent through

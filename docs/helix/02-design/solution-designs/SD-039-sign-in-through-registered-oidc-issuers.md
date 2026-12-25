@@ -32,7 +32,7 @@ ddx:
 
 # SD-039: Sign-in through operator-registered OIDC issuers
 
-**Status**: Proposed. Nothing is built. The container host that this sign-in serves is
+**Status**: Accepted by the owner, 2026-12-25, with the merge on the verified email (section 9). Nothing is built. The container host that this sign-in serves is
 SD-038, designed in parallel; one release on two hosts and one database is SD-040. Where the three meet, this record
 cites the other two rather than restating them. Batten is read at `24080727`.
 
@@ -375,7 +375,8 @@ so the platform sends it no traffic (SD-038 3.8).
   place of `sub`; offboarding at the identity provider (a later request) may store one beside the admission.
 - **The email** is read only when the registration's `email` allows (3.2), only into `SignedIn.email`, and only the
   invited door reads it, at joining: to compare with the invitation's address (SD-034 5.2, lowercased), to store
-  with the admission, and to look for an earlier person with the same address, for the `known_email` mark of 3.10.
+  with the admission, and to find an earlier person with the same address, for the merge of 3.10. The merge is the
+  one place a person is found by email, and only for a sign-in identity batten has not seen before.
   The gate, the other doors and the session never key on it, and no later sign-in finds a person by it. A test
   checks that no other code reads it.
 
@@ -400,20 +401,22 @@ nobody. That the database accepts a host's signature only for its own issuers' s
 | Sign-out | `still_signed_in` is false | The next call; an open stream at its next event or 15-second heartbeat; an agent turn at its next gate |
 | Idle or absolute expiry | The same | The same |
 | Removal of the person's admission, or revocation (SD-034 5.7) | `still_admitted` is false; the session stays and admits nothing | The next call on every instance of every host, through the removal read of SD-040 3.6, which `identify` makes in the same statement as the session read (3.4) |
-| The operator ends the person (`person-end`, below) | Every session and every admission of the pair | The same |
+| The operator ends the person (`person-end`, below) | Every session and every admission of the person | The same |
 | An issuer removed from `access.signIn` | Every session of it is `issuer_unknown` | The next start |
 | The person deleted at the identity provider | Nothing in batten | The session's own expiry. The offboarding runbook runs `person-end` first |
 
 **Ending one person.** One audited operator command, `person-end <issuer id> <subject>`, run as the other operator
-commands are (ADR-025): in one transaction it ends every live session of the pair (`ended_reason = 'operator'`),
-sets `removed_at` on every live admission of the person that pair holds, inserts a row in `identity_removals` (SD-040
+commands are (ADR-025): in one transaction it ends every live session of every pair bound to the person that pair
+resolves to (`ended_reason = 'operator'`), sets `removed_at` on every live admission of that person, inserts a row in `identity_removals` (SD-040
 3.6), and writes the required audit row `identity:ended` with the counts. It prints the counts and changes nothing
 if the pair is unknown. The operator guide's offboarding runbook for this host is:
 
 1. Run `person-end` for the person's issuer and subject (shown in the audit of their admission), and check that it
    ended at least one admission.
 2. Then delete or disable the person at the identity provider.
-3. If the person held admissions under a second pair (section 9), run `person-end` for that pair too.
+3. Nothing more for a person who signed in under several pairs (3.10): `person-end` ends the person, whichever of
+   their pairs it is given. A person ended this way who signs in again, under any pair with the same verified email,
+   is merged back into the same permanent id and holds nothing until they are invited again.
 
 The same question at the same places, so no new path: the agent policy and the stream authenticator ask
 `still_admitted` today, and on this host that asks `still_signed_in` first. A refused stream closes with no error
@@ -441,7 +444,8 @@ SD-034's invitation, link and door are unchanged; this is its slice 5b, "the inv
    person finishes in another tab, the page asks them to open the link again, as SD-034 2.3 already does.
 3. The page posts to the join route, which runs SD-034 5.2 with `Person(subject, user_id, email)` from `SignedIn`.
    For an invitation with an address, the issuer's verified email must equal it. The admission is then held by the
-   pair, and **never matched by email again**: a later sign-in finds it by `user_id`.
+   person's permanent id, and the pair is bound to that id: a later sign-in by the same pair finds the person by the
+   pair, never by email. Only a pair batten has not seen before is looked up by its email, for the merge below.
 
 **Who invites, and shared links.** Invitations are created by operations on either host (a staff person on the App
 invites a client's main contact; the main contact invites colleagues from this host, singly or by a shared link),
@@ -452,53 +456,114 @@ applies on top. A **shared link** carries no address, so there is nothing for th
 the host requires instead is what the owner decided for SD-034's question 4 and SD-034 5.11 records: nobody is
 admitted without a verified email. So for a shared link the email is checked against the issuer's verification
 only (3.2, 3.6): a sign-in with no verified email cannot redeem it, `email_unverified`. The verified email is stored
-with every admission, shared or not (a new `email` column of `invitation_admissions`, slice 5a), so the
-known-address check below covers people who joined by a shared link too. SD-035 does not decide this; it holds only
+with every admission, shared or not (a new `email` column of `invitation_admissions`, slice 5a), so the merge
+below covers people who joined by a shared link too. SD-035 does not decide this; it holds only
 that the signed subject is never an address.
 
 A person signed in with no admission passes no gate: every call is the uniform `403` with `not_invited` in the
 audit, the same refusal as anybody else.
 
-**A known address under a new pair.** A new pair is admitted only by an invitation of its own, as a new person
-with a new permanent id, as every first join is. Nothing is inherited from anybody: admissions are never matched by
-email (step 3). When its verified email is already held by a person admitted under another pair, the join goes
-ahead and its `identity:admitted` audit row carries `known_email` naming the earlier permanent id. There is no
-refusal for this case. If it is the same human, the operator runs the audited command `person-link <earlier
-permanent id> <issuer id> <subject>`. In one transaction it writes:
+**A known verified email under a new pair is the same person (the owner's decision, section 9).** When a pair
+batten has not seen before signs in, and its email is one an earlier person holds, batten merges it into that person.
 
-- a row in `identity_links` binding the new pair to the earlier permanent id, so the pair signs in as that id and
-  the new id is never signed again;
-- `removed_at` on each live admission of the new id, and a new admission for the earlier id with the same
-  invitation, role and scope. A moved admission does not count as another use of a capped invitation. When the
-  earlier id already holds the same live admission (same invitation, role and scope), no duplicate is inserted, and
-  the new id's admission is still ended;
-- a row in `identity_removals` (SD-040 3.6) for each scope it touches, so both hosts drop the admissions they hold
-  at the next call;
-- the required audit row `identity:linked`, with both ids and the number of admissions moved.
+*When a merge happens.* At the first admitted check or join of a pair that is bound to nobody, the door looks for
+the person holding its email: the address stored with their admissions or recorded with a pair already bound to
+them, compared after lowercasing the whole address and in no other way. It merges only when all of these hold:
 
-**`joined` for each inserted admission.** SD-034 decides entitlements from the allow row that `joined` writes, so
-without it the earlier id would be admitted to the scope and see nothing in it. After the transaction commits,
-`person-link` starts `joined` once for each admission it inserted, with the admission's id as its one parameter, as
-the outside door does after a join (SD-040 3.5). The operator command starts it with the operator's own credential,
-in the operator profile (ADR-025); the container host starts nothing new, so the rule that it starts no job but
-`joined`, and that only for admissions its door has just written, is unchanged. `joined` revalidates the admission
-as for any join, and is idempotent per admission. If a start fails, the command says so and exits non-zero, and
-running it again starts `joined` for the inserted admissions that have no allow row yet; SD-034's retry at the
-person's next call covers the same case from the door.
+- the ID token said `email_verified: true` at this sign-in. An email the issuer did not state it verified never
+  merges, whatever the registration's `email` setting says (3.2); if a person already holds it, the pair is refused
+  `merge_unverified` and no new person is made for it either;
+- exactly one person holds the address. If more than one does, the pair is refused `merge_ambiguous` and the
+  operator settles it;
+- the pair is bound to nobody. A pair is bound once, to one person, and is never moved by a later email: a person
+  whose address changes at the issuer keeps their binding, and a pair cannot be pointed at another person by
+  changing its email;
+- the registration reads the issuer's email (`email` is not `"never"`).
 
-**Rows the application wrote under the new id become unreachable once the two are linked**: nobody is signed as
-that id again, so whatever the person did under the new account before the link drops out of their view. The record
-moves no data. The operator guide's runbook therefore tells operators to link promptly, as soon as a `known_email`
-admission is confirmed to be the same human. The cheap way to make the loss rare is to tell the operator at the
-moment of such a join, by a notification on the `known_email` audit row, so the link can come before the person
-writes anything; that is about half a day and is not in the slices. A link is never removed by the host's login. The
-column grant for the admission's `email` and the table and grants for the link bindings are SD-040 3.9's.
+It is done in one transaction under the application's join lock (SD-034 5.11), so two new pairs with one address
+cannot each make a person.
+
+*What it writes.* A row in `identity_links` binding the pair, with its verified email, to the earlier permanent id,
+and the required audit row `identity:merged`: the permanent id, the pair's issuer id and subject, and the pair it
+was found through. The address itself is not in the audit row. Nothing else is written. **Nothing moves**: the new
+pair never had a permanent id of its own, so no admission, grant, exclusion or application row was ever written for
+it. The grants and exclusions SD-042 5 moves at a link have nothing to move here.
+
+*What each side sees.* The person signs in and is their earlier self at once, with every live admission, grant and
+row they had; their roles are still cut to what the new pair's issuer may hold (3.7). A person who was ended or
+removed comes back as the same id with nothing live, and needs a new invitation. The operator sees the audit row.
+The permanent id the application holds for the person never changes, so it has nothing to carry over, and the
+`linked` step below is not started at a merge.
+
+**Two permanent ids for one human: `person-link`.** The merge prevents a second id only when the email matches,
+so a case is left for the operator. A person can still end up with two accounts: invited at two addresses and
+signed in under a pair for each, or back after losing their address with a new pair and a new address. For these
+the operator runs the audited command `person-link <earlier permanent id> <issuer id> <subject>`, naming the pair
+of the newer account. That pair is in the `identity:admitted` audit row of the newer account, or, for a pair never
+admitted, in the `not_invited` audit row of its refused calls; both carry the issuer id and subject, never the
+address. In one transaction it writes:
+
+- a row in `identity_links` binding the pair, with its verified email, to the earlier id. If the pair already holds
+  a permanent id of its own (the newer id), every pair bound to the newer id is bound to the earlier id, so nobody
+  is signed as the newer id again;
+- `removed_at` on each live admission of the newer id, and an admission for the earlier id with the same
+  invitation, role and scope. A moved admission is not another use of a capped invitation, and one the earlier id
+  already holds is not duplicated;
+- every row of the grant record naming the newer id, allows and exclusions alike, rewritten to the earlier id (SD-042
+  5, with the owner's answer there that grants move as well as exclusions);
+- a row in `identity_removals` (SD-040 3.6) for each scope touched, so both hosts drop the newer id's admissions at
+  the next call;
+- the required audit row `identity:linked`, with both ids and the counts of admissions and grant rows moved.
+
+It is refused for an earlier id that is unknown or the same as the newer one, and for a pair whose verified email
+a third person holds. Running it again for a pair already bound to that earlier id writes nothing and only starts
+again what the first run started. After the transaction commits, it starts `joined` once for each admission it
+inserted, with the admission's id as its one parameter, as the outside door does after a join (SD-040 3.5), and then
+the release's `linked` step once, if the release declares one and a newer id existed. It starts both with the
+operator's own credential, in the operator profile (ADR-025). The container host starts nothing new, so the rule
+that it starts no job but `joined`, and that only for admissions its door has just written, is unchanged. If a
+start fails, the command says so and exits non-zero.
+
+**The `linked` step.** An optional release operation, declared as `linked` beside `joined` in the invitations
+declaration and checked as `joined` is: a mutation that declares no resource and that a batch actor may run. It is
+the simplest form that lets an application carry a person's work over. **It has a consumer**: an application whose
+owner decided that, when one person ends up with two accounts, their work moves to the first account. **It is
+wanted before client people are invited**, so its slice (5c) comes before the invited door is opened to them. What
+was asked of it, and what this record gives:
+
+1. **The two permanent ids, as asked**: `earlier`, the person linked to, and `newer`, the id the pair held. After a
+   link the caller's id is the earlier one, so the step is the only place the application learns the newer id. It is
+   **not started at the automatic merge**, which is the one difference from what was asked: a merge never mints a
+   newer id (above), so the application has no rows under one and nothing to move.
+2. **`scopes`, as asked**: one entry per moved admission, with `role`, `scope_kind` and `scope_id` as the release
+   declared the scope. The scope id is the application's own id for the scope, so where its client roles are scoped
+   to an account, it is the account id; batten knows no other notion of an account. Because the step runs as the
+   batch identity, the application can also list from its own rows the accounts where `newer` holds a role, which
+   covers a role that did not come from an admission.
+3. **On the host where the staff operations run, as the batch identity, as asked**: it is a job of the release,
+   started by the operator command as `joined` is and signed as the batch identity on the staff side (SD-040 3.4).
+   Batten starts it once per link and does not retry it. A rerun of `person-link` starts it again, so the handler is
+   idempotent per pair of ids; an application that declares it must make it so.
+4. **A refusal inside the handler is not a failed link, as asked**: the handler's result, whatever it says, is
+   recorded in the audit row `identity:linked_step`. Only a failed start or a raised error is a failure of the step,
+   and that is reported by the command's exit and in the same audit row.
+
+*If the step fails, or the staff host is not running.* The link is committed before anything is started, and
+nothing the step does undoes it. The person signs in as the earlier id at once, with the moved admissions and
+grants. What waits is only the application's own rows under the newer id, which the person does not see until the
+step has run; the operator runs `person-link` again once the staff host is up. The automatic merge starts nothing,
+so no sign-in ever waits on an application's handler or on the staff host. An application that does not declare
+`linked` is not told of a link, and its rows under the newer id are left behind; the operator guide says so.
+
+Neither the merge nor the link is undone by the host's login. The grants for `identity_links` (the outside role
+inserts bindings at a merge; the operator writes and rebinds them at a link; nobody deletes them) and for the admissions'
+`email` column are SD-040 3.9's.
 
 **SD-034's owner questions in this form:**
 
 | SD-034 question | Here |
 | --- | --- |
-| 5. A known verified email arriving with a new user id | **Still applies**, and is likelier: a person who deletes and recreates their account at the issuer, or arrives from a second issuer, has a new pair. Asked once, in section 9; the answer settles both records |
+| 5. A known verified email arriving with a new user id | **Decided by the owner, 2026-12-25: merge automatically on the verified email.** Recorded in section 9 of this record; it closes SD-034's question 5 too |
 | 6. A one-time confirmation link for shared links | **Falls away.** Every person who redeems an invitation, shared or not, has an email the issuer verified, or they cannot redeem. Batten sends no confirmation link. Where the issuer gives no `email_verified` claim, turning on `"issuer"` for it (the owner's decision, 3.2) is the same trust for shared links as for addressed ones |
 | A cap on open invitations per resource | **Still applies**, unchanged by sign-in. It belongs to SD-034's slice 4 ceilings; recommended there as an operator ceiling `maxOpen` per scope beside `maxUses` |
 | Roles that need extra fields at joining | **Still applies**, unchanged by sign-in. The join page that asks for them is not built (ROADMAP); it is the same page on every host |
@@ -551,7 +616,18 @@ Every refusal is a test:
 | A roster in the environment of the container host | Start refused |
 | A `GET` with no session preferring `text/html`; the same preferring JSON | `303` to `/_batten/sign-in/` with the path as `return`; the uniform `403` |
 | The entry with one issuer; with two | `303` to that issuer's start; a page with one link per issuer |
-| A new pair whose verified email an earlier person holds, with its own invitation; then `person-link` | Admitted as a new person, audit row with `known_email`; then signs in as the earlier permanent id, with an `identity_removals` row for each scope touched and the new id's held admissions dropped on both hosts at the next call; `joined` runs for each inserted admission and the earlier id can read the scope; a single-use invitation is not counted used again; an admission the earlier id already held is not duplicated |
+| A new pair with `email_verified: true` and an address an earlier person holds, with no invitation | Merged: signs in as the earlier permanent id with every live admission and can read its scopes; `identity_links` row and `identity:merged` audit row without the address; no new id is minted |
+| The same with the address in another case | Merged |
+| The same with `email_verified` false or absent, under `"claim"` and under `"issuer"` | `merge_unverified`; no new person |
+| An address two people hold | `merge_ambiguous` |
+| A bound pair whose email changes to another person's address | Still the first person; no merge |
+| Two new pairs with one new address joining at once | One person, one merge |
+| A merged pair from an issuer that may not hold a role the person holds | That role is cut (3.7) |
+| A person ended with `person-end`, then signing in under a new pair with the same address | Merged into the same id; admitted to nothing |
+| `person-link` for a never-admitted pair with a new address | Bound to the earlier id; `linked` not started |
+| `person-link` for the pair of a newer admitted id | Signs in as the earlier id; the newer id's admissions dropped on both hosts with an `identity_removals` row per scope; `joined` runs for each inserted admission and the earlier id can read the scope; a capped invitation is not counted used again; a held admission is not duplicated; the newer id's grant rows, allows and exclusions, name the earlier id |
+| The same with `linked` declared; undeclared; the handler returning a refusal; the handler raising; the start failing, then a rerun | `linked` gets `earlier`, `newer` and the moved scopes; not started; recorded, the link stands; recorded as failed, the link stands; non-zero exit, the rerun starts it again and writes nothing else |
+| `person-link` for an address a third person holds; for the earlier id itself | Refused |
 | The entry with two issuers and `return` holding `"><script>` | The page's links carry `return=%2F` (the rule failed); no markup from the request appears in the page |
 | A key set or discovery document 60,000 `[` deep; with duplicate members; with `NaN` | A failed fetch with backoff; the background task keeps running |
 | A failed fetch whose answer body holds a marker string | The audit row has the reason and status only; the marker appears in no audit row or log |
@@ -627,15 +703,16 @@ Working days for one engineer, including tests and review rounds. None starts be
 | 3 | `sign_in_attempts`, `sign_in_sessions` and `sign_in_issuers`: the stores migration, the grants, the store port, an in-memory store, the PostgreSQL store, the set-once rule, the sweep, and a conformance suite | — | 2 |
 | 4 | `OidcSignIn`: the entry route and `sign_in`, the routes with a callback per issuer, PKCE, `state` and `nonce`, the return path rule, the cookies, a new sign-in ending the old row, the code exchange with the secret from CONTRACT-028, `access.signIn` and its start checks (roster refused, `clientId` against the record, and `sign-in-client`), the per-issuer `email` setting with `"issuer"`, `ready`, forged headers ignored; contract text in CONTRACT-001 and CONTRACT-004, and the operator guide's page on registering an issuer, with the warning of 3.6 | 1, 2, 3, SD-038's host | 6 |
 | 5 | Issuer per role, and the invited door over this sign-in (SD-034 slice 5b): `Person` from `SignedIn`, `issuer_role`, the join page across the sign-in | 4 | 3 |
-| 5a | The verified email stored with every admission, `email_unverified` for a shared link, the `known_email` mark at joining and the `person-link` command with `joined` started for each inserted admission, as section 9 recommends | 5, SD-040 3.9's grants | 2 |
+| 5a | The verified email stored with every admission, `email_unverified` for a shared link, the merge on the verified email with its refusals, and `person-link` for a pair never admitted | 5, SD-040 3.9's grants | 2 |
+| 5c | `person-link` for a newer id: the admissions moved with `joined` started for each, the grant record's rows rewritten (SD-042 5), and the optional `linked` step declared, checked and started; contract text in CONTRACT-001 | 5a, SD-042's grant record | 2 |
 | 6 | Streams and agent turns end at sign-out and expiry; the session read folded with SD-040's removal and digest reads; `person-end` and the offboarding runbook; the tests of 3.8 | 4, SD-040 slice 3 | 2.5 |
 | 7 | The browser test on the local cluster with the test issuer as a process | 4, 5 | 2 |
 | 8 | Run B of section 6, then this record and the guide updated with its findings | 5, SD-038 deployed, the tenant of run A | 1 |
 
 | Total | Days | With 20 percent |
 | --- | --- | --- |
-| Slices 0, A and 2 to 8 | 23 | 27.5 |
-| Of which the invited door (slices 5 and 5a), which is G1 on this issuer | 5 | 6 |
+| Slices 0, A and 2 to 8 | 25 | 30 |
+| Of which the invited door (slices 5, 5a and 5c), which is G1 on this issuer | 7 | 8.5 |
 
 The `"issuer"` email setting is counted in slice 4 (half a day), since the first deployment's issuer is expected
 to need it.
@@ -661,40 +738,29 @@ identity provider; self-registration.
 - A role the issuer may not hold is never held by its subjects, whatever an invitation says.
 - A host becomes ready once every issuer has been fetched once; an issuer outage after that refuses new sign-ins
   from it and nothing else.
-- `person-end` ends every session and admission of one pair at the next call on every instance.
+- `person-end` ends every session and admission of one person at the next call on every instance.
+- A person who signs in under a new pair with the same verified email is the same person at once, and nothing is
+  merged on an email the issuer did not state it verified.
+- After `person-link` joins two ids, the newer id is never signed again, its admissions and grant rows are the
+  earlier id's, and a declared `linked` step got both ids whether or not it succeeded.
 
-## 9. Question for the owner
+## 9. Decisions
 
-This is SD-034's open question 5 asked in this host's form. **One answer settles it for both records.**
+**The owner's decision, 2026-12-25: merge automatically on the verified email.** The question put was SD-034's
+open question 5 in this host's form: a person whose verified email batten already holds arrives with a new `(issuer,
+subject)`, for example after recreating their account at the issuer or from a second issuer; is it the same
+person? The owner accepted this record with the answer that it is, consistent with their earlier answer to SD-034's
+question 4 ("We should merge. Any invited user should still be tied to a verified email so we should be able to
+treat Email as a merge key. We should never allow account creation without email validation"). The answer closes
+SD-034's question 5 as well; it is recorded here, and SD-034's question 5 points here. 3.10 says when a merge
+happens, when it is refused, and what it writes.
 
-**A person whose verified email batten already holds arrives with a new `(issuer, subject)`**, for example after
-deleting and recreating their account at the issuer, or from a second issuer. Should batten treat them as the same
-person?
+What the choice accepts, as it was put: whoever controls a verified address later inherits everything the earlier
+holder of that address was admitted to, with no invitation, so a merge is the main way to take over a person, and
+the refusals of 3.10 are its guard. What it gains: no operator step, and no lost continuity for a person who signs
+in under a new identity with the same verified email.
 
-**How this differs from SD-034's question 4.** The owner answered that one: merge, the verified email is the merge
-key, and no account is made without email validation. But there the two identities are tied by more than the email:
-SD-034 5.11 merges only when the platform user id also agrees, or when an operator links the two. Here the platform
-user id is exactly what differs, so nothing but the email ties the new sign-in identity to the old person. That is
-why the recommendation is not to merge.
-
-- **Merge automatically on the verified email.** Whoever controls the mailbox later inherits everything the earlier
-  holder of that email was ever admitted to, with no invitation: an address passed to someone new, a hijacked
-  mailbox, or an issuer whose verification is weaker than believed. The harm is unbounded, because one mailbox
-  proof unlocks every scope and all history, where an invitation unlocks only the one scope someone chose to grant.
-  The benefit: no operator step, and no lost continuity for a person who signs in under a new identity with the
-  same verified email; they keep their history and scopes at once.
-- **Treat the new sign-in identity as a new person unless an operator links them.** It is admitted only by an
-  invitation of its own, as a new person, and inherits nothing; the admission is audited as a known email, so an
-  operator can link the two with `person-link` (3.10). Nothing is taken over automatically; what remains is someone
-  talking an operator into running the link command, whose audit row is the control on that. The cost: the person's
-  earlier history, admissions and rows stay under the old id and are not visible to the new account unless an
-  operator links them, and until then they need a new invitation to each scope they want. Once an operator links
-  them, the earlier history comes back, but whatever they wrote under the new account becomes unreachable, so
-  operators are told to link promptly.
-
-**Recommended: a new person unless an operator links them.** Batten never joins two identities on an email alone.
-
-**Decided in this record, open to the owner at acceptance:**
+**Decided in this record and accepted with it:**
 
 - The session bounds are operator settings with defaults of 12 hours idle and 7 days in all. Where people are
   removed at the identity provider and not in batten, the operator sets the maximum to 1 day, and the runbook ends
@@ -704,6 +770,7 @@ why the recommendation is not to merge.
   run A confirms the claim is missing (3.2).
 - No JOSE library: the verifier is batten's own, over `cryptography` (section 4).
 - No roster on the container host in the first release (3.1).
-- A known email under a new sign-in identity is never refused: it is admitted only by its own invitation, as a new
-  person, audited as a known email, and nothing is inherited unless an operator links the two (3.10). Refusing would
-  add no safety, since nothing is inherited either way, only lockout.
+- A merge needs an email the issuer stated it verified; a held email that is not stated verified neither merges
+  nor makes a new person (3.10).
+- `person-link` stays, for two ids of one human that no email ties; it moves admissions and grant rows, and starts
+  the optional `linked` step, which is not started at a merge (3.10).
