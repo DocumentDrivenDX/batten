@@ -215,9 +215,13 @@ runs `_job_command.py:job_command` in this order:
 - **Three answers:**
   - `None`: not admitted;
   - a `Person`: admitted, with roles that may be incomplete;
-  - `not_known`: the roster can never say. This is the answer when a workspace group admits
-    people and the subject is not on the pinned roster (`databricks/_people.py`). A person
-    admitted by invitation is answered from the invitations.
+  - `not_known`: the roster can never say. This is the answer when the deployment admits people
+    by workspace group or by invitation, and the subject is not on the pinned roster
+    (`databricks/_people.py:PinnedRoster`).
+- **The invitation is answered in the App only.** A job composes without the invitations
+  (`_job.py:run_job` calls `hosted_execution`, which passes no served state), so the roster has no
+  invitation lookup there. An invited person who is not on the pinned roster gets `not_known` in a
+  job.
 - **One code for every refusal.** An absent, pending, denied, revoked or expired grant, and an
   unreadable ledger, all reach the application as `permission_denied`. `people` does not use the
   `_CODES` map (`permission_revoked`, `permission_expired`) that other capabilities use.
@@ -270,6 +274,8 @@ is.
 - **The operator's tools' own reads of batten's keys** (decision 5).
 - **An application's own environment names for things this record does not bind,** such as who
   reviews its content or where a repository lives.
+- **Application code that imitates a workspace or calls the platform's client directly.** It runs
+  inside the host's process. The release review and the approval are the control for it.
 
 The endpoint, the workspace host and the scope are approved by whoever pins the digest, not by the
 ledger's approver. That is why preparation must show them (decision 11).
@@ -326,9 +332,30 @@ not a second way to bind:
   - it answers the principal check and the jobs API.
 - The bindings still come from the test's own prepared documents. The fake only answers for what
   those documents name, so a test exercises the production path, refusals included.
-- Only the direct `EmbeddedHost(...)` constructor and a test entry for one job run accept it.
-  `from_environment`, `job_main` and the stock entries take no such argument, so a deployed process
-  cannot be given one.
+- **Where it lives.** The fake, and every entry or constructor path that accepts it, ship in a
+  distribution of their own, `novirhyza-batten-testing` (module `batten.testing`). That
+  distribution is in neither lock. `EmbeddedHost`, `from_environment`, `job_main` and the stock
+  entries take no fake.
+- **The control is the start check that already exists.** ADR-024 decisions 3 and 5 refuse an App
+  or job process that has a distribution installed that is neither locked nor the one declared
+  application wheel. In an App, the declared install file cannot even install it. No lock widens,
+  and no accepted text changes.
+- **What a test process does about the start check.** A test environment has the test support
+  installed, and the real entries always run the check, so tests do not use the real entries. The
+  test entries load the test's prepared documents with batten's `load`, which checks the documents
+  and the digest but not the installed environment. That is the split ADR-024 decision 6 already
+  makes for preparation, which calls only `load`.
+- **What this guarantees, and what it does not.**
+  - It stops a deployment that carries batten's test support.
+  - It does not stop application code that imitates a workspace on purpose. That code runs inside
+    the host's process, so the release review and the approval are the control for it, as they are
+    for any direct use of the platform's client.
+  - A job whose own entry point routes around `job_main` also routes around the start check, which
+    only batten's entries run. The test support therefore also refuses to start in a process that
+    the platform marks as an App or as job compute. That is a backstop, not the control.
+- **One more distribution to build.** Batten builds it with the others, at the same version. A
+  release would publish it, because applications install it from the package index for their own
+  tests. That is a ninth publishing leg, and the owner registers its trusted publisher once.
 
 **The release's operations.** An application may keep reading the manifest of the bundle it was
 started with, to choose its own hooks and settings. The bundle is pinned and admitted, so that
@@ -344,7 +371,10 @@ the operations, the built model and secrets, and a jobs client.
 from the document. `effective_bindings` changes with it.
 - The standalone host takes no code, so it has no model execution limits (decision 7). It therefore
   refuses, at load, a release that declares `model`.
-- Today such a release starts there and every call is refused as `capability_unavailable`.
+- The outcome does not change: the standalone host refuses such a release at start today too.
+  With no bindings, `check_bindings` refuses a composed release. With the authors-only bindings,
+  composition refuses a declared alias with no binding as `capability_unavailable`. The refusal is
+  only found earlier, at preparation, so nobody loses a service they had.
 - When limits have a declared home (decision 7, not chosen), the standalone host can serve the
   model too.
 
@@ -564,9 +594,11 @@ operator what to do: approve, re-approve, or look at the ledger.
 
 **`not_known` is an answer, not a refusal.** It means the roster cannot say.
 - The application treats the person as not confirmed and skips the work for them.
-- Consequence: on a deployment that admits people by workspace group, scheduled work for a person
-  admitted only through a group is skipped until the host can answer for them.
-- Answering for group-admitted people belongs to group admission, not to this record.
+- Consequence: on a deployment that admits people by workspace group or by invitation, scheduled
+  work for a person admitted only through a group, or only by invitation, is skipped until a job
+  can answer for them.
+- This record states that limit and changes no behaviour for it. Answering for such people in a job
+  is later work of its own.
 
 An operator who does not want the lookup stops the schedule, or ships a release that does not
 declare `people`.
@@ -584,10 +616,32 @@ source, also when the release declares no purposes.
 ### Decision 10. Authors and the ledger policy come under the approval
 
 This is a slice of its own, and the first (slice 1).
-- **Authors.** They come from the environment document, as a list of principals, written by
-  preparation from `--authors`. `BATTEN_MANIFEST_AUTHORS` leaves the task parameters and the App's
-  configuration.
+- **Authors are required.** They come from the environment document, as a list of principals,
+  written by preparation from `--authors`.
+  - Preparation has no default for `--authors`. Leaving it out is refused, so the list cannot be
+    empty because something was forgotten.
+  - An empty list is allowed only in an explicit form, `--no-authors`, which cannot be produced by
+    leaving something out. The document then carries `"authors": []`.
+  - With an empty list, preparation prints next to the digest that no authors are named and that
+    the stop on an author approving their own release is off for this deployment. **With an empty
+    list the control is off.**
+  - The empty form exists so that one person can rehearse a deployment, visibly. A standing
+    deployment names its authors.
+- **The authors' form.** They are written in the same principal form that the approver gives with
+  `--as`, for example `user:<email>`. Today the two are compared as exact strings
+  (`permissions/_ledger.py:_authorize`). The form itself is settled with the question of the
+  approver's identity, which is open before the owner and separate from this record.
+- **`BATTEN_MANIFEST_AUTHORS` is refused** at start in the App and the job once the slice lands,
+  as decision 5 refuses the secret names, so the old route cannot linger. It also leaves the job
+  settings names (`NAMES`). It is read nowhere else today: not by the local host and not by an
+  operator command. After the slice it is gone everywhere.
+- **The fix in progress** honours the variable when an application's bindings set no authors, and
+  refuses two different lists given together. The slice removes both together with the `authors`
+  field. With the field gone, there is nothing left to differ.
 - **Policy.** It is batten's default `Policy()` on a deployed host. The factory field goes.
+
+*Not chosen:* **an optional list, empty by default.** Forgetting it would silently turn the control
+off, which is today's fault.
 
 **What this control can stop:**
 - An author approving their own release by mistake.
@@ -609,6 +663,7 @@ This is a slice of its own, and the first (slice 1).
 ### Decision 11. Preparation shows what is pinned
 
 - Preparation prints each binding next to the digest:
+  - the authors, in every case, or that none are named and the stop is off;
   - the workspace host;
   - the endpoint and budget per alias;
   - the secret source;
@@ -858,7 +913,8 @@ Each change is made in the pull request of its slice, with these sentences or cl
 
 > A refused ask fails the run. `people` reports `permission_pending`, `permission_revoked`,
 > `permission_expired` and `unavailable` apart. `not_known` is an answer, not a refusal: the
-> application treats the person as not confirmed.
+> application treats the person as not confirmed. In a job, `not_known` is the answer for a person
+> admitted only by workspace group or only by invitation.
 
 **SD-038 (draft 304).** By its owner, after acceptance, from the SD-038 designer's own note:
 - **3.6:** "batten's own keys and SD-039's client secret are read through the secrets binding's
@@ -897,11 +953,13 @@ Sizes are rough, including tests.
 
 1. **Authors and policy.** First: it is independent of the other slices and of drafts 315 and 317,
    and it restores a control that is silently off today (section 2.4).
-   - `authors` in the environment document, from `--authors`.
-   - `BATTEN_MANIFEST_AUTHORS` leaves `NAMES`.
-   - `authors` and `policy` removed from `DatabricksBindings`.
+   - `authors` in the environment document, required; `--authors` or the explicit `--no-authors`,
+     printed at preparation.
+   - `BATTEN_MANIFEST_AUTHORS` leaves `NAMES` and is refused at start in the App and the job.
+   - `authors` and `policy` removed from `DatabricksBindings`, with the fix in progress's
+     fall-back and its refusal of two different lists.
 
-   About 200 lines. It replaces the variable that the fix in progress honours.
+   About 250 lines. It replaces the variable that the fix in progress honours.
 
    *An application can then delete:* the authors line of its App configuration and its job
    parameters.
@@ -911,7 +969,7 @@ Sizes are rough, including tests.
    - `DatabricksBindings.model_limits` as the one home of limits, and the agent windows with the
      profile and revision batten sets.
    - One builder for every entry point; the standalone host refuses `model`.
-   - The model part of `FakeWorkspace`.
+   - The model part of `FakeWorkspace`, in the new `novirhyza-batten-testing` distribution.
    - `DatabricksBindings.model`, the public `serving_alias` and `AgentBindingConfig.model_limits`
      removed.
    - Preparation writes and prints the binding.
@@ -930,6 +988,10 @@ Sizes are rough, including tests.
    - The collision refusals.
    - The secrets part of `FakeWorkspace`.
    - `DatabricksBindings.secrets` removed.
+
+   If SD-038 is not accepted, the slice lands on `main` without the `directory:` form and without
+   the platform field. The scope source is then the only one, and the `directory:` form comes with
+   the container platform, whenever that is decided.
 
    About 650 lines.
 
@@ -963,6 +1025,11 @@ These are decisions of the record, each one open to the owner's overrule:
    reads until they are tied to the deployment (decision 5).
 3. **The workspace host is pinned in the model binding and compared at start** (decision 12).
 4. **Execution limits stay in the application's code,** in one home, rather than being declared in
-   the release (decision 7).
+   the release (decision 7). Until limits have a declared home, the stock standalone host refuses
+   any release that declares `model`.
 5. **A refused roster question fails the run,** and `not_known` is an answer (decision 8).
 6. **An embedded application's page files are left for a record of their own** (section 7).
+7. **The author list is required; an empty one must be explicit** and is printed as "control off".
+   This bears on whether a deployment needs a second person (decision 10).
+8. **A new test-support distribution,** in neither lock, published with each release; its trusted
+   publisher needs registering once (decision 2).
