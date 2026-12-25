@@ -489,12 +489,17 @@ Two more pieces of the identity component are SD-039's, and their grants are set
   `address` is null means the person has none and is found by nobody. `address` is kept exactly as given;
   `fold_key` is computed by batten's own fold function (SD-039 3.6), never by PostgreSQL's `lower()`.
   `login` defaults to `session_user` and `set_at` to the database's `clock_timestamp()`, and neither is in
-  any role's insert column grant. It holds many rows per person, so its key is a surrogate sequence, not
-  (application, person_id). An index on (application, person_id, set_at) finds the newest row, and a
+  any role's insert column grant. It holds many rows per person, so its key is a sequence the database
+  generates, not (application, person_id), and "newest" means the highest sequence value, not the latest
+  `set_at`, so that two rows written in one transaction are still ordered. An index on (application,
+  person_id, sequence) finds the newest row, and a
   non-unique index on (application, fold_key) serves the lookup, so that two holders are both seen and the
   merge is refused `merge_ambiguous`. The outside role may select from it and insert only `application`,
   `person_id`, `address` and `fold_key`; its insert policy admits only a `person_id` with the `invited:`
-  prefix that has no `identity_ended` row. It may not update or delete.
+  prefix that has no `identity_ended` row. It may not update or delete. A refused insert aborts the
+  transaction it is in, so the door does not attempt one for a person with the ended mark (one linked back
+  after `person-end`) and the sign-in goes on. A person whose current address is cleared is given one again
+  at their next sign-in whose email counts as verified, which the recovery step of 4.1 relies on.
 - **The ended mark.** `identity_ended (application, person_id, ended_at, login)`, keyed by (application,
   person_id) so that it is set once; `ended_at` and `login` are filled by the database. The outside role may
   only select from it.
