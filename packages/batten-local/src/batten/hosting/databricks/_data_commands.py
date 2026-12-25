@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import psycopg
-from batten.hosting.local.artifacts import parse_json
+from batten.hosting.local.artifacts import ArgumentParser, parse_json
 from batten.lakebase import LakebaseCredentials, LakebaseError
 from batten.umf_postgres.hosted import connect_once
 from batten.umf_postgres.local.provision import create_login_role
@@ -74,7 +74,7 @@ def _probe(connection: Any) -> str:
 
 
 def probe_command(argv: list[str], admit: Admit) -> int:
-    parser = argparse.ArgumentParser(prog="batten-databricks lakebase-probe")
+    parser = ArgumentParser(prog="batten-databricks lakebase-probe")
     parser.add_argument("bundle", type=Path)
     parser.add_argument("deployment", type=Path)
     args = parser.parse_args(argv)
@@ -128,7 +128,7 @@ def write_new(outputs: dict[Path, bytes]) -> None:
 
 
 def prepare_command(argv: list[str], admit: Admit) -> int:
-    parser = argparse.ArgumentParser(prog="batten-databricks tables-prepare")
+    parser = ArgumentParser(prog="batten-databricks tables-prepare")
     parser.add_argument("bundle", type=Path)
     parser.add_argument("deployment", type=Path)
     for name in ("--configuration", "--prepared-migration", "--binding"):
@@ -197,7 +197,7 @@ def tables_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def tables_command(argv: list[str], admit: Admit) -> int:
-    parser = argparse.ArgumentParser(prog="batten-databricks tables-migrate")
+    parser = ArgumentParser(prog="batten-databricks tables-migrate")
     tables_arguments(parser)
     args = parser.parse_args(argv)
     try:
@@ -427,16 +427,26 @@ def prepared_migration(args: argparse.Namespace, data: DataBinding) -> int:
     )
     with connect_once(provisioning_dsn(data), autocommit=True) as db:
         if args.install:
-            done = install_prepared_tables(
-                db,
-                migration,
-                binding,
-                **pins,
-                people=roles["people"],
-                memberships=roles["memberships"],
-                adopt_roles=args.adopt_roles,
-                identity=key_store(args.identity_key_file, args.identity_key_secret),
-            )
+            try:
+                done = install_prepared_tables(
+                    db,
+                    migration,
+                    binding,
+                    **pins,
+                    people=roles["people"],
+                    memberships=roles["memberships"],
+                    adopt_roles=args.adopt_roles,
+                    identity=key_store(
+                        args.identity_key_file, args.identity_key_secret
+                    ),
+                )
+            except psycopg.errors.DuplicateObject as error:
+                if args.adopt_roles:
+                    raise
+                raise ValueError(
+                    f"{str(error).splitlines()[0]}; if the roles are left from an "
+                    "earlier installation in this cluster, repeat with --adopt-roles"
+                ) from error
         else:
             done = {
                 "head": apply_prepared_upgrade(

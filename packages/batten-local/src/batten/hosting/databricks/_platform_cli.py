@@ -14,6 +14,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
+from batten.hosting.local.artifacts import ArgumentParser
 from batten.platform import (
     Approval,
     AssetError,
@@ -43,7 +44,7 @@ _OPENER = urllib.request.build_opener(_NoRedirect)
 
 
 def arguments(argv: list[str]) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(prog="batten-databricks platform")
+    parser = ArgumentParser(prog="batten-databricks platform")
     parser.add_argument("action", choices=["plan", "apply", "recover"])
     parser.add_argument("bundle", type=Path)
     parser.add_argument("deployment", type=Path)

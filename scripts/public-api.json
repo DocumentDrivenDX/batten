@@ -1,5 +1,6 @@
 {
   "batten.hosting.local.artifacts": [
+    "ArgumentParser",
     "DrainingServer",
     "TABLES",
     "LocalObservations",
@@ -942,9 +943,11 @@
     "canonical",
     "default_allow",
     "digest",
+    "fold_principal",
     "holds",
     "make_request",
     "narrows",
+    "principal_problem",
     "status_of"
   ],
   "batten.permissions.sqlite": [
