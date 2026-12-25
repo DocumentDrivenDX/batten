@@ -13,8 +13,8 @@ it made, including after a failure. Nothing it produces is committed.
 
 Covered: P1 (roles and grants as the provisioning identity), P2 (verify-full against Batten's
 default roots, the certifi bundle), P3 (a per-connection credential that outlives one token), P4
-(first call after the instance is stopped and started), P5 (which vector extension and schema), P7 (no prepared
-statements). P6, P8 and P9 need a deployable probe app and are not covered by this script."""
+(first call after the instance is stopped and started), P5 (which vector extension and schema),
+P7 (no prepared statements). P6, P8 and P9 need a deployable probe app and are not covered by this script."""
 
 from __future__ import annotations
 

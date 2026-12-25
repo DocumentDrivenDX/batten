@@ -10,7 +10,8 @@ by a stand-in, plus probe routes (`probes/host_app`). App `c` is the permission 
     uv run python scripts/workspace_host.py --state S --root R stage
     uv run python scripts/workspace_host.py --state S job '[{"do":"provision"}]'
     uv run python scripts/workspace_host.py --state S deploy c a b
-    uv run python scripts/workspace_host.py --state S job '[{"do":"cli","argv":["list"]}]'
+    uv run python scripts/workspace_host.py --state S job \
+        '[{"do":"cli","argv":["list","--status","pending"]}]'
     uv run python scripts/workspace_host.py --state S job \
         '[{"do":"cli","argv":["approve","ID","--as","user:operator@example.org"]}]'
     uv run python scripts/workspace_host.py --state S deploy a b
@@ -21,8 +22,14 @@ by a stand-in, plus probe routes (`probes/host_app`). App `c` is the permission 
 failed run. `stage` builds the wheels, the release and the source folders under `R` (outside the
 checkout, not existing yet) and syncs them. The job provisions the stores schema; Apps `a` and `b`
 then submit their permission requests and refuse to start until each is approved, through the
-job's `permissions` command or App `c`. `down` deletes everything and lists what is left. Nothing
-it produces is committed."""
+job's `permissions` command or App `c`. `down` deletes everything and lists what is left.
+Nothing it produces is committed.
+
+The probe's operator job runs in serverless environment version 3 (Python 3.12) with Batten's
+own wheels and their declared dependencies, unpinned, not in the locked `databricks-operator`
+profile of ADR-025: that lock has no Linux aarch64 target, and serverless compute on the dev
+workspace is Linux aarch64. No lock check runs; the job calls `_permissions_cli` and `migrate`
+directly. This is a limit of the probe, not how an operator runs these commands."""
 
 from __future__ import annotations
 

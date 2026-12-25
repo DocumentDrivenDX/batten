@@ -1,5 +1,10 @@
-"""Runs inside a Databricks serverless job, as the operator, against Lakebase, with Batten's own
-wheels and their dependencies installed as the job's environment.
+"""Runs inside a Databricks serverless job, as the operator, against Lakebase.
+
+The probe's operator job runs in serverless environment version 3 (Python 3.12) with Batten's
+own wheels and their declared dependencies, unpinned, not in the locked `databricks-operator`
+profile of ADR-025: that lock has no Linux aarch64 target, and serverless compute on the dev
+workspace is Linux aarch64. No lock check runs; the job calls `_permissions_cli` and `migrate`
+directly. This is a limit of the probe, not how an operator runs these commands.
 
 Argument: a JSON file (in the synced workspace folder) with `host`, `database`, `endpoint`,
 `user`, `schema`, `components`, `logins` and `steps`. A step is `provision` (create or upgrade
