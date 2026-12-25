@@ -274,8 +274,9 @@ is.
 - **The operator's tools' own reads of batten's keys** (decision 5).
 - **An application's own environment names for things this record does not bind,** such as who
   reviews its content or where a repository lives.
-- **Application code that imitates a workspace or calls the platform's client directly.** It runs
-  inside the host's process. The release review and the approval are the control for it.
+- **Application code that goes around batten's entries, imitates a workspace or calls the
+  platform's client directly,** on the App route or the job route. It runs inside the host's
+  process and skips the start check. The release review and the approval are the control for it.
 
 The endpoint, the workspace host and the scope are approved by whoever pins the digest, not by the
 ledger's approver. That is why preparation must show them (decision 11).
@@ -308,6 +309,14 @@ serves every entry point: the embedded App, the stock standalone App and the job
   Setting them is then a type error, not a runtime refusal.
 - `serving_alias` leaves the public interface.
 - `job_main` and `EmbeddedHost.from_environment` keep their signatures.
+- **`EmbeddedHost.from_environment` is the only public way into the embedded host.**
+  - Today the direct constructor, `EmbeddedHost(deployment, database, ...)`
+    (`embedded.py:EmbeddedHost.__init__`), takes from application code the database, the
+    verifier, the bindings, the ledger key, the host material, the identity key and the authors.
+    It runs no start check.
+  - So a deployed App could go around decision 5 and slice 1 with no fake at all.
+  - The constructor becomes private. Only `from_environment`, which runs `admit` and so the start
+    check, and the test support reach it.
 
 **What the application's code keeps.** Only what is really code:
 - hooks and `execution`;
@@ -334,8 +343,9 @@ not a second way to bind:
   those documents name, so a test exercises the production path, refusals included.
 - **Where it lives.** The fake, and every entry or constructor path that accepts it, ship in a
   distribution of their own, `novirhyza-batten-testing` (module `batten.testing`). That
-  distribution is in neither lock. `EmbeddedHost`, `from_environment`, `job_main` and the stock
-  entries take no fake.
+  distribution is in neither lock. `from_environment`, `job_main` and the stock entries take no
+  fake. The private constructor is reached from outside batten's main distribution only by the test
+  support.
 - **The control is the start check that already exists.** ADR-024 decisions 3 and 5 refuse an App
   or job process that has a distribution installed that is neither locked nor the one declared
   application wheel. In an App, the declared install file cannot even install it. No lock widens,
@@ -347,15 +357,24 @@ not a second way to bind:
   makes for preparation, which calls only `load`.
 - **What this guarantees, and what it does not.**
   - It stops a deployment that carries batten's test support.
-  - It does not stop application code that imitates a workspace on purpose. That code runs inside
-    the host's process, so the release review and the approval are the control for it, as they are
-    for any direct use of the platform's client.
-  - A job whose own entry point routes around `job_main` also routes around the start check, which
-    only batten's entries run. The test support therefore also refuses to start in a process that
-    the platform marks as an App or as job compute. That is a backstop, not the control.
+  - The control is the start check, which batten's entries always run: `from_environment` on the
+    App route, `job_main` and the stock command on the job route.
+  - Application code that goes around batten's entries on purpose skips it, on either route: an
+    App whose own code builds the host around `from_environment`, or a job whose own entry point
+    goes around `job_main`. That code runs inside the host's process. The release review and the
+    approval are the control for it, as they are for any direct use of the platform's client.
 - **One more distribution to build.** Batten builds it with the others, at the same version. A
   release would publish it, because applications install it from the package index for their own
   tests. That is a ninth publishing leg, and the owner registers its trusted publisher once.
+
+*Not chosen:* **a second layer that refuses the test support where the platform marks a process as
+an App or as job compute.**
+- It would rest on environment variables that application code can delete before the test support
+  is imported.
+- Whether serverless job compute sets such a variable at all is not known.
+- With the constructor private, a conforming application has one way in, and the start check
+  always runs there. The second layer would catch only an accident in an application that already
+  goes around batten's entries.
 
 **The release's operations.** An application may keep reading the manifest of the bundle it was
 started with, to choose its own hooks and settings. The bundle is pinned and admitted, so that
@@ -946,6 +965,8 @@ Each change is made in the pull request of its slice, with these sentences or cl
 - `serving_alias` is removed.
 - The `DatabricksBindings` fields named in decision 2 are removed, and `model_limits` is added.
 - `AgentBindingConfig.model_limits` is removed, and its `context` changes type.
+- The `EmbeddedHost` constructor leaves the public interface; `EmbeddedHost.from_environment`
+  stays.
 
 ## 11. Slices, order and size
 
@@ -958,8 +979,20 @@ Sizes are rough, including tests.
    - `BATTEN_MANIFEST_AUTHORS` leaves `NAMES` and is refused at start in the App and the job.
    - `authors` and `policy` removed from `DatabricksBindings`, with the fix in progress's
      fall-back and its refusal of two different lists.
+   - The variable also leaves `scripts/boundary_checks.py` and `scripts/workspace_host_build.py`.
+     The runtime reads are exactly the three entries: the embedded App, the job and the standalone
+     App.
+   - The `EmbeddedHost` constructor becomes private, because its `authors` argument is a route
+     around this slice. This slice creates `novirhyza-batten-testing` with a test host entry that
+     takes what the constructor takes today. Slices 2 and 3 add the fakes and drop the key
+     arguments.
+   - An application that calls the constructor directly today changes:
+     - its App calls `from_environment` with its bindings;
+     - its tests use the test host entry.
 
-   About 250 lines. It replaces the variable that the fix in progress honours.
+     Batten's own tests that construct the host move the same way.
+
+   About 350 lines. It replaces the variable that the fix in progress honours.
 
    *An application can then delete:* the authors line of its App configuration and its job
    parameters.
@@ -1033,3 +1066,5 @@ These are decisions of the record, each one open to the owner's overrule:
    This bears on whether a deployment needs a second person (decision 10).
 8. **A new test-support distribution,** in neither lock, published with each release; its trusted
    publisher needs registering once (decision 2).
+9. **One public way into the embedded host:** `from_environment`; the constructor becomes private
+   (decision 2).
