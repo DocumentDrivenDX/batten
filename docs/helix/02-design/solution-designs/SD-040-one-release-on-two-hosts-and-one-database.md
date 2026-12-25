@@ -30,15 +30,16 @@ ddx:
 
 # SD-040: One release on two hosts and one database
 
-**Status**: Proposed. Nothing in this record is built. It depends on SD-038 (a host for
+**Status**: Accepted by the owner on 2026-12-25, as it stands, for the first release. Nothing in this
+record is built. It depends on SD-038 (a host for
 container platforms, the container host) and SD-039 (an OIDC sign-in verifier), which are designed beside it, and on
 [SD-034](SD-034-people-admitted-by-invitation.md) and
 [SD-035](SD-035-a-person-added-while-the-host-runs.md). It needs a change in UMF's signed identity
 profile (section 5), carried by an ordinary UMF release once that change is reviewed and merged; the
 owner tags it and is asked then. Batten is read at `24080727`, UMF at `umf-v0.10.24`. The container host
 signs people only, never the batch identity (3.3, 3.4): that is the design, which
-the owner sees at acceptance. Section 4 lists what a fully compromised container host could still do,
-for the owner to accept or remove (section 10). Section 3.6 is the removal rule for SD-038 and SD-039 too, and all three call its table the removals
+the owner accepted. Section 4 lists what a fully compromised container host could still do, which the
+owner accepted for the first release (section 10). Section 3.6 is the removal rule for SD-038 and SD-039 too, and all three call its table the removals
 table.
 
 ## 1. The question
@@ -160,7 +161,7 @@ signer, and no signer's prefix is a prefix of another signer's. For the release 
 
 | Signer | Logins | Kinds | Subject prefixes | Roles |
 | --- | --- | --- | --- | --- |
-| `staff` | the App's password login (SD-035 5.2) | `person`, `batch` | `workspace-user:` | `["*"]` |
+| `staff` | the App's own role, with no stored password (3.3) | `person`, `batch` | `workspace-user:` | `["*"]` |
 | `outside` | the container host's service principal's role (3.3) | `person` | `invited:` | the roles its issuers may hold (SD-039's issuer per role) |
 
 A compromised container host holds the `outside` key and the `outside` login only. A value it signs for
@@ -170,6 +171,11 @@ role outside the `outside` signer's roles does not verify, but no row rule reads
 database that bound only turns a value into no access; it protects something once UMF's role rules exist.
 
 The two prefixes do not overlap only because the staff deployment mints no `invited:` ids (3.5).
+
+A human who uses both sides, as staff through Databricks and as an outside person through the invitation
+sign-in, has two ids, one `workspace-user:` and one `invited:`. A link (SD-042) joins sign-ins under one
+permanent id within one signer's prefix only, and no link crosses signers, because no id may be signable by
+both keys. Records that are theirs on one side are not theirs on the other.
 
 **Batten's part.**
 
@@ -224,11 +230,29 @@ The two prefixes do not overlap only because the staff deployment mints no `invi
   logins, every kind, every prefix batten mints and every role, and serves one host as before. Two hosts
   need a `0.2` installation, which is a new installation (section 5); an existing one is not converted.
 
+**Database logins.** Each host has its own database login, and each host's logins belong to its signer:
+UMF's `0.2` profile accepts several logins per installation as the logins of its signers (section 5), with
+no separate list of host logins. Each host's key verifies only on its own signer's logins, and only for its
+own signer's prefixes and kinds. The two hosts are therefore not equally trusted: the staff host may sign
+any `workspace-user:` person and the batch identity, the container host only `invited:` people (4.1).
+
+**The database login of the staff host** is the App's own role, with no stored password. The operator
+makes it with `databricks_create_role` for the App's service principal and attaches no database resource
+to the App; the App mints its own credential, and jobs that run as the App's principal sign in as the same
+role. The role must have no `REPLICATION`, which UMF refuses. This was observed on the dev workspace from
+2026-12-23 to 2026-12-25 (the shared-login route trials): a role made this way had no `REPLICATION` and no
+memberships, and the App and a job running as its principal signed in to it with a minted credential and
+`verify-full`. On 2026-12-23 a database resource that made the role itself gave it `REPLICATION`; on
+2026-12-25 a resource attached to an already made role left `REPLICATION` off, but a deployment with the
+resource attached was not tried, so none is attached and the start check of 3.3 refuses the start if
+`REPLICATION` appears. Replacing the App replaces its principal, which is a signer change
+(`tables-migrate --signer`), not a new installation.
+
 **The database login of the container host** is its service principal's own Lakebase role. The operator
 makes it with the `databricks_create_role` SQL function, which gives it no `REPLICATION` and lets the
 installation's owner administer it. It signs in only with the credential it mints (SD-038), and there is no
-password login. The role API and an App's database resource both give `REPLICATION`, which cannot be removed,
-so neither is used to make it. UMF's login checks (no superuser, row-security bypass, role creation or
+password login. The role API, and an App's database resource that makes the role itself, both give
+`REPLICATION`, which cannot be removed, so neither is used to make it. UMF's login checks (no superuser, row-security bypass, role creation or
 replication, and no path to a key reader) are made on that role at installation, at a signer change and
 at inspection, and batten makes the same checks at each start (above). This was
 seen on the dev workspace: a role made this way had no `REPLICATION` and no memberships, a minted credential
@@ -455,7 +479,7 @@ Two more pieces of the identity component are SD-039's, and their grants are set
 | Secret | Databricks host | Container host |
 | --- | --- | --- |
 | Identity key | the `staff` signer's | the `outside` signer's |
-| Database login | the App's password login | no password: its service principal's role, made with `databricks_create_role`, with the credential it mints (3.3) |
+| Database login | no password: the App's own role, made with `databricks_create_role`, with the credential the App mints (3.3) | no password: its service principal's role, made with `databricks_create_role`, with the credential it mints (3.3) |
 | `BATTEN_HOST_MATERIAL` (cursor and saved-result secrets) | its own | its own, different value; cursors and saved results are used on the host that issued them |
 | Ledger key (`BATTEN_LEDGER_KEY`) | yes: it writes the ledger | yes, read only: it verifies realtime channel and capability grants (CONTRACT-027). It can compute an event but cannot write one |
 | Service principal credential | the App's own principal (platform) | its own principal's secret. It is also its database login: the host mints its database credential with it |
@@ -532,7 +556,9 @@ as 3.5 defines it.
 ### 4.1 What a fully compromised container host can still do
 
 Assume an attacker runs code in the container host's process and holds everything it holds (3.9). It never
-holds a staff person's token, the `staff` key, the `staff` login, the batch key or a secret scope. After the
+holds a staff person's token, the `staff` key, the `staff` login, the batch key or a secret scope. The two
+hosts are not equally trusted: the `outside` key verifies only on the container host's login and only for
+`invited:` people (3.3). After the
 design above, each item is marked **reading**, **forging** or **denying service**.
 
 | # | What it can do | Kind |
@@ -907,7 +933,10 @@ does not run.
 
 ## 10. Decisions for the owner at acceptance
 
-**Decided in this record; the owner sees them at acceptance.**
+The owner accepted this record on 2026-12-25, as it stands, for the first release, answering the
+question below with "Yes, accept as it stands for the first release (recommended)".
+
+**Decided in this record; the owner accepted them.**
 
 - The outside signer signs people only, never the batch identity (3.4). Its roles are limited to outside
   roles; in the database that limit takes effect when UMF's role rules exist (3.3).
