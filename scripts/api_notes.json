@@ -7,8 +7,10 @@
     "attribute_slots": "Reads slots from their declared JSON form, `{\"<slot>\": \"<source field>\"}`. Raises `ValueError` for an invalid one.",
     "audit_facts": "The facts of the call running in this context, or `None`. An `Observations` provider may read them.",
     "audited": "Context manager that sets the facts for every capture inside it.",
-    "call_facts": "The facts of a call: its declared slots read from its inputs, and the caller's `traceparent` ids. A slot without a short scalar value is named in `omitted`.",
+    "add_attribute": "Add one host-known attribute to the current call's facts, for the frames captured after it; nothing outside a call.",
+    "call_facts": "The facts of a call: its declared slots read from its inputs, the caller's `traceparent` ids, and the surface facts (`via`, `client`) already set. A slot without a short scalar value is named in `omitted`.",
     "correlated": "Context manager that joins the caller's trace when given exactly one valid W3C `traceparent` header value, and otherwise changes nothing.",
+    "surfaced": "Context manager that marks every call made inside as having come through a surface (`mcp`, `tether`), with an MCP client's declared name when it is short printable text; frames then carry `via` and `client`.",
     "outgoing_traceparent": "The W3C `traceparent` header for a request to another service: it names the current call's own span. `None` outside a call, or when the provider opened no span.",
     "Execution": "The port that runs operations. `prepare` runs once at `Host.start`; `invoke` runs one call; `aclose` is called at shutdown only when the host owns its services.",
     "ExecutionScope": "A lease issued by `Host.open_scope` for one request: the application, the acting principal, the request id, a monotonic deadline and a unique lease id. `api_digest` and `consistency` are optional pins.",
@@ -50,6 +52,7 @@
     "recorded": "Runs a capability call under the host's required audit: permission, a `started` frame, the call, then how it ended. Without the first frame the call does not run.",
     "WORKSPACE_PERSON": "The prefix of a workspace person's permanent id, followed by their workspace user id. The one place it is defined (SD-035).",
     "INVITED_PERSON": "The prefix of the permanent id the host makes for a person admitted by invitation, followed by 32 random hex digits. No platform id has it, so the two kinds never collide (SD-034, SD-035).",
+    "LOCAL_PERSON": "The prefix of the permanent id the local host mints for a development identity on a shared table installation, followed by 32 random hex digits, kept in the data directory. Only the local host signs it; a Databricks host refuses it (SD-035 3.8).",
     "PresenceVerifier": "Admits a call to a person-only operation (CONTRACT-037): `verify(call)` answers `None`, or the refusal code the gate returns as `denied`. `batten.presence.Presence` is the WebAuthn one."
   }
 }

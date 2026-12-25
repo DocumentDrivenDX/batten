@@ -1,9 +1,3 @@
-"""The ontology capability on the deployed Databricks host, with a fake Arras host only.
-
-The host builds the binding from the operator's settings, with the signed-in person's forwarded
-token as the credential and the permission ledger as the gate. Nothing here ran against a
-workspace or a network."""
-
 from __future__ import annotations
 
 import json
@@ -35,7 +29,7 @@ SAM = Actor("user:sam@example.test", session="sam-id")
 
 @pytest.fixture(autouse=True)
 def cohort(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(_deployment, "version", lambda _name: "0.1.0")
+    monkeypatch.setattr(_deployment, "installed", _deployment.locked)
 
 
 class Public(StubArras):
@@ -115,7 +109,6 @@ async def test_the_lab_ontology_features_pass_through_the_host_construction(
     headers = fake.headers()
     assert headers["Authorization"] == "Bearer gw-1"
     assert headers["x-arras-person"] == "tok-sam"
-    # A background job, or a request with no token held, reaches nothing.
     before = len(fake.requests)
     with pytest.raises(OntologyError) as refused:
         await onto.read("shop", "select id from Order")

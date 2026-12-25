@@ -1,5 +1,3 @@
-"""The group probe's resource names are never built from an unchecked token."""
-
 from __future__ import annotations
 
 import pytest

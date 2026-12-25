@@ -1,8 +1,5 @@
-"""A bundled app's host serves calls that overlap, as the plain local host does."""
-
 from __future__ import annotations
 
-import argparse
 import asyncio
 import hashlib
 import json
@@ -11,6 +8,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import pytest
+from _ungated import cli_args
 from batten.contracts import (
     Actor,
     ArtifactRef,
@@ -28,7 +26,6 @@ from batten.hosting.local._app_cli import (
 from batten.hosting.local._bundle_capabilities import BundleCapabilities
 from batten.umf_postgres.local.prepared import PreparedCommand
 
-# The worker decides who may call it; an action that declares nothing is refused.
 POLICY = {"kind": "policy", "profile": "p", "resources": []}
 
 ARTIFACT = ArtifactRef("app-1", "digest-1")
@@ -55,8 +52,6 @@ class Observations:
 
 
 class Worker:
-    """Holds each call until every expected call has arrived."""
-
     def __init__(self, expected: int) -> None:
         self.expected = expected
         self.arrived = 0
@@ -153,12 +148,12 @@ async def test_operation_passes_issued_at_and_cursor_to_the_worker(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     worker = Recording()
-    monkeypatch.setattr(_app_cli, "AppWorkerPostgres", lambda *_: worker)
+    monkeypatch.setattr(_app_cli, "AppWorkerPostgres", lambda *_, **__: worker)
     command = PreparedCommand(
         "d" * 64,
         {"operations": ["note"], "actors": [{"id": "alex", "name": "A", "roles": []}]},
     )
-    args = argparse.Namespace(
+    args = cli_args(
         port=8999,
         init=False,
         readmit=False,

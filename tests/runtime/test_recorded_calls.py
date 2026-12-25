@@ -17,8 +17,6 @@ class Refused(Exception):
 
 
 class Authority:
-    """Records what it is told; `lose` names the outcomes it fails to record."""
-
     def __init__(self, *lose: str, allowed: bool = True) -> None:
         self.seen: list[str] = []
         self.lose, self.allowed = lose, allowed

@@ -1,5 +1,3 @@
-"""The moved address serves a browser session: the login cookie jar reaches it with no hand copying."""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -50,7 +48,6 @@ def test_login_then_read_with_the_clients_own_cookie_jar(tmp_path: Path) -> None
     runtime, memory = desk(tmp_path)
     with TestClient(runtime.asgi(), base_url=ORIGIN, client=("127.0.0.1", 1)) as http:
         _login(http)
-        # No cookie is copied by hand; the client's own jar carries batten_local.
         read = http.post(
             ADDRESS,
             json={"query": READ, "variables": {"id": SEED["id"]}},
@@ -126,8 +123,6 @@ def test_forged_requests_are_refused_before_the_table(tmp_path: Path) -> None:
         foreign = http.post(
             ADDRESS, json=body, headers={**headers, "origin": "http://evil.example"}
         )
-        # The right host on another port is the same site, so only the exact
-        # Origin check refuses it.
         wrong_port = http.post(
             ADDRESS, json=body, headers={**headers, "origin": "http://127.0.0.1:9999"}
         )

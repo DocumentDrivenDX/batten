@@ -1,9 +1,3 @@
-"""Workspace group claims on the Databricks host, with fakes only.
-
-A group grants roles only to a person the roster already admits; the groups come from the
-workspace's answer to the person's own token, never from a request header. Nothing here ran
-against a workspace; `scripts/workspace_groups.py` is the run."""
-
 from __future__ import annotations
 
 import hashlib
@@ -17,6 +11,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from _ungated import UNGATED
 from batten.contracts import Actor, OperationCall
 from batten.hosting.databricks import _deployment
 from batten.hosting.databricks.__main__ import session
@@ -39,7 +34,7 @@ GRANTS = {"submit": frozenset({"member"}), "run": frozenset({"worker"})}
 
 @pytest.fixture(autouse=True)
 def cohort(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(_deployment, "version", lambda _name: "0.1.0")
+    monkeypatch.setattr(_deployment, "installed", _deployment.locked)
 
 
 def admitted(tmp_path: Path, group_roles: object | None = None) -> Deployment:
@@ -57,8 +52,6 @@ def deployment(tmp_path: Path) -> Deployment:
 
 
 class Workspace:
-    """A fake workspace: the groups it currently says the person is in."""
-
     def __init__(self, groups: frozenset[str] | None) -> None:
         self.groups, self.calls = groups, 0
 
@@ -105,8 +98,6 @@ def test_group_roles_need_a_verifier(deployment: Deployment) -> None:
 def test_a_job_deployment_with_group_roles_builds_identities_with_no_verifier(
     deployment: Deployment,
 ) -> None:
-    """The batch job path (`_job.run_job`) has no verifier and `JobIdentity` never consults
-    group roles, so it must not hit `test_group_roles_need_a_verifier`'s refusal."""
     assert deployment.group_roles
     DatabricksIdentities(replace(deployment, group_roles={}))
 
@@ -278,15 +269,18 @@ def hosted_worker(tmp_path: Path, people: Mapping[str, Mapping[str, Any]]) -> An
         },
     )
     return HostedWorkerPostgres(
-        tmp_path / "w.mjs", tmp_path / "a.json", prepared, None, people
+        tmp_path / "w.mjs",
+        tmp_path / "a.json",
+        prepared,
+        None,
+        people,
+        allow_ungated_network=UNGATED,
     )
 
 
 async def test_the_worker_the_receipt_and_session_see_the_effective_roles(
     deployment: Deployment, tmp_path: Path
 ) -> None:
-    """A role held only through a group reaches the hosted worker's identity input (which a
-    `policy` authorization is decided on), the receipt identity and `/session`."""
     now = [0.0]
     workspace = Workspace(frozenset({GROUP}))
     identity = DatabricksIdentities(

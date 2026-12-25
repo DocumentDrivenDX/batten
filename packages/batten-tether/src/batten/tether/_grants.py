@@ -1,8 +1,4 @@
-"""Explicit grants for a host with no permission ledger (local development and tests).
-
-The binding never runs without a guard. A host that binds a ledger passes its operation
-guard; one that does not passes these grants, which allow exactly what the application
-declared: each agent, each of its tools and each declared alias, and nothing else."""
+"""Explicit grants for a host with no permission ledger; allow exactly what was declared."""
 
 from __future__ import annotations
 

@@ -1,8 +1,3 @@
-"""Leftovers from a host that died mid-render: job directories.
-
-It does not signal any process. The browser exits when the host's pipe closes, and a recorded
-group id could belong to something else by now."""
-
 from __future__ import annotations
 
 import json
@@ -16,7 +11,6 @@ LOCK = "job.lock"
 
 
 def write_lock(directory: Path, group: int) -> None:
-    """Record which host process owns this job and which group it runs in."""
     (directory / LOCK).write_text(json.dumps({"host": os.getpid(), "group": group}))
 
 
@@ -31,8 +25,6 @@ def _alive(pid: int) -> bool:
 
 
 def reap_stale(root: Path | None = None) -> int:
-    """Remove job directories whose host process is gone. Returns how many were removed.
-    A directory with no readable lock is left alone."""
     base = root or Path(tempfile.gettempdir())
     count = 0
     for directory in base.glob(PREFIX + "*"):

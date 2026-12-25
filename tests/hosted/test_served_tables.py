@@ -1,7 +1,3 @@
-"""Both Databricks hosts serve UMF tables that are installed beside `batten_store` and
-`batten_agent` in one database, on a PostgreSQL 18 cluster that imitates Lakebase (TLS, password
-tokens). Fabricated people and headers; nothing here ran on a workspace."""
-
 from __future__ import annotations
 
 import asyncio
@@ -56,7 +52,6 @@ pytestmark = pytest.mark.integration
 
 LIMIT = 2
 KEY = b"k" * 32
-# Every component but pgvector's, which `test_extension_functions.py` covers.
 STORES = {
     "schema": "batten_store",
     "components": [name for name in COMPONENTS if name != "vector"],
@@ -67,7 +62,7 @@ STORES = {
 
 @pytest.fixture(autouse=True)
 def cohort(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(_deployment, "version", lambda _name: "0.1.0")
+    monkeypatch.setattr(_deployment, "installed", _deployment.locked)
 
 
 def install(fake: LakebaseFake, database: str, model: Path = MODEL) -> None:
@@ -76,8 +71,6 @@ def install(fake: LakebaseFake, database: str, model: Path = MODEL) -> None:
 
 
 class Place:
-    """One database with the three schemas, and the deployment that serves it."""
-
     def __init__(
         self,
         fake: LakebaseFake,
@@ -137,8 +130,6 @@ class Place:
 
 
 def embedding(host: EmbeddedHost) -> Starlette:
-    """An application with one route of its own over a table operation."""
-
     async def mine(request: Request) -> Response:
         found = await host.invoke(request, "list_requests", {})
         rows = cast("list[dict[str, str]]", found.result["rows"])
@@ -159,9 +150,7 @@ def embedding(host: EmbeddedHost) -> Starlette:
 
 @asynccontextmanager
 async def running(app: Starlette) -> AsyncGenerator[httpx.AsyncClient]:
-    app.middleware_stack = (
-        app.build_middleware_stack()
-    )  # as a server does, before lifespan
+    app.middleware_stack = app.build_middleware_stack()
     async with (
         app.router.lifespan_context(app),
         httpx.AsyncClient(
@@ -227,7 +216,6 @@ async def test_people_call_their_tables_through_the_host(place: Place) -> None:
         again = await submit(client, ANA, "laptop")
         assert again.json()["result"] == {"status": "recovered"}
         assert (await submit(client, CAM, "chair")).status_code == 200
-        # The row policy decides what each person sees: the owner's rows, or all to a reviewer.
         assert await listed(client, ANA) == ["laptop"]
         assert await listed(client, BEN) == ["chair", "laptop"]
         if place.deployment.mode == "embedded":
@@ -246,7 +234,6 @@ async def test_people_call_their_tables_through_the_host(place: Place) -> None:
         assert done.status_code == 200, done.text
         stale = await post(client, BEN, "decide_request", "d3", **decision)
         assert (stale.status_code, stale.json()["code"]) == (409, "no_row")
-        # The bundle gives `edit_request` to nobody.
         edit = await post(client, BEN, "edit_request", "e1", id="laptop", title="x")
         assert (edit.status_code, edit.json()["status"]) == (403, "denied")
     record = place.sql(
@@ -280,7 +267,7 @@ async def test_table_calls_stay_inside_the_connection_budget(place: Place) -> No
     async with running(place.app()) as client:
         watcher = asyncio.create_task(watch())
         try:
-            for start in range(0, 12, 4):  # the host runs four calls at once
+            for start in range(0, 12, 4):
                 answers = await asyncio.gather(
                     *(submit(client, ANA, f"r{n:02}") for n in range(start, start + 4))
                 )
@@ -289,9 +276,7 @@ async def test_table_calls_stay_inside_the_connection_budget(place: Place) -> No
             done.set()
         await watcher
         assert len(await listed(client, ANA)) == 12
-    assert (
-        1 <= most <= LIMIT + 1
-    )  # a closed session can linger in the view for a moment
+    assert 1 <= most <= LIMIT + 1
 
 
 async def refusal(app: Starlette) -> str:
@@ -360,7 +345,6 @@ def test_a_failed_start_logs_a_code_and_not_the_servers_text(
 async def test_a_denied_snapshot_never_reaches_its_hook(
     mode: str, lakebase_fake: LakebaseFake, tmp_path: Path
 ) -> None:
-    """A table command may be called `snapshot`; it then needs its grant like any other."""
     called: list[str] = []
 
     async def hook(
@@ -402,7 +386,6 @@ async def test_a_denied_snapshot_never_reaches_its_hook(
 
 
 async def test_a_person_without_a_database_role_is_not_served(place: Place) -> None:
-    """The roster admits Cam, but the installation made no role for Cam."""
     place.sql(
         "UPDATE batten_tables.installation SET metadata ="
         f" metadata #- '{{people,{CAM}}}' RETURNING 1"
@@ -412,4 +395,4 @@ async def test_a_person_without_a_database_role_is_not_served(place: Place) -> N
         assert (answer.status_code, answer.json()["result"]) == (503, {}), answer.text
 
 
-__all__ = ["lakebase_fake"]  # the fixture, imported from hosted_fixtures
+__all__ = ["lakebase_fake"]

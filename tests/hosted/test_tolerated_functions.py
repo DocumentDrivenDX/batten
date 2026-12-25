@@ -1,7 +1,3 @@
-"""Lakebase's own three functions, recreated on local PostgreSQL. Every role can execute them, so
-UMF refuses to install tables until the operator's configuration names each one. The names are part
-of the installed bundle, so an upgrade is checked against the same list."""
-
 from __future__ import annotations
 
 import json
@@ -58,9 +54,6 @@ def prepared_artifact(*plans: dict[str, Any]) -> bytes:
 
 
 class Desk:
-    """One database that already holds the platform's functions, and the approval desk's
-    install settings for it."""
-
     def __init__(self, fake: LakebaseFake, database: str, folder: Path) -> None:
         self.fake, self.database = fake, database
         assets = folder / "assets"
@@ -109,7 +102,6 @@ class Desk:
             )
 
     def install_prepared(self, model: Path, named: list[str] | None) -> None:
-        """What `tables-migrate --install` does with the artifact an operator approved."""
         self.install_bundle(*compile_model(model, self.configuration(named)))
 
     def install_bundle(self, bundle: dict[str, Any], plan: dict[str, Any]) -> None:
@@ -163,7 +155,6 @@ def desk(lakebase_fake: LakebaseFake, tmp_path: Path) -> Iterator[Desk]:
 
 @pytest.fixture
 def migration_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The wheel UMF attaches to its release is built from this module of `umf-access`."""
     monkeypatch.setitem(sys.modules, "umf_migration_runtime", prepared)
 
 
@@ -198,8 +189,6 @@ async def test_named_functions_pass_the_install_and_an_upgrade(
     await tables.open()
     assert await desk.titles(tables) == ["laptop"]
 
-    # A function nobody named, added later: the next upgrade is refused. A start and a call
-    # do not look at functions, so the application goes on.
     desk.platform(
         "CREATE FUNCTION public.another() RETURNS integer LANGUAGE sql AS 'SELECT 1'"
     )
@@ -243,7 +232,6 @@ def test_a_name_without_a_function_refuses_the_install(desk: Desk) -> None:
 
 @pytest.mark.usefixtures("migration_runtime")
 async def test_a_prepared_install_carries_the_names(desk: Desk, tmp_path: Path) -> None:
-    # UMF's prepared path refuses a model with seed rows, and the desk's has one.
     document = json.loads(MODEL.read_text())
     document["modules"][0]["extensions"]["umf.tables"]["seedSets"] = []
     model = tmp_path / "unseeded.umf.json"
@@ -258,7 +246,6 @@ async def test_a_prepared_install_carries_the_names(desk: Desk, tmp_path: Path) 
 
 
 def digested(body: dict[str, Any], key: str) -> dict[str, Any]:
-    """The body with its digest, as UMF writes it for such JSON."""
     body = {name: value for name, value in body.items() if name != key}
     text = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return {**body, key: sha256(text.encode()).hexdigest()}
@@ -273,8 +260,6 @@ def test_a_prepared_upgrade_with_another_list_is_refused(
     capsys: pytest.CaptureFixture[str],
     changed: str,
 ) -> None:
-    """An ordinary upgrade whose digests are all right, but whose list is not the installed
-    one: only in the step to apply, or in the history it claims too."""
     document = json.loads(MODEL.read_text())
     document["modules"][0]["extensions"]["umf.tables"]["seedSets"] = []
     model = tmp_path / "unseeded.umf.json"
@@ -295,7 +280,6 @@ def test_a_prepared_upgrade_with_another_list_is_refused(
         },
         "digest",
     )
-    # The digests are UMF's own, so nothing but the list is wrong.
     assert digested(plan, "digest") == plan
     with desk.operator() as db:
         before = read_installation(db)

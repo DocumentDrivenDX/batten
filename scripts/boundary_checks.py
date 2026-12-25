@@ -27,7 +27,11 @@ def edge(source: str, target: str, symbol: str) -> None:
     if (
         target.startswith("batten.")
         or target == "approval_desk"
-        or target.startswith("approval_desk.")
+        or target.startswith((
+            "approval_desk.",
+            "studio_records.",
+            "examples.studio-records.",
+        ))
     ):
         destination = owner(target)
         if current != "tools" and destination != current:
@@ -46,10 +50,22 @@ def edge(source: str, target: str, symbol: str) -> None:
             not in {
                 ("approval_desk.deployment", "importlib.metadata", "version"),
                 (
-                    "batten.hosting.databricks._deployment",
+                    "batten.hosting.databricks._lock",
                     "importlib.metadata",
-                    "version",
+                    "distributions",
                 ),
+                (
+                    "batten.hosting.databricks._lock",
+                    "importlib.metadata",
+                    "Distribution",
+                ),
+                ("batten.hosting.databricks._lock", "importlib.metadata", "FileHash"),
+                (
+                    "batten.hosting.databricks._lock",
+                    "importlib.metadata",
+                    "PackagePath",
+                ),
+                ("batten.hosting.databricks._lock", "importlib.util", "find_spec"),
                 # The operator's `databricks` CLI for bundle deploys: an argument list, no
                 # shell, no application input in it (reviewed with the platform CLI).
                 ("batten.hosting.databricks._bundle", "subprocess", "run"),
@@ -90,6 +106,7 @@ def edge(source: str, target: str, symbol: str) -> None:
 
 ENVIRONMENT_INPUTS = {
     "tests.boundaries.test_graphql_client": {"CI"},
+    "tests.hosted.test_tables_install": {"BATTEN_UMF_RUNTIME"},
     "scripts.note_task_gate.catalog_apps": {
         "APP_ORIGIN",
         "DATABRICKS_APP_PORT",
@@ -106,6 +123,7 @@ ENVIRONMENT_INPUTS = {
     "batten.hosting.databricks.embedded": {"DATABRICKS_APP_PORT"},
     "batten.hosting.databricks._environment": {
         "BATTEN_HOST_MATERIAL",
+        "BATTEN_IDENTITY_KEY",
         "BATTEN_ENVIRONMENT_SHA256",
         "BATTEN_POSTGRES_RESOURCE",
         "BATTEN_APP_ORIGIN",
@@ -167,6 +185,13 @@ WHOLE_ENVIRONMENT = {
     # own closed `NAMES` list from the task's parameters, once, before anything reads them.
     ("batten.hosting.databricks._job_settings", "os.environ"),
     ("skills.helix.scripts.check-comments", "os.environ"),
+    # ADR-023
+    ("scripts.host_locks", "os.environ"),
+    # ADR-024
+    ("scripts.host_locks", "sys.path"),
+    # ADR-023
+    ("batten.hosting.databricks._lock", "sys.path"),
+    ("tests.local.test_host_locks", "sys.path"),
 }
 
 

@@ -1,5 +1,3 @@
-"""Parsing helpers for the deployment documents and the identity bindings they carry."""
-
 from __future__ import annotations
 
 import hashlib
@@ -16,12 +14,10 @@ GROUP_KEY = WORKSPACE_PERSON
 
 
 def user_id(subject: str) -> str:
-    """The workspace user id in a forwarded `<user id>@<workspace id>`."""
     return subject.split("@")[0]
 
 
 def workspaces(people: Iterable[Mapping[str, object]]) -> frozenset[str]:
-    """The workspace ids of the roster's forwarded people. A service principal has none."""
     return frozenset(
         str(p["id"]).split("@", 1)[1] for p in people if "@" in str(p["id"])
     )
@@ -52,8 +48,11 @@ def pin(identifier: str, raw: bytes) -> dict[str, str]:
 def principals(
     env: dict[str, Any], declared: Set[str], *, admitting: bool = False
 ) -> dict[str, dict[str, Any]]:
-    """The roster. With `admitting`, a group admits people too, so it may be empty."""
-    access = object_fields(env["access"], "use manage", "access policy")
+    given = env["access"]
+    invited = (
+        " invitations" if isinstance(given, dict) and "invitations" in given else ""
+    )
+    access = object_fields(given, "use manage" + invited, "access policy")
     entries = access["use"]
     if (
         access["manage"] != []
@@ -101,7 +100,6 @@ def principals(
 
 
 def _check_keys(people: dict[str, dict[str, Any]]) -> None:
-    """A key a group would give somebody belongs to nobody else."""
     for entry in people.values():
         key = entry["key"]
         if key.startswith(GROUP_KEY) and key != GROUP_KEY + user_id(entry["id"]):
@@ -109,10 +107,6 @@ def _check_keys(people: dict[str, dict[str, Any]]) -> None:
 
 
 def group_roles(env: dict[str, Any], declared: Set[str]) -> dict[str, frozenset[str]]:
-    """Roles a workspace group grants its members: `groupRoles`, an optional list of
-    `{group, roles}` in the approved environment. `group` is the workspace group's SCIM id,
-    which a rename does not change. A group grants only declared roles, and is named once.
-    `"admit": true` also lets its members in; see `admitting_groups`."""
     entries = env.get("groupRoles", [])
     if not isinstance(entries, list):
         raise ValueError("invalid group roles")
@@ -140,9 +134,6 @@ def group_roles(env: dict[str, Any], declared: Set[str]) -> dict[str, frozenset[
 
 
 def admitting_groups(env: dict[str, Any]) -> frozenset[str]:
-    """The groups of `groupRoles` whose members are admitted without being on the roster: those
-    the operator marked with `"admit": true`, and no other. `group_roles` refuses an entry that
-    is not well formed."""
     entries = env.get("groupRoles")
     return frozenset(
         entry["group"]
@@ -154,7 +145,6 @@ def admitting_groups(env: dict[str, Any]) -> frozenset[str]:
 
 
 def identity_form(principal: str, subject: str) -> bool:
-    """A forwarded Databricks user, or a service principal whose subject is its own id."""
     if re.fullmatch(r"user:[^\s@,:]+@[^\s@,:]+", principal):
         return re.fullmatch(r"[0-9]+@[0-9]+", subject) is not None
     service = SERVICE.fullmatch(principal)

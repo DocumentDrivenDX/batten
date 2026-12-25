@@ -1,5 +1,3 @@
-"""Bounded, persistent managed upload records and original completion receipts."""
-
 from __future__ import annotations
 
 import contextlib
@@ -83,11 +81,6 @@ class UploadState:
     def settled(
         self, upload: UploadRef, identity: str, allow_expired: bool = False
     ) -> JSONMap:
-        """Read, recording `unknown` for a `completing` session with no live completer.
-
-        The caller holds `fs.locked()`. A completer saves its outcome without that
-        lock, so the record is read again once the session lock is held.
-        """
         value = self.read(upload, identity, allow_expired)
         if value["state"] != "completing":
             return value

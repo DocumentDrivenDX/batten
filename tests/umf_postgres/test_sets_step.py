@@ -1,5 +1,3 @@
-"""Stepped selector effects (umf.actions.sets/1 optional stepping), native PostgreSQL."""
-
 from __future__ import annotations
 
 from dataclasses import replace
@@ -33,7 +31,7 @@ async def test_a_stepped_set_applies_a_page_and_reports_where_to_resume(
     assert first.result["step"] == {"matched": 2, "more": True, "last": "e2"}
     assert [r[2] for r in rows(three, "entry")] == [True, True, False]
     again = await staged.invoke(call())
-    assert again.result["step"] == first.result["step"]  # replay, not a rerun
+    assert again.result["step"] == first.result["step"]
     assert staged.runs == 1
 
 

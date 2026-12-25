@@ -1,5 +1,3 @@
-"""Protocol `batten.hook.node/1`: one JSON object per line, and the checks on what crosses."""
-
 from __future__ import annotations
 
 import json
@@ -23,8 +21,6 @@ Message = dict[str, object]
 
 @dataclass(frozen=True)
 class Limits:
-    """Bounds for one call: bytes per message either way, messages from the hook, stderr kept."""
-
     message_bytes: int = 1_048_576
     messages: int = 1_000
     stderr_bytes: int = 16_384
@@ -42,8 +38,6 @@ class Limits:
 
 
 class HookFailure(Exception):
-    """The process broke the protocol, passed a bound or stopped. `reason` is diagnosis only."""
-
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
         self.reason = reason
@@ -55,8 +49,6 @@ class Oversize(HookFailure):
 
 
 class Refused(Exception):
-    """A capability refusal the hook receives as `{ok: false, error: code}`."""
-
     def __init__(self, code: str) -> None:
         super().__init__(code)
         self.code = code
@@ -67,7 +59,6 @@ def _no_constant(name: str) -> object:
 
 
 def decode(line: bytes) -> Message:
-    """A message from the hook: a JSON object carrying this protocol and a type."""
     try:
         value = json.loads(line, parse_constant=_no_constant)
     except (ValueError, UnicodeDecodeError, RecursionError):
@@ -82,7 +73,6 @@ def decode(line: bytes) -> Message:
 
 
 def encode(message: Mapping[str, object], limit: int) -> bytes:
-    """One line for the hook; refuses what JSON cannot carry and anything over `limit`."""
     try:
         text = json.dumps(
             {"protocol": PROTOCOL, **message}, allow_nan=False, separators=(",", ":")
@@ -96,7 +86,6 @@ def encode(message: Mapping[str, object], limit: int) -> bytes:
 
 
 def start(call: OperationCall) -> Message:
-    """The call as the hook sees it. No scope, lease or credential crosses."""
     return {
         "type": "start",
         "call": {
@@ -119,7 +108,6 @@ def outcome_out(outcome: OperationOutcome) -> Message:
 
 
 def outcome_in(value: object, invocation: str) -> OperationOutcome:
-    """The hook's outcome; `invocation` is used when the hook names none."""
     if not isinstance(value, dict) or not set(value) <= OUTCOME_FIELDS:
         raise HookFailure("invalid_outcome")
     status = value.get("status")

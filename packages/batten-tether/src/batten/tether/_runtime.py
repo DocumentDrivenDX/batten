@@ -1,7 +1,4 @@
-"""One Tether client host per batten application (CONTRACT-033 composition).
-
-The host builds it from the application's `agents` settings, its declared operations and the
-existing `ModelBindingConfig`; no new model configuration type is added."""
+"""One Tether client host per batten application (CONTRACT-033)."""
 
 from __future__ import annotations
 
@@ -54,32 +51,13 @@ from ._store import STORE_ACTOR, TURN_ENTRIES, turn_entries
 from ._tools import operation_tools
 
 LOOKUP_ENTRIES = (100, 10_000)
-"""The first fits a turn with one tool call. The second is as many changes as Tether keeps
-for a follower to replay."""
 VOLATILE_ENTRIES = 1_000
-"""What Tether's process-only store reads, which nothing can raise."""
 LOST = ("undelivered", "dropped_full", "dropped_bytes", "failed")
-"""Tether's counts of audit records that were not written: given up on, refused by a full queue,
-too large, and refused by the host's own capture. The last includes the frames that
-`ObservationsAudit` writes later and Tether does not see fail. Such a write comes after the step
-it describes, so it fails no call and only these counts show it. A write that Tether cancelled is
-in both `undelivered` and `failed`."""
 
 
 @dataclass(frozen=True)
 class AgentBindingConfig:
-    """Operator configuration for the Tether client host.
-
-    `storage` is Tether's PostgreSQL store (`tether.client.postgres.PostgresResources`
-    `.storage`) in its own schema, migrated by a provisioning identity, never here (ADR-021).
-    None is Tether's process-only store, for tests and a host that declares itself
-    single-process and volatile. `context` holds Tether's model limits per alias.
-    `settle_timeout_seconds` is how much longer than `client_limits.shutdown_timeout_seconds`
-    a close waits for turns that are slow to stop.
-
-    `client_limits.max_lookup_entries` is how many stored entries one turn may have for its
-    result to be read, from 100 to 10,000: 2,000 when not set, or 1,000 with the process-only
-    store, which reads no more. Give `agent_store` the same `client_limits`."""
+    """Operator configuration for the Tether client host; `storage` follows ADR-021."""
 
     context: ContextConfig
     estimator: TokenEstimator
@@ -99,8 +77,6 @@ class AgentBindingConfig:
 
 
 async def _check_store(store: SessionStore, entries: int) -> None:
-    """Refuse a store that cannot read as many entries as the clients ask of it, which would
-    fail every turn."""
     try:
         await store.for_actor(STORE_ACTOR).lookup(
             "none", STORE_ACTOR.id, kind="key", value="none", limit=entries
@@ -130,11 +106,7 @@ def agent_spec(agent: AgentDeclaration) -> AgentSpec:
 
 
 class AgentRuntime:
-    """Owns the Tether client host; `client(actor)` is the only way in.
-
-    `aliases` are the application's declared model aliases (their output caps bound every
-    agent request) and `guard` the ledger check, both required: a host with no ledger passes
-    `declared_grants(agents, aliases)`."""
+    """Owns the Tether client host; `client(actor)` is the only way in."""
 
     def __init__(
         self,
@@ -238,12 +210,10 @@ class AgentRuntime:
             estimator=binding.estimator,
             specs=tuple(agent_spec(a) for a in agents),
             tools=operation_tools(agents, tuple(operations), host, application),
-            identity_mode="caller",  # the alias binding decides what is sent (AliasModel)
+            identity_mode="caller",
             resume="off",
             default_spec=agents[0].id,
         )
-        # Tether cancels an audit write after its limit, one second by default. A write to a
-        # database can take longer.
         seconds = max(1.0, client_limits.shutdown_timeout_seconds)
         ports = ClientPorts(
             providers=(provider,),
@@ -281,12 +251,6 @@ class AgentRuntime:
         ref: str | None = None,
         title: str | None = None,
     ) -> str:
-        """Start a session about the resources in `held` (ids by kind) and return its id. Only
-        the host can do this, only here, and the scope never changes afterwards: an application
-        calls it from its own code, with ids it resolved itself. The application's `authorize`
-        hook is asked first with `held` and no session id, then about the session itself. A
-        `ref` the person already used returns that session if it has the same agent and scope,
-        and is refused otherwise."""
         if agent not in {a.id for a in self.agents}:
             raise ValueError("unknown agent")
         scope, owner = checked(held), tether_actor(actor)
@@ -294,7 +258,6 @@ class AgentRuntime:
             await self._readable(owner, f"owner:{owner.id}", scope)
             session_id = await self._scopes.create(owner, agent, scope, ref, title)
             await self._readable(owner, session_id, scope)
-        # Outside the limit: the session exists, and a slow lookup must not refuse its start.
         described = await self._audit.describing(
             AgentCall(actor, agent, session_id, None)
         )
@@ -319,7 +282,6 @@ class AgentRuntime:
             raise ExecutionDenied(decision.reason)
 
     def clients(self, actor: TetherActor) -> ClientProtocol:
-        """`tether.client.ClientProvider` for the mounted web API."""
         return cast(ClientProtocol, SessionClient(self._host.client(actor)))
 
     def client(
@@ -332,18 +294,10 @@ class AgentRuntime:
         return self.clients(tether_actor(actor, roles=roles, token=token))
 
     async def aclose(self) -> None:
-        """Cancel the running turns and wait until each is recorded, so that the caller may
-        then close the store and the observations. Raises one RuntimeError that names everything
-        that went wrong: turns that have not ended in time, agent frames still being written, and
-        audit records that were lost, with `LOST`'s counts. In the first two cases the store or
-        the observations are still in use, and a later call waits again. A loss is raised once;
-        a later call raises it again only when the counts have changed. A caller that closes the
-        host next does so in a `finally`."""
         settled = written = False
         try:
             settled = await self._settled()
         finally:
-            # Tether delivers its last records as it closes, so the waiting ones come after.
             written = await self._audit.aclose()
         wrong: list[str] = []
         if not settled:
@@ -361,8 +315,6 @@ class AgentRuntime:
     async def _settled(self) -> bool:
         if await self._host.aclose():
             return True
-        # Tether's own limit passed, and its cleanup goes on in the background, or it lost
-        # audit records, which `wait_closed` does not report.
         with suppress(TimeoutError):
             async with asyncio.timeout(self._settle):
                 return await self._host.wait_closed()

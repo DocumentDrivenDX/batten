@@ -1,7 +1,3 @@
-"""The headless browser on the Databricks host, against a stub browser binary.
-
-Nothing here ran against a Databricks workspace or a real Chromium."""
-
 from __future__ import annotations
 
 import ast
@@ -47,7 +43,7 @@ pytestmark = pytest.mark.skipif(not hasattr(os, "killpg"), reason="needs POSIX g
 
 @pytest.fixture(autouse=True)
 def cohort(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(_deployment, "version", lambda _name: "0.1.0")
+    monkeypatch.setattr(_deployment, "installed", _deployment.locked)
 
 
 DECLARED = {

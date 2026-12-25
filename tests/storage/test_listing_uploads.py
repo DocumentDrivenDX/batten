@@ -106,7 +106,6 @@ async def test_upload_manifest_completion_and_reattachment(
 
 
 def crash_during_publish(root: Path, limits: Limits, connection: Connection) -> None:
-    """Fork target: stage a part, publish, then die before saving the receipt."""
     real_save = UploadState.save
 
     def save(self: UploadState, upload: UploadRef, value: JSONMap) -> None:
@@ -208,7 +207,6 @@ async def test_a_stale_status_read_keeps_a_successful_completion(
     assert await asyncio.to_thread(published.wait, 10)
 
     def lock_after_completion(ref: str) -> int | None:
-        # Status has read "completing"; let the completer finish before it locks.
         resume.set()
         assert finished.wait(10)
         return real_lock(ref)

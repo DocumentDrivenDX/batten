@@ -1,8 +1,3 @@
-"""Shared setup for the TypeScript hook tests: fixtures, a host with capabilities, fakes.
-
-The host mirrors `tests/runtime/test_hooks.py`, with storage, egress and jobs bound so a
-hook module can reach each of them through its context."""
-
 from __future__ import annotations
 
 import hashlib
@@ -50,7 +45,6 @@ def _gates_network() -> bool:
         return False
 
 
-# Node before 25 does not deny the network; the tests there opt in, as local development does.
 UNGATED = not _gates_network()
 SETTINGS = {
     "connections": [{"id": "crm", "host": "api.example.com", "methods": ["GET"]}],
@@ -79,7 +73,6 @@ def hook(
     max_messages: int = 1_000,
     max_stderr_bytes: int = 16_384,
 ):
-    """The fixture module admitted by its own digest; each call's `NodeRun` goes to `runs`."""
     return node_hook(
         FIXTURES / f"{name}.mjs",
         digest(name),
@@ -109,8 +102,6 @@ class Capture:
 
 
 class Echo:
-    """The wrapped execution: counts calls and returns the operation it ran."""
-
     def __init__(self):
         self.calls = 0
         self.inputs = []
@@ -138,8 +129,6 @@ class Gate:
 
 
 class Transport:
-    """A fake egress transport: records each request and answers with JSON."""
-
     def __init__(self):
         self.sent = []
 

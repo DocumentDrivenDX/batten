@@ -1,5 +1,3 @@
-"""The limits and the place of a local host."""
-
 from __future__ import annotations
 
 import math

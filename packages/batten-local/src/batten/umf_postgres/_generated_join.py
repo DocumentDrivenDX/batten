@@ -1,5 +1,3 @@
-"""Optional required-inner joined reads over one verified ``/8`` artifact."""
-
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
@@ -27,8 +25,6 @@ _Route = tuple[str, str, str, str]
 
 
 class GeneratedJoinBinding(ReadBindingMetadata, Protocol):
-    """Public native operations needed by the joined-read route."""
-
     @property
     def artifact_digest(self) -> str: ...
     @property
@@ -60,8 +56,6 @@ class _Invocation:
 
 
 class GeneratedJoinExecution:
-    """Admit disjoint operations pinned to issuer-owned root/Relationship pairs."""
-
     def __init__(
         self,
         executor: GeneratedExecutor,

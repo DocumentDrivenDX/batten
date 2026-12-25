@@ -1,5 +1,3 @@
-"""Agents on the Databricks host, on local PostgreSQL 18 with a fabricated endpoint."""
-
 from __future__ import annotations
 
 import asyncio
@@ -22,8 +20,6 @@ pytestmark = pytest.mark.integration
 async def test_turns_call_the_model_and_the_tool_as_the_person_who_started_them(
     place: Place, http: httpx.AsyncClient
 ) -> None:
-    """Two people on two instances. The model answers only after both requests that started
-    the turns have ended, and each person follows on the instance that does not run the turn."""
     place.endpoint.gate.clear()
     ana, ben = Person(http, "ana"), Person(http, "ben")
     async with place.instance() as one, place.instance() as two:
@@ -38,9 +34,7 @@ async def test_turns_call_the_model_and_the_tool_as_the_person_who_started_them(
         await eventually(lambda: len(ana.following) == 2)
         place.endpoint.gate.set()
         streamed, replayed = await asyncio.gather(near, far)
-        assert (
-            "reply_text" in streamed
-        )  # only the instance that runs the turn has the text
+        assert "reply_text" in streamed
         assert "entries_appended" in replayed
         ended = await ana.result(two, hers, first)
         assert ended["stop_reason"] == "final"
@@ -81,7 +75,6 @@ async def test_without_the_persons_token_no_model_is_called(
 async def test_a_turn_keeps_the_token_no_longer_than_the_ceiling(
     place: Place, http: httpx.AsyncClient
 ) -> None:
-    """The first model call is sent in time; the ceiling passes before the tool runs."""
     place.endpoint.gate.clear()
     ana = Person(http, "ana")
     limit = _serving.Limits(token_seconds=1.5)
@@ -98,8 +91,6 @@ async def test_a_turn_keeps_the_token_no_longer_than_the_ceiling(
 async def test_a_sibling_of_the_turn_loses_the_token_with_the_request(
     place: Place, http: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The host's own route starts a task beside the turn. The turn is still waiting for the
-    model, and so still has the token, when that task looks."""
     place.endpoint.gate.clear()
     look = asyncio.Event()
     siblings: list[asyncio.Task[str | None]] = []
@@ -124,7 +115,6 @@ async def test_a_sibling_of_the_turn_loses_the_token_with_the_request(
         assert (await ana.result(one, session, turn))["stop_reason"] == "final"
     assert set(place.endpoint.authorization) == {"Bearer tok-ana"}
     assert place.worker.held == ["tok-ana"]
-    # Each of the two model calls names a span of its own.
     assert len(place.endpoint.traces) == 2 and None not in place.endpoint.traces
 
 
@@ -146,7 +136,6 @@ async def test_the_standalone_host_serves_the_same_api(
 async def test_a_drain_cancels_the_turn_and_ends_its_stream(
     place: Place, http: httpx.AsyncClient
 ) -> None:
-    """The session goes on from another instance."""
     place.endpoint.gate.clear()
     ana = Person(http, "ana")
     async with place.instance() as one:

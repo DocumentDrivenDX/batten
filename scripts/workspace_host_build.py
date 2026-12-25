@@ -8,27 +8,13 @@ import shutil
 import subprocess
 import time
 import zipfile
-from importlib.metadata import version
 from pathlib import Path
 
+from host_locks import OWN
 from workspace_host_names import COMPONENTS, SCHEMA, HostNames, app_info, workspace
 from workspace_stores import ROOT, databricks
 
-LOCAL_VERSION = "0.1.0a4"
-
-PINNED = (
-    "umf-core",
-    "umf-access",
-    "umf-codegen",
-    "umf-weft",
-    "psycopg",
-    "psycopg-pool",
-    "pgserver-pg18",
-    "starlette",
-    "uvicorn",
-    "opentelemetry-sdk",
-    "databricks-sdk",
-)
+LOCAL_VERSION = "0.1.0a5"
 
 CHANNELS = {
     "realtime": {
@@ -118,16 +104,16 @@ def release(folder: Path) -> Path:
     return archive
 
 
-def build_wheels(root: Path) -> tuple[Path, str, list[str]]:
-    """The three wheels under one fresh version, and the lines of `requirements.txt`."""
+def build_wheels(root: Path) -> tuple[Path, str]:
+    """Batten's own wheels under one fresh version."""
     wheels = root / "wheels"
-    for package in ("batten", "batten-storage", "batten-local"):
+    for package in OWN.values():
         subprocess.run(
             [
                 "uv",
                 "build",
                 "--wheel",
-                str(ROOT / "packages" / package),
+                str(ROOT / package),
                 "--out-dir",
                 str(wheels),
             ],
@@ -138,17 +124,11 @@ def build_wheels(root: Path) -> tuple[Path, str, list[str]]:
     stamp = f"{LOCAL_VERSION}.post{int(time.time())}"
     for built in sorted(wheels.glob("*.whl")):
         restamp(built, stamp)
-    lines = [f"./wheels/{w.name}" for w in sorted(wheels.glob("*.whl"))]
-    lines += ["psycopg[binary]==" + version("psycopg")]
-    lines += [f"{n}=={version(n)}" for n in PINNED if n != "psycopg"]
-    return wheels, stamp, lines
+    return wheels, stamp
 
 
-def pinned_release(
-    profile: str, names: HostNames, folder: Path, stamp: str, resource: str
-) -> str:
+def pinned_release(profile: str, names: HostNames, folder: Path, resource: str) -> str:
     """Prepare the deployment documents for the fabricated release; returns the environment digest."""
-    from batten.hosting.databricks import _deployment
     from batten.hosting.databricks._relational import data_binding
     from prepare_databricks_app import prepare
 
@@ -180,14 +160,6 @@ def pinned_release(
         "host": endpoint["status"]["hosts"]["host"],
         "database": "databricks_postgres",
     }
-    # This checkout does not install batten-local; the App installs these exact versions.
-    ours = ("novirhyza-batten", "novirhyza-batten-storage", "novirhyza-batten-local")
-    original = _deployment.version
-
-    def installed(distribution_name: str) -> str:
-        return stamp if distribution_name in ours else original(distribution_name)
-
-    setattr(_deployment, "version", installed)
     return prepare(
         folder / "app.bab",
         folder / "deployment",
@@ -196,6 +168,7 @@ def pinned_release(
         None,
         folder / "capabilities.json",
         data_binding("batten.lakebase.prepared-worker", settings),
+        wheels=folder / "wheels",
     )
 
 
@@ -212,13 +185,12 @@ def app_folder(
     root: Path,
     app: str,
     mode: str,
-    requirements: list[str],
     digest: str,
 ) -> None:
     """One App's source: wheels, requirements, entry point, pinned release (hosts) or approvers."""
     target = root / app[-1]
     shutil.copytree(root / "wheels", target / "wheels")
-    (target / "requirements.txt").write_text("\n".join(requirements) + "\n")
+    shutil.copy(root / "stage" / "requirements.txt", target / "requirements.txt")
     template = ROOT / "scripts/probes/host_app"
     env = {
         "BATTEN_LEDGER_KEY": ("valueFrom", "ledger-hmac"),
@@ -245,7 +217,7 @@ def app_folder(
                 hashlib.sha256(approvers.encode()).hexdigest(),
             ),
         }
-        command = ["python", "app.py"]
+        command = ["python", "-P", "app.py"]
         shutil.copy(template / "approval.py.template", target / "app.py")
     else:
         shutil.copytree(root / "stage" / "deployment", target / "deployment")
@@ -257,7 +229,7 @@ def app_folder(
             "BATTEN_POSTGRES_RESOURCE": ("value", f"postgres:{names.project}/ledger"),
             "BATTEN_MANIFEST_AUTHORS": ("value", "user:author@example.invalid"),
         }
-        command = ["python", "app.py", "app.bab", "deployment"]
+        command = ["python", "-P", "app.py", "app.bab", "deployment"]
         shutil.copy(template / "app.py.template", target / "app.py")
     (target / "app.yaml").write_text(app_yaml(command, env))
 
@@ -285,12 +257,13 @@ def job_folder(root: Path) -> None:
 
 def build(profile: str, names: HostNames, root: Path) -> None:
     """Wheels, the pinned release and one source folder per App under `root`."""
-    _, stamp, requirements = build_wheels(root)
+    wheels, _ = build_wheels(root)
     (root / "stage").mkdir()
+    shutil.copytree(wheels, root / "stage" / "wheels")
     digest = pinned_release(
-        profile, names, root / "stage", stamp, f"postgres:{names.project}/ledger"
+        profile, names, root / "stage", f"postgres:{names.project}/ledger"
     )
     for app, mode in zip(names.apps, ("headers", "token", "headers"), strict=True):
-        app_folder(profile, names, root, app, mode, requirements, digest)
+        app_folder(profile, names, root, app, mode, digest)
     job_folder(root)
     print("environment sha256", digest)

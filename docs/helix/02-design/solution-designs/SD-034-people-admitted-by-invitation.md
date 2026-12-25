@@ -31,7 +31,11 @@ ddx:
 # SD-034: People who are not workspace users, admitted by invitation
 
 **Status**: Proposed. Slice 2 is in [#234](https://github.com/DocumentDrivenDX/batten/pull/234) and slice 3,
-the PostgreSQL store, in [#237](https://github.com/DocumentDrivenDX/batten/pull/237). The rest is not built. The owner decided on 2026-12-21 to host on Databricks Apps until that proves impossible, with
+the PostgreSQL store, in [#237](https://github.com/DocumentDrivenDX/batten/pull/237). Slice 4, the declaration
+and `context.invitations`, is in [#246](https://github.com/DocumentDrivenDX/batten/pull/246), and slice 5a, the
+invited door on the Databricks host, and slice 7, the local host with fixture outside people, are described in
+CONTRACT-001. Slices 3a and 4b, and so the merge of 5.11 and
+whether the fragment survives a first sign-in, are not built. The owner decided on 2026-12-21 to host on Databricks Apps until that proves impossible, with
 outside people as guests of the account's identity provider. So:
 
 - **(a) A Databricks App is the design.** The platform signs everybody in, and outside people are users of the
@@ -296,6 +300,10 @@ the sign-in vouched for. Then:
 - **The permanent id** of an invited person is `invited:<32 hex>`, random, made at their first admission and carried
   by every later one. It is the id the host signs for them in the shared database role (SD-035), and the subject of
   their `owner` rows.
+- **Entitlements are decided under the permanent id** for a person only an invitation admits (owner decision,
+  2026-12-22): the host asks for their rows by that id, not by the subject they signed in with, on every host, so
+  the allow row `joined` writes for them is the one that admits them. Once merging (5.11, slice 4b) links them to a
+  workspace id, the surviving id is the subject of their rows. The local and Databricks hosts both decide so.
 - **The permanent id follows the platform's user id, not the subject or the address.** The same user id under a new
   subject, for example after a change of address, is the same person and keeps the id. A subject once admitted with
   one user id is refused for any other (`mismatch`), even after removal, so a new holder of an address never gets
@@ -356,6 +364,14 @@ person is the invited person's permanent id, and nothing here changes.
 The local host's people are development identities fixed at `init`. It gains fixture outside people, marked as not
 workspace users, who can open invitation links over loopback through the same code and tables. That is where the
 browser test runs.
+
+As built (slice 7): an outside person is an entry of `people` with `"outside": true` and an `email`, and no roles or
+operations of their own. Like every local person they get a database role at `init`, so the refusal of 5.9 does not
+apply to them: no operator is needed. They sign in to a local session and are refused every call until they hold a
+live admission; then their roles are those of their admissions, and their operations those the application's
+grants give those roles. Invitations stay off unless the application gives `LocalApplication.invitations`, the local
+stand-in for `access.invitations`; the store is the identity component in a stores schema of the local cluster,
+made at `init`.
 
 ### 5.11 One person, one id: merging on a verified email
 

@@ -1,5 +1,3 @@
-"""A declared connection acting as the signed-in person on the Databricks host, with fakes."""
-
 from __future__ import annotations
 
 import asyncio
@@ -50,11 +48,10 @@ CAPABILITIES = {
 
 @pytest.fixture(autouse=True)
 def cohort(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(_deployment, "version", lambda _name: "0.1.0")
+    monkeypatch.setattr(_deployment, "installed", _deployment.locked)
 
 
 async def exchanged(token: str) -> str | None:
-    """The token server: ana has an account with the other service, ben does not."""
     return "crm-ana" if token == "tok-ana" else None
 
 
@@ -126,7 +123,7 @@ async def test_nobody_else_gets_a_token_and_nothing_falls_back(tmp_path: Path) -
                     .request("GET", "/")
                 )
 
-    await refused(ANA)  # no request is in flight
+    await refused(ANA)
     with TokenVault().hold(ANA, "tok-ana"):
         await refused(BEN)
         await refused(replace(ANA, kind="batch"))

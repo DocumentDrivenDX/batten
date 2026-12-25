@@ -1,9 +1,3 @@
-"""Multipart uploads: process-local sessions over native initiate, part, complete and abort.
-
-A session belongs to the identity that began it. It is lost on restart and then raises
-`upload_invalid`; `resumable_upload` is not claimed. What a crash can leave behind natively is
-written to the journal so `sweep` can abort it."""
-
 from __future__ import annotations
 
 import base64
@@ -68,7 +62,7 @@ class Session:
     receipt: WriteReceipt | None = None
     manifest: tuple[tuple[int, str], ...] = ()
     busy: set[int] = field(default_factory=set)
-    completion_lost: bool = False  # complete() lost its answer; the outcome is unknown
+    completion_lost: bool = False
 
 
 def _stamp(epoch: float) -> str:
@@ -86,7 +80,6 @@ def _json(response: FilesResponse) -> dict[str, object]:
 async def native_begin(
     core: Core, scope: Scope, api: FilesApi, key: str, condition: Condition
 ) -> tuple[str, str]:
-    """Open a native session and journal it; returns (path, native upload id)."""
     path = file_path(core.root, key, core.limits)
     await core.ensure_parent(scope, api, path)
     response = await scope.call(
@@ -165,8 +158,6 @@ def token(session: str, number: int, tag: str) -> str:
 
 
 class Uploads:
-    """The registry of open sessions and everything done to them."""
-
     def __init__(self, core: Core) -> None:
         self.core = core
         self.sessions: dict[str, Session] = {}
@@ -196,7 +187,6 @@ class Uploads:
         return session
 
     async def usable(self, scope: Scope, api: FilesApi, session: Session) -> Session:
-        """An open, unexpired session; an expired one is aborted natively and refused."""
         if session.state != "open":
             raise StorageError("upload_invalid")
         if self.core.clock() >= session.expires_at:
@@ -278,10 +268,10 @@ class Uploads:
             raise StorageError("upload_conflict")
         if len(session.busy) >= limits.max_parallel_parts:
             raise StorageError("limit_exceeded")
-        session.busy.add(number)  # claimed before any await; one writer per part number
+        session.busy.add(number)
         try:
             api = await scope.resolve()
-            await self.usable(scope, api, session)  # the state may have changed
+            await self.usable(scope, api, session)
             body = Source(source)
             data = await body.take(limits.max_part_bytes + 1)
             if not data or len(data) > limits.max_part_bytes:
@@ -379,8 +369,6 @@ class Uploads:
                 session.key,
             )
         except BaseException:
-            # A 5xx, a 2xx without an ETag or a cancellation after dispatch can follow a
-            # published object, whatever effect the error carries; else it stays open.
             session.completion_lost = attempt.effect == "unknown"
             session.state = "unknown" if session.completion_lost else "open"
             raise
@@ -394,10 +382,10 @@ class Uploads:
     async def abort(self, scope: Scope, upload: UploadRef) -> AbortReceipt:
         session = self.find(scope, upload)
         api = None if session.state in ENDED else await scope.resolve()
-        if api is None or session.state in ENDED:  # it may have ended during resolve
+        if api is None or session.state in ENDED:
             return AbortReceipt(ENDED[session.state])
         if session.state == "completing" or session.completion_lost:
-            return AbortReceipt("unknown")  # a completion may yet land; never race it
+            return AbortReceipt("unknown")
         session.state = "aborting"
         try:
             gone = await native_abort(scope, api, session.path, session.upload_id)
@@ -421,7 +409,6 @@ class Uploads:
         expected: Digest | None,
         attempt: Attempt,
     ) -> WriteReceipt:
-        """A body too big for one request: stage parts, check the digest, then publish."""
         limits = self.core.limits
         path, upload_id = await native_begin(self.core, scope, api, key, condition)
         entry = JournalEntry(
@@ -437,7 +424,6 @@ class Uploads:
                 scope, api, path, upload_id, body, expected, attempt
             )
         except BaseException:
-            # Staged parts are not in the object namespace: nothing was published.
             attempt.effect = "none"
             await self._abandon(scope, api, path, upload_id, entry.id)
             raise
@@ -485,7 +471,6 @@ class Uploads:
     async def _abandon(
         self, scope: Scope, api: FilesApi, path: str, upload_id: str, entry_id: str
     ) -> None:
-        """Abort what a failed write staged; a failure leaves the journal record for `sweep`."""
         attempt = CURRENT.get()
         saved = attempt.effect if attempt else "none"
         try:

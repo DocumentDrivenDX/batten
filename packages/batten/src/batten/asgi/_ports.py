@@ -1,5 +1,3 @@
-"""Host-owned local identity interface."""
-
 from collections.abc import Mapping
 from typing import Protocol
 

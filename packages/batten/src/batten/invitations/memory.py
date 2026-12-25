@@ -1,5 +1,3 @@
-"""Invitations held in memory, for tests and the local host."""
-
 from __future__ import annotations
 
 import asyncio
@@ -21,8 +19,6 @@ __all__ = ["MemoryStore"]
 
 
 class MemoryStore:
-    """A `batten.invitations.Store` in one process. It does no I/O."""
-
     def __init__(self) -> None:
         self._invitations: dict[str, Invitation] = {}
         self._admissions: list[Admission] = []
@@ -53,6 +49,8 @@ class MemoryStore:
             )
             uses = sum(1 for a in self._admissions if a.invitation_id == id)
             joined = decide(join, invitation, secret, known, uses)
+            if join.recorded is not None:
+                await join.recorded(joined)
             if joined.new:
                 self._admissions.append(joined.admission)
             return joined

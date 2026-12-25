@@ -120,7 +120,6 @@ def local_module() -> Document:
 
 
 def local_cohort() -> Document:
-    """Pin the installed distribution versions used by this fixture."""
     names = (
         "novirhyza-batten",
         MODULE,
@@ -208,7 +207,6 @@ def _access(environment: Document) -> frozenset[str]:
 
 
 def load_deployment(root: Path, model: Path, data: Path) -> Deployment:
-    """Resolve supplied bytes and the local provider before constructing a runtime."""
     _, env = _descriptor(root, "environment")
     app_raw, app = _descriptor(root, "application")
     host_raw, host = _descriptor(root, "host")

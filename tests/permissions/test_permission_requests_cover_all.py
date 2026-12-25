@@ -1,5 +1,3 @@
-"""Graph writes, ontology access and service use ask the ledger like everything else."""
-
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
@@ -38,8 +36,6 @@ class Capture:
 
 
 class Live:
-    """Stands in for the ledger's live grants: only the listed keys are approved."""
-
     def __init__(self, approved):
         self.approved = set(approved)
         self.asked = []

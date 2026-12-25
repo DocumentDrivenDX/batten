@@ -1,5 +1,3 @@
-"""Pure fixture builders for the captured strict API3 generated artifact."""
-
 import json
 from collections.abc import Mapping
 from contextlib import AbstractAsyncContextManager
@@ -86,14 +84,11 @@ def api3_case(
 
 
 class ConnectionAuthority:
-    """Allow only the explicitly configured fixture operations."""
-
     async def check(self, actor: object, operation: str) -> bool:
         return operation in {"records.note", "records.task"}
 
 
 def profile7_base_routes_case(kind: Literal["person", "batch"]) -> tuple[Any, Any]:
-    """Prepare the issued v7 root with a protocol-only native binding double."""
     from generated_provider_cases import Native
     from read_artifacts import read_executor
 
@@ -184,7 +179,6 @@ def route_mismatch_cases(kind: Literal["person", "batch"]) -> RouteMismatchCases
 def bind_api3_case(
     case: dict[str, Any], config: ExposureConfig, admission: ConnectionAdmission
 ) -> None:
-    """Bind fake frames to immutable route metadata already derived from API3."""
     from generated_batch_case import connection_frame_fixture
 
     case["app"] = config.application

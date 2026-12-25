@@ -1,5 +1,4 @@
-"""A session's held scope (CONTRACT-033 Session scope): the host sets it once, no client can,
-and the application's hook sees it with the session id at every gate and at dispatch."""
+"""A session's held scope (CONTRACT-033 Session scope): the host sets it once, no client can, and the application's hook sees it at every gate and at dispatch."""
 
 from __future__ import annotations
 
@@ -47,8 +46,6 @@ def final(text: str = "Done.") -> ModelResponse:
 
 
 class Hook:
-    """The application's `authorize`: records every request and refuses what `refuse` names."""
-
     def __init__(self) -> None:
         self.seen: list[AgentRequest] = []
         self.refuse: Callable[[AgentRequest], bool] = lambda _: False
@@ -183,7 +180,6 @@ async def test_a_ref_returns_the_session_only_for_the_same_scope_and_person() ->
         with pytest.raises(ValueError, match="session_ref_conflict"):
             await runtime.start_session(ALEX, AGENT, {"workspace": ["B"]}, ref="r1")
         assert await runtime.start_session(SAM, AGENT, HELD, ref="r1") != session
-        # A client that takes a ref first cannot make the host hand out an unscoped session.
         await runtime.client(ALEX).create(ref="r2", spec=AGENT)
         with pytest.raises(ValueError, match="session_ref_conflict"):
             await runtime.start_session(ALEX, AGENT, HELD, ref="r2")

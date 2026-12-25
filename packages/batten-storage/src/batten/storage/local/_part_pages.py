@@ -1,5 +1,3 @@
-"""Opaque, scoped, expiring continuation for accepted upload-part observations."""
-
 from __future__ import annotations
 
 import time

@@ -1,5 +1,3 @@
-"""The Lakebase endpoint the operator approved, checked against the process environment."""
-
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -8,11 +6,9 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class LakebasePin:
-    """What the digest-pinned host document names: refused unless the environment agrees."""
-
     host: str
     database: str
-    endpoint: str  # projects/<p>/branches/<b>/endpoints/<e>
+    endpoint: str
 
     def __post_init__(self) -> None:
         if not (self.host and self.database and self.endpoint):
@@ -31,8 +27,6 @@ class LakebaseEndpoint:
     def from_environment(
         cls, env: Mapping[str, str], *, pinned: LakebasePin
     ) -> LakebaseEndpoint:
-        """Refusals name the variable, never its value. A password or a DSN beside the
-        endpoint is two sources of truth, so it is refused too."""
         for name in ("PGPASSWORD", "BATTEN_DATABASE_URL"):
             if env.get(name):
                 raise ValueError(f"{name} must not be set with a Lakebase endpoint")

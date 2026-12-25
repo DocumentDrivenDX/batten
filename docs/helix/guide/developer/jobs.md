@@ -284,7 +284,7 @@ entry with any other role is refused when the host is built.
   `batten-databricks job` command takes none and refuses a release that declares hooks, so start the
   job from your own entry point (see "Jobs of a release with hooks" above).
 
-TypeScript hooks are out of scope: only a Python hook can ask.
+Only a Python hook can ask. TypeScript hooks are withdrawn (SD-037).
 
 ## Limits
 

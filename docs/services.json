@@ -249,6 +249,7 @@
         "batten.umf_postgres.hosted",
         "batten.umf_postgres.entitlement_rows",
         "batten.umf_postgres.hosted_tables",
+        "batten.umf_postgres.signing",
         "batten.umf_postgres.local.provision",
         "batten.umf_postgres.local.tables"
       ],
@@ -293,7 +294,8 @@
         "batten.hosting.databricks.identity",
         "batten.hosting.databricks.embedded",
         "batten.hosting.databricks.prepared",
-        "batten.hosting.databricks.approval"
+        "batten.hosting.databricks.approval",
+        "batten.hosting.invited"
       ],
       "summary": "The Databricks request gate resolves a forwarded person against the roster and declared grants. It can serve a prepared Batten Host, with its own verified identity service, over the shared operation transport. The installed host supplies the batch identity and request token vault. An application that owns the HTTP app can embed the host instead (`batten.hosting.databricks.embedded`). Operators can deploy the permission approval app separately and manage decisions with the permissions commands. A standalone deployment is described by a host descriptor (CONTRACT-004) whose `app-data` binding names consumer, requirement, provider, placement, ownership, resource and settings; The host admits the `app-data` data binding only with an exact provider and settings pair (`tests/local/test_databricks_relational.py`); other profile checks in `_deployment.py` are not tested individually. The Databricks providers themselves belong to their capabilities (object-storage, governed-data, scheduled-jobs, secrets, platform-assets, ai-model, the PostgreSQL stores), not to a separate `batten.databricks` module.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-004-host-profiles.md",
@@ -418,9 +420,14 @@
         "tests/invitations"
       ],
       "gaps": [
-        "No host serves it yet: no join route, gate or host binding, so no host offers context.invitations; the design is SD-034 (proposed). The release declaration, the operator allowance and context.invitations are in batten.invitations and batten.capabilities; the PostgreSQL store is batten.postgres.invitations",
-        "Reached from Python hooks only, not from TypeScript hooks",
-        "CONTRACT-035 covers inviting to a resource; CONTRACT-001 changes with the slice that builds the join route",
+        "Only the Databricks host serves it (the join route, the invited door and context.invitations, CONTRACT-001); the local host does not. The design is SD-034 (proposed). The release declaration, the operator allowance and context.invitations are in batten.invitations and batten.capabilities; the PostgreSQL store is batten.postgres.invitations",
+        "A roster person or a group-admitted person who opens an invitation is refused on_roster: merging (SD-034 5.11, slice 4b) is not built",
+        "Where a group admits people, a join needs a read of the person's groups with their own token; whether the workspace answers that read for a guest is not known (SD-034 slice 3a), and a join whose read fails is refused",
+        "Never run against a Databricks workspace: whether the link fragment survives a guest's first sign-in is not known (SD-034 slice 3a)",
+        "The join page asks for no fields, so a role that declares joinFields cannot be joined from it yet",
+        "Refused with UMF tables until the shared database role with a signed person is built (SD-034 5.9)",
+        "Reached from Python hooks only",
+        "CONTRACT-035 covers inviting to a resource; CONTRACT-001 the invited door on Databricks",
         "No developer guide"
       ]
     },
@@ -587,6 +594,28 @@
         "Evaluation cases run only on replayed fabricated cassettes, and the browser test on a fabricated desk model; no live model has run through the binding",
         "The Databricks host serves the agent API and binds a serving endpoint as an alias (`tests/local/test_databricks_agents.py`: local PostgreSQL 18, a fabricated endpoint, two people on two instances). On the dev workspace (2026-12-15) one person ran streamed turns with a tool call on a Claude serving endpoint from two Apps that share one Lakebase database, and followed one past the proxy's 301-second limit. Each event sent to a client that follows a session is checked first, which adds at least one `agent:authorization` row to the audit record; an idle follower adds none",
         "A session can be followed from any instance, but the answer streams as it is written only from the one that runs the turn (ADR-022)"
+      ]
+    },
+    {
+      "id": "mcp",
+      "status": "shipped",
+      "kind": "module",
+      "package": "novirhyza-batten-mcp",
+      "imports": [
+        "batten.mcp"
+      ],
+      "summary": "Declared operations as MCP tools for an outside agent acting as the signed-in person, on the official MCP SDK (revision 2026-07-28, stateless): a tool catalog (`batten.mcp/1` settings) declared apart from any agent, with the agent tool entry's description and JSON Schema rules; `tools/list` and `tools/call` over stdio and streamable HTTP (JSON responses, Host allowlist, no CORS); each person offered only the tools the host lets them call; each call one Host.invoke as the person the transport resolved, refusals as tool errors, a person-scoped key for changes, and every frame marked `via: mcp` with the client's declared name.",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-039-mcp-server.md",
+      "guide": null,
+      "tests": [
+        "tests/mcp"
+      ],
+      "gaps": [
+        "No host serves it yet: neither the local host nor the Databricks host mounts `McpHttp` or starts a stdio process; an application wires it itself (CONTRACT-039, Not built)",
+        "Tools only: no resources, prompts, sampling, elicitation, server-sent events or list-change notifications",
+        "Revision 2026-07-28 only: a client on an earlier revision is refused",
+        "Tested with the official SDK client against a real Host with fabricated operations, in process, over HTTP and over stdio in a child process; no third-party MCP client is tested",
+        "No developer guide; CONTRACT-039 is the reference"
       ]
     },
     {
@@ -1259,7 +1288,7 @@
         "Standard-library HTTPS transport only. Names that resolve to private, loopback, link-local or metadata addresses are refused after DNS resolution (an operator on the local host may allow private addresses with allow_private_hosts); no proxy or workspace-policy awareness. On a Databricks app (dev workspace, 2026-12-07 and 2026-12-09) public names resolved to public addresses, no proxy variable was set, TLS connected on 443 and a probe route called the repository's `HttpsTransport()` directly and completed a request to a public host; the deployment declares no egress, so the host's own egress binding was not exercised and no Databricks provider is recorded. A dial to example.com on port 5432 failed with network unreachable, most likely a missing IPv6 route; it shows nothing about egress policy. The workspace policy was the default and was not changed, so a restrictive policy is unmeasured",
         "Hooks receive the context, but the approval desk defines none",
         "A connection that carries the signed-in person's own token works on the Databricks host only, with an exchange the operator supplies (`tests/network/test_person_egress.py`, `tests/local/test_databricks_person_egress.py`, fakes). No real identity provider or workspace has been called",
-        "The public-fetch connection (any public host on 443, one per application, approved, rate limited and audited per fetch) is tested with fakes only (`tests/network/test_public_fetch.py`, `tests/permissions/test_public_fetch_permissions.py`); it has not run on a workspace, its rate is counted per process, not across replicas, and TypeScript hooks cannot call `fetch`"
+        "The public-fetch connection (any public host on 443, one per application, approved, rate limited and audited per fetch) is tested with fakes only (`tests/network/test_public_fetch.py`, `tests/permissions/test_public_fetch_permissions.py`); it has not run on a workspace, its rate is counted per process, not across replicas, and only Python hooks can call `fetch`"
       ],
       "interface": {
         "id": "batten.network.egress",
@@ -1353,14 +1382,14 @@
       "kind": "capability",
       "package": null,
       "imports": [],
-      "summary": "An app runs an operator-pinned program that is not Python, such as a JavaScript tool under Bun, on a directory of its files and reads back the output and the files written. The client and its enforcement are built (module executables) and the local runner is built (module pinned); HostCapabilities admits and serves the capability when a host passes a binding, but neither host builds one yet, so the capability stays designed.",
+      "summary": "An app runs an operator-pinned program that is not Python, such as a JavaScript tool under Bun, on a directory of its files and reads back the output and the files written. The client and its enforcement are built (module executables) and the local runner is built (module pinned); HostCapabilities admits and serves the capability when a host passes a binding, but neither host builds one, and SD-037 rules that none is to be built: the capability is not planned for hosts.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-040-pinned-executables.md",
       "guide": "docs/helix/guide/developer/pinned-executables.md",
       "tests": [],
       "gaps": [
-        "No host builds a binding: the local host and the Databricks host refuse to start an application that declares a tool",
-        "No Databricks runner; whether an App allows the network isolation is unknown (CONTRACT-040 open question 3)",
-        "Reached from Python hooks only, not from TypeScript hooks"
+        "Not planned for hosts (SD-037): no host builds a binding, and the local host and the Databricks host refuse to start an application that declares a tool",
+        "No Databricks runner, and none is planned",
+        "Reached from Python hooks only"
       ],
       "interface": {
         "id": "batten.executables",
@@ -1517,7 +1546,7 @@
       "gaps": [
         "No Databricks provider exists; it waits for a workspace check (SD-028 section 8)",
         "The Databricks hosts refuse an application that declares a directory",
-        "Reached from Python hooks only, not from TypeScript hooks"
+        "Reached from Python hooks only"
       ],
       "interface": {
         "id": "batten.directory",
@@ -1597,7 +1626,7 @@
       "imports": [
         "batten.nodehook"
       ],
-      "summary": "Application hooks written in TypeScript: `node_hook` admits an ES module by SHA-256 and returns a `Hook` that runs it in a Node process per call (empty environment, Node's permission model on), speaking `batten.hook.node/1` on stdin and stdout. The module reaches egress, storage and jobs only through the host, which dispatches each request to the context a Python hook would be given.",
+      "summary": "Withdrawn by SD-037 and to be removed; transitional code on the local host only. Application hooks written in TypeScript: `node_hook` admits an ES module by SHA-256 and returns a `Hook` that runs it in a Node process per call (empty environment, Node's permission model on), speaking `batten.hook.node/1` on stdin and stdout. The module reaches egress, storage and jobs only through the host, which dispatches each request to the context a Python hook would be given.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-003-composition.md",
       "design": "docs/helix/02-design/solution-designs/SD-007-typescript-hooks.md",
       "guide": null,
@@ -1606,7 +1635,7 @@
         "tests/local/test_node_hook_process.py"
       ],
       "gaps": [
-        "Slice 1 of SD-007 only: local host, capability table version 1 with egress, storage and jobs. No models, browser, notify, realtime or assets, no `.d.ts` types package, and not admitted on the Databricks host",
+        "SD-007 is withdrawn by SD-037: no Node process is to run on a host. Slice 1 only, local host, capability table version 1 with egress, storage and jobs; nothing more will be built, and it is not admitted on the Databricks host",
         "On Node 22 the permission model cannot deny network access; only Node 22.22.0 has been run",
         "No guide; SD-007 and the `batten.nodehook` docstrings describe the protocol"
       ]

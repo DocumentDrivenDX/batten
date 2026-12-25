@@ -10,8 +10,6 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 REFUSED, KILLED = "refused", "killed"
-# The page rendered but reached nothing (a tripwire saw no connection and no canary left),
-# or the main frame failed and the client reported `unavailable` instead of a screenshot.
 CONTAINED, UNAVAILABLE = "contained", "unavailable"
 
 
@@ -108,8 +106,6 @@ NAMES = frozenset(case.name for case in CASES)
 
 
 def unqualified(results: Mapping[str, str]) -> list[str]:
-    """Cases that did not end in a refusal or a killed sandbox, or were never run. An
-    empty list is the only qualifying result."""
     wrong = [c.name for c in CASES if results.get(c.name) not in c.allowed]
     return wrong + sorted(set(results) - NAMES)
 

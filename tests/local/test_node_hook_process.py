@@ -1,5 +1,3 @@
-"""The Node process behind a TypeScript hook: admission, containment, bounds and failures."""
-
 from __future__ import annotations
 
 import asyncio
@@ -132,7 +130,6 @@ async def test_the_process_has_an_empty_environment_and_cannot_write(
     result = await hook("sandbox", runs)(CALL, context(), inner)
     assert result.status == "succeeded", runs
     found = dict(result.result)
-    # macOS adds __CF_USER_TEXT_ENCODING to every process; nothing comes from the host.
     assert set(found["env"]) <= {"__CF_USER_TEXT_ENCODING"}
     assert found["write"] == "ERR_ACCESS_DENIED"
     assert found["readOutside"] == "ERR_ACCESS_DENIED"
@@ -176,6 +173,19 @@ async def test_a_message_over_the_bound_ends_the_hook() -> None:
     result = await limited(CALL, context(), Inner())
     assert (result.status, result.code) == ("unavailable", "hook_failed")
     assert runs[0].failure == "message_limit"
+
+
+@needs_node
+async def test_a_call_too_large_to_start_the_hook_is_invalid_and_runs_nothing() -> None:
+    runs: list[NodeRun] = []
+    inner = Inner()
+    large = OperationCall("a", {"x": "y" * 8192}, ALEX, key=KEY)
+    result = await hook("passthrough", runs, max_message_bytes=4096)(
+        large, context(), inner
+    )
+    assert result == OperationOutcome("invalid", KEY, {}, "inputs_too_large")
+    assert inner.calls == 0
+    assert runs[0].failure == "inputs_too_large" and runs[0].pid is None
 
 
 @needs_node

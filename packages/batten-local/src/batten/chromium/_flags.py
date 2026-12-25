@@ -1,5 +1,3 @@
-"""The browser's command line. The list is a constant; its digest is part of the attested identity."""
-
 from __future__ import annotations
 
 import hashlib
@@ -40,7 +38,6 @@ def command(
     nosandbox: bool,
     spki: str | None = None,
 ) -> list[str]:
-    """Binary plus flags for one job. `spki` is only ever set by the qualification runner."""
     flags = [
         *FIXED,
         f"--user-data-dir={profile}",

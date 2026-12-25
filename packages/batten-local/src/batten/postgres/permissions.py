@@ -1,9 +1,3 @@
-"""The permission ledger on PostgreSQL, with a keyed MAC on every row.
-
-The hash chain is an unkeyed SHA-256, so anyone who can insert rows can extend it with a
-validly chained forged approval. Each event and the head row therefore carry an
-HMAC-SHA256 under a key that is held outside the database (`BATTEN_LEDGER_KEY`)."""
-
 from __future__ import annotations
 
 import hashlib
@@ -61,8 +55,6 @@ def key_id(key: bytes) -> str:
 
 @dataclass(frozen=True)
 class LedgerKeys:
-    """`current` signs; `retired` keys only verify, for a later rotation."""
-
     current: bytes = field(repr=False)
     retired: tuple[bytes, ...] = field(default=(), repr=False)
 
@@ -88,7 +80,6 @@ def _mac(key: bytes, parts: list[object]) -> str:
 
 
 def event_mac(key: bytes, ledger: str, row: Sequence[object]) -> str:
-    """`row` is seq, at, kind, subject, actor, body text, previous_hash, hash."""
     return _mac(key, [EVENT_TAG, ledger, *row])
 
 
@@ -101,11 +92,6 @@ def _integrity() -> PermissionsError:
 
 
 class PostgresEventStore:
-    """`permissions.Store` over the family's connection source. A database failure is
-    `ledger_unavailable` (also for an ambiguous commit: `Ledger` recomputes from re-read
-    state). A MAC, chain, gap or head check that fails is `ledger_unavailable` with detail
-    `integrity`."""
-
     durable: ClassVar[bool] = True
 
     def __init__(
@@ -114,10 +100,7 @@ class PostgresEventStore:
         self._source, self._ledger, self._keys = source, ledger, keys
         self._seen = 0
 
-    # -- read ---------------------------------------------------------------------
-
     async def read(self, after: int, limit: int) -> Sequence[Event]:
-        # A concurrent read can finish ahead of this older snapshot.
         minimum_head = max(after, self._seen)
 
         async def work(cur: AsyncCursor[Any]) -> tuple[Any, list[Any], bool]:
@@ -184,8 +167,6 @@ class PostgresEventStore:
             raise _integrity()
         return seq, hash
 
-    # -- append -------------------------------------------------------------------
-
     async def append(self, expected: int, events: Sequence[Event]) -> None:
         if not events or [e.seq for e in events] != list(
             range(expected + 1, expected + 1 + len(events))
@@ -214,8 +195,6 @@ class PostgresEventStore:
         events: Sequence[Event],
         bodies: list[str],
     ) -> str | None:
-        """One transaction: lock the head, re-check the chain from it, insert the events
-        with their MACs and move the head. Returns the refusal, or None."""
         key, identifier = self._keys.current, self._keys.current_id
         if expected == 0:
             await cur.execute(
@@ -279,13 +258,10 @@ class PostgresEventStore:
             ),
         )
 
-    # -- statements ---------------------------------------------------------------
-
     def _q(self, text: LiteralString) -> Any:
         return sql.SQL(text).format(sql.Identifier(self._source.settings.schema))
 
     async def _head(self, cur: AsyncCursor[Any]) -> tuple[Any, bool]:
-        # Observe head and orphaned rows in the same READ COMMITTED snapshot.
         await cur.execute(
             self._q(
                 "SELECT h.seq, h.hash, h.key_id, h.mac, h.seq IS NULL AND EXISTS ("

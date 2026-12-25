@@ -1,5 +1,3 @@
-"""What a release declares about invitations, and what the operator allows (SD-034, 5.3)."""
-
 from __future__ import annotations
 
 import re
@@ -20,17 +18,12 @@ _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
 
 @dataclass(frozen=True)
 class Declaration:
-    """The release's `invitations` setting: the roles an invitation may give, and the
-    operation the host runs, as the batch actor, after somebody joins."""
-
     roles: Mapping[str, RoleRule]
     joined: str
 
 
 @dataclass(frozen=True)
 class Allowance:
-    """The operator's `access.invitations` ceilings for one deployment."""
-
     max_lifetime: timedelta
     max_uses: int
 
@@ -70,8 +63,6 @@ def _role(raw: object, fields: object) -> RoleRule:
 
 
 def parse_declaration(raw: object) -> Declaration:
-    """`{"invitable": {<role>: {inviters, scopes, sharedLink?}}, "joinFields"?: {<role>:
-    [<field>]}, "joined": <operation>}`, or `ValueError` (`invalid_declaration`)."""
     keys = {"invitable", "joinFields", "joined"}
     if not isinstance(raw, Mapping) or not {"invitable", "joined"} <= set(raw) <= keys:
         raise _invalid("invitations take invitable, joinFields and joined")
@@ -104,8 +95,6 @@ def _whole(value: object, top: int) -> int | None:
 
 
 def parse_allowance(raw: object) -> Allowance | None:
-    """`{"enabled": true, "maxLifetimeDays": <1..365>, "maxUses": <1..10000>}`; None when
-    the operator turned invitations off. Anything else is `ValueError`."""
     keys = {"enabled", "maxLifetimeDays", "maxUses"}
     if not isinstance(raw, Mapping) or set(raw) != keys:
         raise ValueError(

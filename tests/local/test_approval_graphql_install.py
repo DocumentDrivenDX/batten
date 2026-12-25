@@ -1,5 +1,3 @@
-"""The opt-in wheel install serves GraphQL on the desk's PostgreSQL cluster."""
-
 from __future__ import annotations
 
 import json
@@ -158,8 +156,8 @@ def test_lintel_packages_come_from_the_local_wheels(
     assert "lintel-api==" not in text
     assert "umf-access-generated-executor==" not in text
     assert "pypi.org" not in text
-    assert "novirhyza-batten-local[lintel]==0.1.0a4" in approval
-    assert "novirhyza-batten-local[lintel]==0.1.0a4" not in prepared
+    assert "novirhyza-batten-local[lintel]==0.1.0a5" in approval
+    assert "novirhyza-batten-local[lintel]==0.1.0a5" not in prepared
 
 
 def _runtime(value: object) -> Path:
@@ -340,7 +338,6 @@ def _object(value: object) -> dict[str, object]:
 
 
 def _pages(origin: str, cookie: str, api: bool) -> list[str]:
-    """Every request ID in order, through the API or GraphQL."""
     found: list[str] = []
     cursor: object = None
     while True:
@@ -399,7 +396,7 @@ def _same_rows(origin: str, alex: str) -> None:
         rows = _pages(origin, cookie, True)
         assert rows == _pages(origin, cookie, False)
         assert (len(rows), set(rows)) == (len(ids), ids)
-    hidden = _pages(origin, alex, False)[PAGE_SIZE]  # on the second page
+    hidden = _pages(origin, alex, False)[PAGE_SIZE]
     for row in (hidden, MISSING):
         ask: dict[str, object] = {"inputs": {"id": row}}
         status, body = _send(origin, casey, "operations/get", ask)
@@ -421,7 +418,6 @@ def _same_rows(origin: str, alex: str) -> None:
 
 
 def _page_queries(origin: str, cookie: str) -> None:
-    """Send exactly the query texts and digest found in the page's installed script."""
     found: list[str] = []
     for name in ("requests.html", "requests.js"):
         url = f"{origin}/apps/approval-desk/assets/{name}"

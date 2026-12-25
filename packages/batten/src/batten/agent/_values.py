@@ -41,8 +41,6 @@ STATE_KEYS = frozenset({"id", "title", "when", "tools", "prompt"})
 
 
 class AgentError(Exception):
-    """`invalid_declaration` or `unknown_fact`; `detail` names a key, never a value."""
-
     def __init__(self, code: str, detail: str = "") -> None:
         super().__init__(code)
         self.code, self.detail = code, detail
@@ -50,8 +48,6 @@ class AgentError(Exception):
 
 @dataclass(frozen=True)
 class ToolEntry:
-    """One operation offered to the model, with the description and schema it needs."""
-
     operation: str
     name: str
     description: str
@@ -146,6 +142,11 @@ def _tool(item: object) -> ToolEntry:
     )
 
 
+def parse_tool_entry(item: object) -> ToolEntry:
+    """One tool entry (CONTRACT-032), for a surface that declares tools apart from an agent."""
+    return _tool(item)
+
+
 def _state(item: object) -> StateSpec:
     if not isinstance(item, Mapping) or not set(item) <= STATE_KEYS:
         raise _fail("states")
@@ -236,7 +237,6 @@ def _agent(item: object) -> AgentDeclaration:
 
 
 def parse_agents(settings: object) -> tuple[AgentDeclaration, ...]:
-    """Validate the requirement settings object, `{"agents": [...]}`."""
     if not isinstance(settings, Mapping) or set(settings) != {"agents"}:
         raise _fail("settings")
     items = settings["agents"]
@@ -272,8 +272,6 @@ def check_agents(
 
 
 def check_aliases(settings: object, aliases: Collection[str]) -> None:
-    """Host admission: declared agents parse and name declared model aliases. The binding
-    checks the rest, with the operations and facts (`check_agents`)."""
     if settings is None:
         return
     if not {a.alias for a in parse_agents(settings)} <= set(aliases):

@@ -9,7 +9,6 @@ let app: AppHost;
 test.beforeAll(async () => {test.setTimeout(300_000); app = await AppHost.create();});
 test.afterAll(() => app.stop());
 
-/** Two tabs that share one cookie, and the API answers the first one got. */
 async function tabs(browser: Browser): Promise<{first: Page; second: Page; calls: string[]}> {
   const [first, second] = await twoTabs(browser);
   for (const page of [first, second]) await page.goto(app.url + '/apps/approval-desk/');
@@ -46,15 +45,13 @@ test('a change or read for the person before is refused and the tab follows', as
   await expect(first.locator('#detail')).not.toContainText('Alex');
   await expect(first.locator('#observe')).toBeHidden();
   expect(await pending(first)).toBeNull();
-  await first.waitForTimeout(500); // No loop, and the change is not sent again.
+  await first.waitForTimeout(500);
   expect(calls).toEqual(['submit alex 409', 'session undefined 200', 'list casey 200']);
-  // Alex is not locked out.
   await choose(first, 'alex');
   await submit(first, 'Fabricated second try');
   await expect(rows(first)).toHaveCount(2);
   await second.locator('#refresh').click();
   await shows(second, 'alex', CHANGED);
-  // A tab that comes to the front asks who is signed in.
   await choose(second, 'casey');
   for (const draft of ['#title', '#edit-title']) await first.locator(draft).fill('Fabricated draft');
   calls.length = 0;
@@ -106,7 +103,6 @@ test('a lost answer still lets the tab follow, and a refused check keeps the cha
   await expect(first.locator('#requests')).not.toContainText('Alex');
   const kept = await pending(first);
   expect(kept).toContain('Fabricated during a switch');
-  // The same person, but the check is refused.
   await choose(first, 'alex');
   await first.route(SUBMIT, route => route.fulfill({status: 403, json: {status: 'denied', code: 'DENIED'}}), {times: 1});
   await first.locator('#observe').click();
@@ -132,7 +128,6 @@ test('two tabs of one person keep each other\'s unconfirmed change', async ({bro
   await expect(first.locator('#title')).toHaveValue('Fabricated in the first tab');
   await second.locator('#observe').click();
   await shows(second, 'alex', 'Another tab already settled that change.');
-  // The stored record became another change before the answer came.
   await first.route(SUBMIT, async route => {
     await second.evaluate(record => localStorage.setItem('batten.approval.pending.alex', record!), kept);
     await route.continue();
@@ -148,21 +143,18 @@ test('the desk shows and draws nothing until the host says who is signed in', as
   await choose(first, 'alex');
   await submit(first, 'Fabricated and kept');
   await first.locator('#edit-title:enabled').waitFor();
-  // No draft can be typed while the page is about to draw its field again.
   const reload = await hold(first, '**/api/operations/list');
   await submit(first, 'Fabricated and kept as well');
   await shows(first, 'alex', 'The current record has been saved.');
   await expect(first.locator('#edit-title')).toBeDisabled();
   await reload.release();
   for (const draft of ['#title', '#edit-title']) await first.locator(draft).fill('Fabricated draft of Alex');
-  // The same person: the rows and both drafts come back as they were.
   let who = await hold(first, '**/api/session');
   await front(first);
   await hidden(first);
   await who.release();
   await expect(rows(first).first()).toBeVisible();
   for (const draft of ['#title', '#edit-title']) await expect(first.locator(draft)).toHaveValue('Fabricated draft of Alex');
-  // The same person, with a change on its way: its answer waits and is then shown.
   let [sent, read] = [await hold(first, SUBMIT), await hold(first, '**/api/session')];
   await first.locator('#submit').click();
   await sent.sent;
@@ -172,7 +164,6 @@ test('the desk shows and draws nothing until the host says who is signed in', as
   await read.release();
   await shows(first, 'alex', 'The current record has been saved.');
   expect(await pending(first)).toBeNull();
-  // Another person: a late list is never drawn, and the late answer to a change waits for its sender.
   for (const [url, button] of [['**/api/operations/list', '#refresh'], [SUBMIT, '#submit']]) {
     await first.locator('#title').fill('Fabricated late change');
     [sent, who] = [await hold(first, url), await hold(first, '**/api/session')];
@@ -208,9 +199,9 @@ test('both pages ask one question at a time, again until the host answers, and t
     const status = first.locator('#checking');
     await front(first);
     await expect(status).toHaveText('The host does not answer. Trying again…');
-    await first.waitForTimeout(700); // Two chains would ask at different times.
+    await first.waitForTimeout(700);
     await front(first);
-    await expect.poll(() => asked.length, {timeout: 10_000}).toBe(3); // Two focuses and one retry, not two.
+    await expect.poll(() => asked.length, {timeout: 10_000}).toBe(3);
     await expect(status).toHaveText('The host does not answer. Trying again…');
     await expect(first.locator('#requests')).toBeHidden();
     await choose(second, 'casey');

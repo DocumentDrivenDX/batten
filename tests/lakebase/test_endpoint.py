@@ -1,5 +1,3 @@
-"""The endpoint comes from the operator-approved pin; the environment may only agree."""
-
 from __future__ import annotations
 
 import pytest

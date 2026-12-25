@@ -29,7 +29,6 @@ from batten.hosting.local._bundle_capabilities import (
 from batten.hosting.local._observations import LocalObservations
 from batten.nodehook._node import locate
 
-# The worker decides who may call it; an action that declares nothing is refused.
 POLICY = {"kind": "policy", "profile": "p", "resources": []}
 
 FIXTURES = Path(__file__).with_name("bundle_hooks")
@@ -56,9 +55,7 @@ def _gates_network() -> bool:
         return False
 
 
-UNGATED = (
-    not _gates_network()
-)  # Node before 25: tests opt in, as local development does
+UNGATED = not _gates_network()
 WORKER = {
     "manifest.json": b"{}",
     "application.umf.json": b"{}",
@@ -111,8 +108,6 @@ def test_capabilities_the_bundled_host_cannot_bind_are_refused(name: str) -> Non
 
 
 class Worker:
-    """Stands in for the prepared worker: records what it was asked to write."""
-
     def __init__(self) -> None:
         self.inputs: list[dict[str, object]] = []
 
@@ -181,8 +176,6 @@ async def test_a_bundled_hook_stores_through_its_context_and_proceeds(
 async def test_a_store_a_hook_opened_is_closed_when_the_hook_ends(
     tmp_path: Path, outcome: str
 ) -> None:
-    """The bundled provider allows 16 open stores, so a leak fails the 17th call and every
-    storage call on the host after it."""
 
     async def save(call: OperationCall, context: Any, proceed: Any) -> OperationOutcome:
         await context.storage("notes").write(f"{call.inputs['id']}.txt", b"x")

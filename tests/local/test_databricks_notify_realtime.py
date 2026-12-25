@@ -1,9 +1,3 @@
-"""Notification channels and multi-instance realtime on the deployed Databricks host.
-
-The stores binding carries the operator settings (`notify`, `realtime` audiences) and the
-host builds the send ledger and the relay from its own connection source. Fakes here; the
-PostgreSQL cases are marked `integration`. Nothing ran against a Databricks workspace."""
-
 from __future__ import annotations
 
 import asyncio
@@ -78,7 +72,7 @@ def declared(**extra: object) -> dict[str, object]:
 
 @pytest.fixture(autouse=True)
 def cohort(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(_deployment, "version", lambda _name: "0.1.0")
+    monkeypatch.setattr(_deployment, "installed", _deployment.locked)
 
 
 class Secrets:
@@ -146,8 +140,8 @@ def test_audiences_may_name_subjects(tmp_path: Path) -> None:
         {"realtime": {"audiences": {"invoices": [1]}}},
         {"realtime": {"audiences": {"invoices": "everyone"}, "extra": 1}},
         {"realtime": ["invoices"]},
-        {"components": ["permissions", "realtime"]},  # notify settings need `notify`
-        {"components": ["permissions", "notify"]},  # realtime settings need `realtime`
+        {"components": ["permissions", "realtime"]},
+        {"components": ["permissions", "notify"]},
     ],
 )
 def test_a_malformed_notify_or_realtime_setting_is_refused(
@@ -204,8 +198,6 @@ def test_the_host_builds_a_broker_with_a_relay_from_the_audiences(
 
 
 def test_the_broker_the_host_built_is_not_a_second_broker(tmp_path: Path) -> None:
-    """Found by running the host on a Databricks App: the composed bindings carry the host's
-    own broker into `check_bindings`, which must not count it against the operator's."""
     deployment = deploy(
         tmp_path,
         {
@@ -271,8 +263,6 @@ def test_two_realtime_brokers_are_refused(tmp_path: Path) -> None:
 async def test_two_hosts_on_one_database_send_one_notification(
     tmp_path: Path, store_database: str
 ) -> None:
-    """Two instances of one deployment, each with its own connection source and the ledger the
-    host builds from it, deliver one message for one key."""
     deployment = deploy(tmp_path, declared())
     transport = Transport()
     sources = [
@@ -325,8 +315,6 @@ async def test_two_hosts_on_one_database_send_one_notification(
 async def test_two_hosts_on_one_database_share_a_realtime_message(
     tmp_path: Path, store_database: str
 ) -> None:
-    """A viewer on one instance receives what the other instance published, through the
-    relay the host builds from the stores binding; the publisher's viewer gets it once."""
     deployment = deploy(tmp_path, declared())
     sources = [
         ConnectionSource(SourceSettings(store_database, SCHEMA, max_size=4))
@@ -347,7 +335,7 @@ async def test_two_hosts_on_one_database_share_a_realtime_message(
             brokers.append(broker)
         own = await brokers[0].subscribe("invoices", PERSON)
         remote = await brokers[1].subscribe("invoices", PERSON)
-        await asyncio.sleep(0.3)  # both relays have started watching
+        await asyncio.sleep(0.3)
         spec = brokers[0].spec("invoices")
         sent = await brokers[0].send(spec, {"n": 1}, None)
         assert sent.local == 1 and sent.relayed

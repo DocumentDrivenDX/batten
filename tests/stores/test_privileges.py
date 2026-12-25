@@ -1,5 +1,3 @@
-"""Privilege isolation on a shared database, and collation parity with SQLite."""
-
 from __future__ import annotations
 
 import sqlite3

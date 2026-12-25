@@ -122,7 +122,6 @@ ORDERS = "main.sales.orders"
 
 
 async def narrowed(tmp_path, columns, *, declared=("id", "amount")):
-    """Orders approved with `columns` in place of the declared ones, on a real catalog."""
     asked = settings("SELECT * FROM {orders} AS o")
     if declared:
         asked["governed_data"]["sources"][0]["columns"] = list(declared)
@@ -190,8 +189,6 @@ async def test_a_source_declared_without_columns_keeps_them_all(tmp_path):
 
 
 class Legacy:
-    """An authority written before `granted` existed."""
-
     def __init__(self):
         self.frames = []
 

@@ -1,6 +1,3 @@
-"""Portable invitations: who may invite whom, joining by a link, and removal (SD-034). Imports
-no provider, and assumes no way of signing in: the host says who the person is."""
-
 from ._declared import (
     INVITE,
     Allowance,
@@ -28,6 +25,7 @@ from ._values import (
     mint_person_id,
     parse_token,
     plan,
+    secret_matches,
 )
 
 __all__ = [
@@ -53,6 +51,7 @@ __all__ = [
     "parse_allowance",
     "parse_declaration",
     "parse_token",
+    "secret_matches",
     "plan",
     "rules",
 ]

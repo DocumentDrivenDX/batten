@@ -1,5 +1,3 @@
-"""Close a scope, and give its slot back once what it runs has ended."""
-
 from __future__ import annotations
 
 import asyncio
@@ -39,7 +37,6 @@ async def close_scope(host: _ClosingHost, scope: ExecutionScope) -> ShutdownRepo
 
 
 def release_when_ended(host: _ClosingHost, scope: ExecutionScope) -> None:
-    """Release a closing scope now, or when its calls and selected session are done."""
     if host._scopes.get(scope.lease_id) is not scope:
         return
     running: list[asyncio.Future[None]] = [*host._scope_calls[scope.lease_id]]
@@ -47,7 +44,6 @@ def release_when_ended(host: _ClosingHost, scope: ExecutionScope) -> None:
     if resource is not None and resource.task and not resource.task.done():
         running.append(resource.task)
     if running:
-        # Closing the event loop can drop this callback; a closed loop ends the host.
         running[0].add_done_callback(lambda _: release_when_ended(host, scope))
         return
     host._scope_resources.pop(scope.lease_id, None)

@@ -1,10 +1,3 @@
-"""Agents on a Databricks host where a workspace group admits people (SD-022 slice 3), on local
-PostgreSQL 18 with a fake workspace, a fabricated endpoint and a clock the test moves.
-
-Ana is on no roster: the group `GROUP` admits her. Ben is on the roster. Each read of the
-workspace is worth `WINDOW` seconds of the host's clock; the event route's heartbeat follows
-the loop's clock, which the test moves by hand. Nothing here ran against a workspace."""
-
 from __future__ import annotations
 
 import asyncio
@@ -49,8 +42,6 @@ ADMITTING: dict[str, object] = {
 
 
 class Admitting(Place):
-    """Ben on the roster; Ana admitted while the workspace says she is in `GROUP`."""
-
     def __init__(self, *args: Any) -> None:
         super().__init__(*args)
         self.now = 0.0
@@ -88,7 +79,6 @@ class Admitting(Place):
             ).fetchall()
 
     def records(self, who: str, prefix: str) -> list[str]:
-        """The statuses of `who`'s rows whose operation starts with `prefix`."""
         with psycopg.connect(self.server.conninfo("postgres", self.database)) as db:
             found = db.execute(
                 q(
@@ -124,8 +114,6 @@ async def place(
 
 
 class Stream:
-    """One person's open event stream, read in the background."""
-
     def __init__(self, response: httpx.Response) -> None:
         self.response, self.seen = response, ""
         self.task = asyncio.create_task(self._read())
@@ -159,7 +147,6 @@ async def following(
 
 
 async def beats(clock: LoopClock, streams: list[Stream], seconds: int) -> None:
-    """Move the loop's clock a second at a time, letting the server and the client run."""
     for _ in range(seconds):
         await clock.advance(1)
         await asyncio.sleep(0.02)
@@ -171,7 +158,6 @@ ENDINGS = pytest.mark.parametrize("ending", ["left the group", "token gone"])
 
 
 def end(place: Admitting, ending: str) -> str:
-    """End Ana's admission one way or the other, and say the reason the record will hold."""
     if ending == "left the group":
         place.join("ana", OTHER)
         place.now += WINDOW
@@ -197,9 +183,7 @@ async def test_a_quiet_stream_of_somebody_who_left_ends_at_its_heartbeat(
         ):
             await eventually(lambda: "turn_ended" in mine.seen)
             clock = LoopClock()
-            for _ in range(
-                2
-            ):  # still in the group: the stream goes on past two windows
+            for _ in range(2):
                 place.now += WINDOW
                 before = mine.heartbeats
                 await beats(clock, [mine], HEARTBEAT + 1)
@@ -212,13 +196,13 @@ async def test_a_quiet_stream_of_somebody_who_left_ends_at_its_heartbeat(
             await beats(clock, [other], HEARTBEAT + 1)
             await eventually(lambda: other.heartbeats > before)
             assert not other.task.done()
-        assert mine.events  # each event delivered has its one row, and only those
+        assert mine.events
         delivered = [
             s for s in place.records("ana", "agent:authorization") if "event=" in s
         ]
         assert len(delivered) == len(mine.events)
         again = await client.get(f"{api}/agent/sessions/{hers}", headers=headers("ana"))
-        if ending == "left the group":  # a new request brings a new token
+        if ending == "left the group":
             assert (again.status_code, again.json()) == (
                 403,
                 {"status": "denied", "code": "denied"},
@@ -260,7 +244,6 @@ async def test_a_turn_of_somebody_who_left_ends_at_its_next_gate(
     reasons = [
         s for a, _, s in place.rows("identity:refused") if a.startswith("user:ana")
     ]
-    # Later gates, after the turn gave its token back, say unverified.
     assert reasons[0] == reason
 
 
@@ -317,8 +300,6 @@ __all__ = ["cohort"]
 async def test_a_request_whose_sender_left_while_it_arrived_gets_the_uniform_refusal(
     place: Admitting,
 ) -> None:
-    """The gate admits the request; the person leaves before its body has arrived, so the agent
-    API's own check refuses it. The answer is the gate's, and the reason is only recorded."""
     arrived = asyncio.Event()
 
     async def body() -> AsyncGenerator[bytes]:

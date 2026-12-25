@@ -1,5 +1,3 @@
-"""The consumer of the local outbox: receive what an action staged, handle, settle."""
-
 from __future__ import annotations
 
 import asyncio
@@ -38,7 +36,7 @@ async def test_each_subscription_receives_the_staged_message_once(
     assert await found.drain() == 2
     assert sorted(s for s, _ in seen) == ["audit", "billing"]
     assert len({m for _, m in seen}) == 1
-    assert await found.drain() == 0  # acked: nothing left
+    assert await found.drain() == 0
     await found.aclose()
 
 
@@ -50,7 +48,7 @@ async def test_a_failing_handler_is_retried_and_a_rejecting_one_is_not(
     found = consumer(database, seen, audit="fail", billing="reject")
     assert await found.drain() == 2
     await asyncio.sleep(0.05)
-    assert await found.drain() == 1  # only the failed one is offered again
+    assert await found.drain() == 1
     assert [s for s, _ in seen] == ["audit", "billing", "audit"]
     await found.aclose()
 

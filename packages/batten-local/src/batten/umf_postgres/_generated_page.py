@@ -1,5 +1,3 @@
-"""Ordinary Page calls over the verified combined generated read artifact."""
-
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
@@ -31,8 +29,6 @@ _PROFILES = {"weft.generated-read-algebra/7", "weft.generated-read-algebra/8"}
 
 
 class GeneratedPageBinding(ReadBindingMetadata, Protocol):
-    """Public native adapter operations used by the Page route."""
-
     @property
     def ordinary_page_roots(self) -> tuple[GeneratedOrdinaryPageRoot, ...]: ...
 
@@ -67,8 +63,6 @@ class _PageInvocation:
 
 
 class GeneratedPageExecution:
-    """Prepare operation-to-eligible-root pins and execute ordinary Pages."""
-
     def __init__(
         self,
         executor: GeneratedExecutor,

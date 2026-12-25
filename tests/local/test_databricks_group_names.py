@@ -1,17 +1,12 @@
-"""The groups a prepared worker sees for a person (SD-022 slice 1): `groupNames` in the approved
-environment, `attributes.groups` in the worker's identity input and in the receipt identity.
-
-Fabricated groups and a fake workspace only; nothing here ran against a workspace."""
-
 from __future__ import annotations
 
-import argparse
 import hashlib
 import json
 from pathlib import Path
 from typing import Any
 
 import pytest
+from _ungated import cli_args
 from batten.contracts import Actor, OperationCall, OperationOutcome
 from batten.hosting.databricks import _deployment, _stage
 from batten.hosting.databricks._deployment import Deployment, load
@@ -36,7 +31,7 @@ NAMED = {EDITORS: "Editors", OTHER: "Finance team"}
 
 @pytest.fixture(autouse=True)
 def cohort(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(_deployment, "version", lambda _name: "0.1.0")
+    monkeypatch.setattr(_deployment, "installed", _deployment.locked)
 
 
 def deploy(
@@ -50,8 +45,6 @@ def deploy(
 
 
 class Workspace:
-    """A fake workspace: the groups, with their display names, it says the person is in."""
-
     def __init__(self, groups: dict[str, str] | None) -> None:
         self.groups, self.reads = groups, 0
 
@@ -68,7 +61,6 @@ class Workspace:
 async def seen(
     tmp_path: Path, names: object, groups: dict[str, str]
 ) -> tuple[list[str], object]:
-    """What the worker sees as `user.groups`, and the receipt identity, after one read."""
     identity = DatabricksIdentities(
         deploy(tmp_path, names), Workspace(groups).verifier()
     )
@@ -121,9 +113,6 @@ async def test_without_group_names_the_worker_and_the_receipt_are_as_before(
 
 
 async def test_a_stored_id_matches_on_both_hosts(tmp_path: Path) -> None:
-    """An application stores `GroupIdentity.id`. On Databricks that is the SCIM id, which the
-    entitlements read and the worker sees; locally the id and the name are one value, which
-    the directory gives and the worker sees as `attributes.groups`."""
     identity = DatabricksIdentities(
         deploy(tmp_path, LISTED), Workspace(NAMED).verifier()
     )
@@ -153,8 +142,6 @@ async def test_a_stored_id_matches_on_both_hosts(tmp_path: Path) -> None:
 
 
 class Receipts:
-    """The worker's receipt table, as far as `_write` reads and writes it."""
-
     def __init__(self) -> None:
         self.kept: tuple[str, dict[str, Any]] | None = None
 
@@ -168,8 +155,6 @@ class Receipts:
 async def test_a_retry_after_any_group_change_is_invocation_conflict(
     tmp_path: Path,
 ) -> None:
-    """The receipt identity holds every group, so joining one that no rule names refuses a
-    retry with the same key, and the first outcome cannot be looked up with it."""
     workspace = Workspace({EDITORS: "Editors"})
     now = [0.0]
     identity = DatabricksIdentities(
@@ -247,7 +232,6 @@ def test_malformed_group_names_are_refused_at_start(
 def test_a_batch_actor_gets_an_empty_list(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A job stages the worker with the roster, and reads nobody's groups."""
     deployment = deploy(tmp_path, LISTED, jobs=JOBS, service=True)
     given: list[Any] = []
     monkeypatch.setattr(_stage, "HostedWorkerPostgres", lambda *a, **_: given.extend(a))
@@ -291,8 +275,6 @@ async def test_more_than_a_thousand_groups_is_a_failed_read() -> None:
 async def test_a_call_past_two_windows_reads_the_groups_again_without_group_roles(
     tmp_path: Path,
 ) -> None:
-    """The worker needs the groups, so a long call or turn reads them again with the token
-    it holds, as it does for a role a group grants."""
     deployment = deploy(tmp_path, LISTED)
     assert not deployment.group_roles
     workspace, now = Workspace(NAMED), [0.0]
@@ -321,14 +303,14 @@ async def test_the_local_host_refuses_a_release_whose_fixture_groups_disagree(
     pinned = hashlib.sha256(files["prepared.json"]).hexdigest()
     manifest["prepared"]["prepared.json"] = pinned
     files["manifest.json"] = json.dumps(manifest).encode()
-    args = argparse.Namespace(
+    args = cli_args(
         data=tmp_path / "data",
         port=8999,
         init=False,
         readmit=False,
         prepared=None,
         prepared_sha256=None,
-        allow_ungated_network=False,
+        max_request_bytes=None,
         operation="rename",
         actor=LOCAL_USER,
     )

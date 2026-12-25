@@ -1,7 +1,3 @@
-"""Changing what an installed deployment accepts of the platform: the three tolerated lists,
-through UMF's own migration for them. The platform adds an extension, a grant and a function
-after the install; every ordinary upgrade is then refused until the operator names them."""
-
 from __future__ import annotations
 
 import json
@@ -51,7 +47,6 @@ ADDED = {
 
 @pytest.fixture
 def model(tmp_path: Path) -> Path:
-    """The desk's model without seed rows, which the prepared path refuses."""
     document = json.loads(MODEL.read_text())
     document["modules"][0]["extensions"]["umf.tables"]["seedSets"] = []
     path = tmp_path / "unseeded.umf.json"
@@ -60,7 +55,6 @@ def model(tmp_path: Path) -> Path:
 
 
 def platform_changes(desk: Desk) -> None:
-    """What the platform does later, without asking."""
     desk.platform("CREATE EXTENSION vector")
     desk.platform(
         f"CREATE FUNCTION {LATER} RETURNS event_trigger LANGUAGE plpgsql"
@@ -80,7 +74,6 @@ Command = Callable[..., int]
 
 @pytest.fixture
 def migrate(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> Command:
-    """`tables-migrate` as the operator runs it against the desk's database."""
     dsn = desk.fake.provisioning_dsn(desk.database)
     monkeypatch.setattr(_data_commands, "provisioning_dsn", lambda _: dsn)
     admitted: Any = SimpleNamespace(data=SimpleNamespace(tables=True))
@@ -93,8 +86,6 @@ def migrate(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> Command:
 
 
 class Change:
-    """The files of one prepared change of the lists, as `tables-prepare` builds them."""
-
     def __init__(
         self, desk: Desk, model: Path, folder: Path, plans: list[Any], lists: Any
     ):
@@ -155,7 +146,6 @@ async def test_the_operator_changes_the_lists_of_an_installation(
         "tolerated": ADDED,
     }
 
-    # Nothing changes without the exact approval, or when the record cannot be written.
     before = record(desk)
     assert migrate(*change.apply("0" * 64)) == 2
     assert "approval-digest-mismatch" in capsys.readouterr().out
@@ -177,12 +167,10 @@ async def test_the_operator_changes_the_lists_of_an_installation(
     assert {k: after[k] for k in ("people", "installationSettings")} == {
         k: before[k] for k in ("people", "installationSettings")
     }
-    # The same command again needs the committed head, as any upgrade does.
     assert migrate(*change.apply()) == 2
     assert migrate(*change.apply(), "--expected-replay-head", head) == 0
     capsys.readouterr()
 
-    # A host that was running holds the old reference; a new one opens on the new record.
     stale = await desk.call(running, "list")
     assert stale.status == "unavailable"
     await running.aclose()

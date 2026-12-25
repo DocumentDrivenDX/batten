@@ -3,13 +3,13 @@ PostgreSQL 18 and the real Node worker (CONTRACT-035). Nothing here ran on a wor
 
 from __future__ import annotations
 
-import argparse
 import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
+from _ungated import cli_args
 from batten.hosting.databricks import __main__ as standalone
 from batten.hosting.databricks import _deployment
 from batten.hosting.databricks._deployment import Deployment, load
@@ -45,7 +45,7 @@ STORES = {
 
 @pytest.fixture(autouse=True)
 def cohort(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(_deployment, "version", lambda _name: "0.1.0")
+    monkeypatch.setattr(_deployment, "installed", _deployment.locked)
 
 
 def inputs(item: str | None) -> dict[str, object]:
@@ -70,13 +70,12 @@ def deployed(directory: Path, mode: str) -> Deployment:
         None,
         stores if mode == "embedded" else None,
         mode=mode,
+        source=folder,
     )
     return load(folder, archive, approval)
 
 
 class Workspace:
-    """The workspace's answer about the one token, with the groups it holds now."""
-
     def __init__(self, groups: frozenset[str] | None = frozenset({"g-1"})) -> None:
         self.groups = groups
 
@@ -114,7 +113,7 @@ def test_the_databricks_hosts(
     pg_server: PgServer,
     new_database: Callable[[bool], str],
 ) -> None:
-    for module in (hosted, hosted_worker):  # the test cluster is on a Unix socket
+    for module in (hosted, hosted_worker):
         monkeypatch.setattr(module, "require_tls_dsn", lambda dsn: dsn)
     name = new_database(True)
     database = pg_server.conninfo(LOGIN, name)
@@ -131,10 +130,10 @@ def test_the_databricks_hosts(
                 key += 1
                 assert renamed(http, item, key) == expected, (deployment.mode, item)
             read = http.post("/api/operations/locate", json={"inputs": {"id": "a1"}})
-            assert read.json()["result"]["parent_id"] == "A"  # a read takes no key
+            assert read.json()["result"]["parent_id"] == "A"
         for groups, code in (
             (frozenset[str](), "not_entitled"),
-            (None, "entitlement_unavailable"),  # they could not be read
+            (None, "entitlement_unavailable"),
         ):
             app = served(deployment, database, audit, Workspace(groups))
             with TestClient(app, base_url=ORIGIN, headers=headers) as http:
@@ -160,7 +159,7 @@ async def test_the_local_prepared_runner(
 
     async def run(actor: str, item: str | None, key: int) -> tuple[str, str | None]:
         capsys.readouterr()
-        args = argparse.Namespace(
+        args = cli_args(
             data=tmp_path / "data",
             port=8999,
             init=key == 1,
@@ -169,7 +168,7 @@ async def test_the_local_prepared_runner(
             prepared_sha256=digest,
             postgres_install=tmp_path / "plan.json",
             postgres_install_sha256=_deployment.digest(plan),
-            allow_ungated_network=False,
+            max_request_bytes=None,
             operation="rename",
             actor=actor,
             inputs=json.dumps(inputs(item)),
@@ -185,12 +184,10 @@ async def test_the_local_prepared_runner(
 
     for key, (item, expected) in enumerate(EXPECTED.items(), 1):
         assert await run(LOCAL_USER, item, key) == expected, item
-    # An actor whose subject is the group's id does not have the group's rows (case 8).
     assert await run("g-1", "a1", 99) == ("denied", "not_entitled")
 
 
 def test_entitlements_need_verified_tokens(tmp_path: Path) -> None:
-    """Without a verifier the workspace groups are never known."""
     with pytest.raises(ValueError, match="need token verification"):
         standalone.create_app(
             deployed(tmp_path, "standalone"), "host=unused", ORIGIN, tmp_path / "audit"
@@ -218,7 +215,6 @@ def test_a_release_with_an_invalid_declaration_is_refused(
 
 
 async def test_groups_outlive_the_check_by_one_window(tmp_path: Path) -> None:
-    """A call admitted just before the window ends is still decided; then they are unknown."""
     now = [0.0]
     workspace = Workspace()
     found = DatabricksIdentities(

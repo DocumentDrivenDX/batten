@@ -40,22 +40,12 @@ Clock = Callable[[], float]
 
 
 class Runner(Protocol):
-    """An operator-declared provider: a fresh directory per run, the pin checked just
-    before the program starts, and no network unless it says it cannot deny it."""
-
     @property
-    def network_denied(self) -> bool:
-        """True when this runner denies every socket to the programs it starts."""
-        ...
+    def network_denied(self) -> bool: ...
 
-    async def run(self, job: Job) -> Finished:
-        """Run the job to its end. Raise `ExecutableError` for a pin mismatch
-        (`unavailable`) or a passed output ceiling (`run_limit`)."""
-        ...
+    async def run(self, job: Job) -> Finished: ...
 
-    async def kill(self, job_id: str) -> None:
-        """Kill the job's whole process group. The client calls this on timeout."""
-        ...
+    async def kill(self, job_id: str) -> None: ...
 
 
 class Authority(Protocol):
@@ -65,10 +55,6 @@ class Authority(Protocol):
 
 @dataclass(frozen=True)
 class ToolBinding:
-    """The operator's approval of one tool: the runner, the pinned executable and assets,
-    the exact argument prefix, the ceilings, and who approved it. The prefix decides what
-    program runs under an interpreter; a declaration with any other prefix is refused."""
-
     runner: Runner
     executable: str
     sha256: str
@@ -81,8 +67,6 @@ class ToolBinding:
 
 
 class Concurrency:
-    """Runs in flight per tool, shared by every scope the host serves."""
-
     def __init__(self) -> None:
         self._running: dict[str, int] = {}
 
@@ -115,9 +99,6 @@ def _approved(spec: ToolSpec, binding: ToolBinding) -> bool:
 
 
 def admit(declaration: Declaration, bindings: Mapping[str, ToolBinding]) -> None:
-    """Refuse with `unknown_tool` unless every declared tool is bound with a declared runner
-    that denies the network (or an explicit `unisolated`), a pinned executable, the very
-    argument prefix the operator approved, and every asset that prefix names."""
     for spec in declaration.tools:
         binding = bindings.get(spec.id)
         if binding is None or not _approved(spec, binding):
@@ -135,7 +116,6 @@ class Tool:
         files: Mapping[str, bytes] | None = None,
         stdin: bytes = b"",
     ) -> Ran:
-        """Run the tool once on `files`, with the declared prefix and then `args`."""
         return await self._owner.run(self.spec, args, files or {}, stdin)
 
 
@@ -240,7 +220,6 @@ class Executables:
 
 
 def _checked(tool: str, done: Finished, limits: Limits, ms: int) -> Ran:
-    """Hold the runner's report to the ceilings and the path rule again."""
     total = sum(len(data) for _, data in done.files)
     if (
         len(done.stdout) > limits.stdout_bytes

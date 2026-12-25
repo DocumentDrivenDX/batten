@@ -1,9 +1,3 @@
-"""The agent session store of the local host (CONTRACT-033), in a schema of the local cluster.
-
-The same two identities as on a deployed host: the administrator creates and migrates the
-schema, and the running host opens it as a login that owns nothing. `batten.tether` comes with
-the `tether` extra, so it is imported only when the application names an agent schema."""
-
 from __future__ import annotations
 
 from contextlib import AsyncExitStack
@@ -19,8 +13,6 @@ LOGIN = "batten_agent_runtime"
 
 
 class LocalAgentStore:
-    """Construction refuses, before anything is created, a store that could not be used."""
-
     def __init__(
         self,
         tables: LocalTables,
@@ -44,8 +36,6 @@ class LocalAgentStore:
             await self._provision(conninfo, runtime_role=LOGIN, schema=self._schema)
 
     async def open(self) -> None:
-        """Refuses a schema that is missing or at another revision; never migrates. The
-        application's limits say how many entries of a turn the store reads."""
         self.resources = await self._stack.enter_async_context(
             self._open(
                 self._tables.conninfo(LOGIN),

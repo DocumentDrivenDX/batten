@@ -1,10 +1,3 @@
-"""Declared agents on a deployed host (CONTRACT-033): one Tether runtime behind the request gate.
-
-The host builds it from the release's `agents` settings, the operator's model binding and
-`AgentOperator`, and the agent schema the stores binding names. Every turn acts as the person
-who started it. `batten.tether` comes with the `tether` extra, so it is imported only when a
-release declares agents."""
-
 from __future__ import annotations
 
 from collections.abc import AsyncGenerator, Sequence
@@ -41,7 +34,6 @@ def declared_agents(deployment: Deployment) -> tuple[AgentDeclaration, ...]:
 
 
 def _check_tools(deployment: Deployment, agents: Sequence[AgentDeclaration]) -> None:
-    """Every tool is an operation of the release; a table command behind one is not."""
     declared = {operation.id for operation in deployment.operations}
     for agent in agents:
         for tool in agent.tools:
@@ -53,7 +45,6 @@ def _check_tools(deployment: Deployment, agents: Sequence[AgentDeclaration]) -> 
 
 
 def check_agents(deployment: Deployment, bindings: DatabricksBindings | None) -> None:
-    """Refuse, before the app serves, agents that could not run or would lose their sessions."""
     agents = declared_agents(deployment)
     if not agents:
         return
@@ -74,7 +65,6 @@ def check_agents(deployment: Deployment, bindings: DatabricksBindings | None) ->
         if alias is None or not isinstance(alias.backend, TetherBackend):
             raise ValueError(f"agent {agent.id} needs a model alias bound for agents")
         if alias.identity != "caller":
-            # A turn acts as a person, so its model calls never use the App's own identity.
             raise ValueError(f"agent {agent.id} needs an alias with identity 'caller'")
 
 
@@ -89,8 +79,6 @@ async def opened_agents(
     family: StoreFamily | None,
     capabilities: HostCapabilities | None,
 ) -> AsyncGenerator[AgentRuntime | None, None]:
-    """The runtime for the declared agents, or None. It closes before the host does, which
-    cancels a turn that is still running."""
     if not declared_agents(deployment):
         yield None
         return
@@ -133,9 +121,6 @@ _REFUSED: ContextVar[list[bool] | None] = ContextVar(
 
 
 def _uniform(app: ASGIApp) -> ASGIApp:
-    """The agent API, whose answer to a person no longer admitted is the gate's one uniform
-    403, and not Tether's own problem document. The reason is in the audit record already. A
-    stream that has begun just ends."""
     denied = JSONResponse(
         {"status": "denied", "code": "denied"}, status_code=403, headers=NO_STORE
     )
@@ -170,11 +155,6 @@ def agent_route(
     *,
     path: str,
 ) -> BaseRoute:
-    """Tether's web API at `<path>/agent`, as the person `RequestGate` admitted. It matches
-    everything under `path`, so it goes after every other route. The request
-    that starts a turn lends that turn the person's own token. Each event and heartbeat of a
-    stream asks whether the host still admits the person, and reads the workspace again when the
-    last read is too old, so a stream ends when they leave an admitting group."""
     from batten.tether import HostAuthenticator, mount_api
 
     def person(request: Request) -> Actor | None:

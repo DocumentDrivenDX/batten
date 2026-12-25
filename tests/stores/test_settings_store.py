@@ -1,5 +1,3 @@
-"""person_settings on PostgreSQL: one row per application, person and name."""
-
 from __future__ import annotations
 
 import pytest

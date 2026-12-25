@@ -1,5 +1,3 @@
-"""Portable `batten.realtime.channels/1`. Opens no socket."""
-
 from ._access import Audience, AudienceAccess
 from ._broker import (
     Access,

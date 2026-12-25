@@ -1,5 +1,3 @@
-"""The guide's agent alias example runs as written, given the host objects it names."""
-
 from __future__ import annotations
 
 import re

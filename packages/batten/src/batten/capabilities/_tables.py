@@ -1,5 +1,3 @@
-"""Table commands run as the application's batch actor: admit the declared names, then serve."""
-
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -18,8 +16,6 @@ from ._authority import Capture, ScopeAuthority, ScopeGate
 
 @dataclass(frozen=True)
 class BatchTablesBindingConfig:
-    """Operator configuration: the table provider's batch identity."""
-
     port: BatchTablePort
 
 
@@ -39,7 +35,6 @@ class BatchTablesWiring:
         )
 
     def admit(self) -> None:
-        """The provider must have been opened with every declared command."""
         bound = self._binding.port.operations if self._binding else frozenset[str]()
         if self._spec is not None and not self._spec.operations <= bound:
             raise BatchTablesError("capability_unavailable")

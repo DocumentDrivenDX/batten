@@ -1,5 +1,3 @@
-"""Pure fixture builders for generated provider boundary workflows."""
-
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
@@ -48,7 +46,6 @@ def page_route_scenario(
     *,
     missing_method: str | None = None,
 ) -> PageRouteCase:
-    """Build a protocol-only route case, not a verified combined-v7 artifact."""
     base, _root = read_executor("v5")
     roots = (GeneratedOrdinaryPageRoot("demo/Note", "demo", "Note"),)
     executor = cast(
@@ -383,7 +380,6 @@ def invalid_read_inputs(
     precondition: object,
     private: object,
 ) -> tuple[tuple[OperationCall, object, set[str]], ...]:
-    """Return malformed request/response data; no provider calls or assertions."""
     return (
         (call, denial, {"denied"}),
         (call, limit, {"denied"} if kind == "service" else {"unavailable"}),

@@ -1,5 +1,3 @@
-"""Listing: native pages walked depth first, state held in a process-local, owner-bound cursor."""
-
 from __future__ import annotations
 
 import json
@@ -174,7 +172,6 @@ class Listing:
     async def _more(
         self, scope: Scope, api: FilesApi, state: Cursor, requests: int
     ) -> bool:
-        """Make the top frame readable (fetch a page or drop it); False when out of budget."""
         frame = state.frames[-1]
         if frame.done:
             state.frames.pop()
@@ -190,11 +187,9 @@ class Listing:
     async def _entry(
         self, scope: Scope, state: Cursor, entry: Entry
     ) -> KeyEntry | ListEntry | str | None:
-        """One native entry as an item, a common prefix, a descent (None) or a skip (None)."""
         frame = state.frames[-1]
         _, recursive, detail, _ = state.options
         key = frame.prefix + entry.name
-        # A colon makes the key unreachable through stat and delete, so never list it.
         if ":" in entry.name or (entry.name == RESERVED and not frame.prefix):
             return None
         try:

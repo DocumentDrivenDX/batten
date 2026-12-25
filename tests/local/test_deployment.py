@@ -1,5 +1,3 @@
-"""Verify document-driven Approval Desk startup through the installed CLI."""
-
 from __future__ import annotations
 
 import hashlib

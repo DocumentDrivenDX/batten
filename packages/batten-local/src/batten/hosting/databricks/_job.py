@@ -1,12 +1,3 @@
-"""Run one declared job function inside a Databricks job, as the environment's service principal.
-
-The process admits the same pinned deployment as the app, then invokes the function as one
-operation under the `batten.jobs` service principal named by the host binding. It never
-acts as a person: the principal is a `service-principal:` identity that the HTTP identity
-adapter cannot resolve, and the identity check here admits only that principal, as a batch
-actor, for only the declared functions.
-"""
-
 from __future__ import annotations
 
 import hashlib
@@ -50,10 +41,6 @@ class JobRequest:
 
 
 def utc_instant(text: str) -> str | None:
-    """`text` as the `YYYY-MM-DDTHH:MM:SS[.ffffff]Z` that `umf.actions.tx/2` takes, or None
-    when it is empty. `text` is ISO 8601 with an offset, or milliseconds since the epoch, which
-    is what the printed jobs pass: Databricks writes its own ISO start time without an offset.
-    A value that is not an instant is refused."""
     if not text:
         return None
     try:
@@ -78,7 +65,6 @@ def request_from(
     started_by: str,
     issued_at: str = "",
 ) -> JobRequest:
-    """Build a request from task arguments; an empty run key falls back to the Databricks run id."""
     if len(inputs_text.encode()) > MAX_INPUT_BYTES:
         raise ValueError("job inputs exceed limit")
     decoded = parse_json(inputs_text or "{}")
@@ -91,14 +77,11 @@ def request_from(
 
 
 def invocation_key(request: JobRequest) -> str:
-    """The operation's idempotency key, so a retried Databricks run replays its receipt."""
     text = f"{request.function}:{request.run_key}"
     return hashlib.sha256(text.encode()).hexdigest()[:32]
 
 
 def own_entry(text: str) -> tuple[str, str] | None:
-    """`PACKAGE:NAME`, the wheel and the entry point of an application that starts its own
-    jobs; None when empty."""
     if not text:
         return None
     if not ENTRY.fullmatch(text):
@@ -108,9 +91,6 @@ def own_entry(text: str) -> tuple[str, str] | None:
 
 
 def check_entry(deployment: Deployment, own: bool) -> None:
-    """Whether a job may start here. An application's own entry point needs an embedded
-    deployment, which always has the durable audit record; the stock command has no operator
-    bindings to give a release that needs them."""
     if own:
         if deployment.mode != EMBEDDED:
             raise ValueError("the deployment was not prepared for an embedded host")
@@ -134,9 +114,6 @@ async def run_job(
     bindings: DatabricksBindings | None = None,
     family: StoreFamily | None = None,
 ) -> OperationOutcome:
-    """Run one function. A deployment with hooks or capabilities runs it through the same
-    composition as the app, so a hook cannot be skipped by starting the function as a job;
-    without `bindings` that is refused."""
     plan = deployment.jobs
     if plan is None:
         raise ValueError("deployment declares no jobs")
@@ -152,7 +129,7 @@ async def run_job(
     host = create_host(
         deployment.job_config,
         HostServices(identity, observations, execution, "owned"),
-        entitlement_source(deployment, provider, identity.groups),
+        entitlement_source(deployment, provider, identity),
     )
     gate.bind(host)
     async with host:
@@ -182,7 +159,6 @@ async def run_job(
 
 
 def summary(outcome: OperationOutcome) -> str:
-    """A bounded line for the job log: status and code, never results or inputs."""
     return json.dumps({"status": outcome.status, "code": outcome.code})
 
 
@@ -193,13 +169,6 @@ def wheel_task(
     settings: Sequence[str] = (),
     entry: tuple[str, str] | None = None,
 ) -> Callable[[str, str], dict[str, object]]:
-    """A task builder for `JsonFactories`: the operator's compute and libraries, and our
-    command or, with `entry` (package, name), the application's own.
-
-    `template` carries what Batten cannot know (compute, libraries, environment) and must
-    not set the task key or the wheel task. The command reads the job's parameters through
-    Databricks dynamic value references, so a scheduled run takes the job's defaults.
-    """
     if {"task_key", "python_wheel_task"} & set(template):
         raise ValueError("task template must not set task_key or python_wheel_task")
     package, name = entry or (PACKAGE, ENTRY_POINT)

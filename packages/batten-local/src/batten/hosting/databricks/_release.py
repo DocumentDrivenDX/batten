@@ -1,5 +1,3 @@
-"""Read the release of a deployment: a prepared worker's bundle, or a table-only one."""
-
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -26,10 +24,6 @@ MAX_ARCHIVE = 4 * 1024 * 1024
 
 @dataclass(frozen=True)
 class Release:
-    """`command`, `worker` and `ddl` belong to a prepared worker; tables have none. `roles`
-    are the ones the application declares. `own_operations`: its own code answers them, and
-    only those in `jobs` may be job functions. A prepared worker's may all be: `jobs` is None."""
-
     artifact: ArtifactRef
     title: str
     source: bytes
@@ -49,7 +43,6 @@ Pins = list[dict[str, str]]
 
 
 def _check(approved: tuple[object, object], pins: Pins) -> None:
-    """The release the environment names, then every artifact of the application."""
     if approved != (pins[0], pins):
         raise ValueError("release or hosted artifact pins differ")
 
@@ -62,7 +55,6 @@ def read_release(
     *,
     tables: bool,
 ) -> Release:
-    """Verify and parse the same bytes. Never extract or execute local archive members."""
     pages = [pin(name, raw) for name, raw in renderer.items()]
     if tables:
         return _tables(archived, pages, approved)
@@ -111,7 +103,6 @@ def _tables(archived: bytes, pages: Pins, approved: tuple[object, object]) -> Re
         found.source,
         tuple(operation.id for operation in found.operations),
         found.operations,
-        # The table port asks again, for the table command under a name of its own.
         {**found.grants, **{TABLES + n: held for n, held in found.tables.items()}},
         roles,
         own_operations=found.own,

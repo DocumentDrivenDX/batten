@@ -1,5 +1,3 @@
-"""The ledger's storage: an append-only event log with optimistic concurrency."""
-
 from __future__ import annotations
 
 from collections.abc import Sequence
@@ -9,19 +7,12 @@ from ._values import Event, PermissionsError
 
 
 class Store(Protocol):
-    async def read(self, after: int, limit: int) -> Sequence[Event]:
-        """Events with `seq > after`, oldest first."""
-        ...
+    async def read(self, after: int, limit: int) -> Sequence[Event]: ...
 
-    async def append(self, expected: int, events: Sequence[Event]) -> None:
-        """Append atomically if the log's last `seq` is `expected`; otherwise raise
-        `PermissionsError("approval_conflict")`."""
-        ...
+    async def append(self, expected: int, events: Sequence[Event]) -> None: ...
 
 
 class MemoryStore:
-    """For tests and single-process use; nothing survives the process."""
-
     def __init__(self) -> None:
         self._events: list[Event] = []
 

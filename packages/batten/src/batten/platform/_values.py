@@ -27,15 +27,12 @@ class AssetError(Exception):
     or `audit_unavailable`)."""
 
     def __init__(self, code: str, detail: str = "") -> None:
-        code = code if code in CODES else "asset_denied"  # e.g. permission_denied
+        code = code if code in CODES else "asset_denied"
         super().__init__(code)
         self.code, self.detail = code, detail
 
 
 class NativeUnsettled(Exception):
-    """A native call failed after it may have taken effect. `operation` is the native
-    operation ID and `resources` the partial native resource IDs, for the receipt."""
-
     def __init__(
         self, operation: str = "", resources: Mapping[str, str] | None = None
     ) -> None:
@@ -46,16 +43,12 @@ class NativeUnsettled(Exception):
 
 @dataclass(frozen=True)
 class Ref:
-    """An artifact reference: an inventory ID and its SHA-256."""
-
     id: str
     sha256: str
 
 
 @dataclass(frozen=True)
 class Pin:
-    """An exact interface, format or profile pin."""
-
     id: str
     version: str
 
@@ -75,7 +68,7 @@ class Package:
     sources: tuple[Ref, ...]
     outputs: tuple[Output, ...]
     depends_on: tuple[str, ...]
-    initialize: tuple[str, ...] = ()  # planned initialization phases, in order
+    initialize: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -86,8 +79,6 @@ class Readiness:
 
 @dataclass(frozen=True)
 class Source:
-    """Managed: `package` and `output`. External: `release` and `output`."""
-
     kind: str
     output: str
     package: str = ""
@@ -107,8 +98,6 @@ class Requirement:
 
 @dataclass(frozen=True)
 class Release:
-    """A published external release: trusted records carry its owner and outputs."""
-
     ref: Ref
     version: str
     owner: str
@@ -236,14 +225,11 @@ def _requirement(value: object) -> Requirement:
 
 
 def digest_of(value: object) -> str:
-    """SHA-256 of the canonical JSON encoding (sorted keys, no spaces)."""
     text = json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
     return hashlib.sha256(text.encode()).hexdigest()
 
 
 def parse_manifest(settings: object) -> Manifest:
-    """Shape-check a manifest against `platform-assets.schema.json`; unknown fields are kept
-    in its digest but carry no meaning here."""
     item = _obj(
         settings, {"kind", "requirement", "packages", "requirements"}, "manifest"
     )
@@ -262,7 +248,6 @@ def parse_manifest(settings: object) -> Manifest:
 
 
 def parse_release(settings: object) -> Release:
-    """An external release record: immutable `id`, `sha256`, `version`, `owner`, `outputs`."""
     item = _obj(settings, {"id", "sha256", "version", "owner", "outputs"}, "release")
     outputs = tuple(_output(o) for o in _items(item["outputs"], "release"))
     return Release(
@@ -274,13 +259,12 @@ def parse_release(settings: object) -> Release:
 
 
 def source_digest(package: Package) -> str:
-    """The digest of a package's complete source closure and format."""
     closure: list[object] = [
         package.format.id,
         package.format.version,
         package.entry.id,
         sorted((s.id, s.sha256) for s in package.sources),
     ]
-    if package.initialize:  # absent for a package without phases, so old digests hold
+    if package.initialize:
         closure.append(list(package.initialize))
     return digest_of(closure)

@@ -1,5 +1,3 @@
-"""Writes, stat and delete: conditions become native headers, mutations are never retried."""
-
 from __future__ import annotations
 
 import hashlib
@@ -41,8 +39,6 @@ def refuse_unsupported(core: Core, features: frozenset[str]) -> None:
 
 
 class Source:
-    """A write body read in bounded pieces: bytes, or an async iterable of chunks."""
-
     def __init__(self, source: bytes | AsyncIterable[bytes]) -> None:
         self._buffer = bytearray()
         self._chunks: AsyncIterator[bytes] | None = None
@@ -101,8 +97,6 @@ async def put_object(
     try:
         if not 200 <= response.status < 300:
             raise refusal(response.status, matches=isinstance(condition, Matches))
-        # 3.0 names the version it wrote; a missing ETag there is a failure. 2.0 never sends
-        # one (probed on a workspace), so a write returns no version and no validator.
         tag = (
             etag(response) if api.bounds.api == "3.0" else response.headers.get("etag")
         )
@@ -142,7 +136,6 @@ async def stat_object(
 async def delete_object(
     core: Core, scope: Scope, key: str, condition: ReadCondition
 ) -> DeleteReceipt:
-    """`If-Match: *` makes a missing file a 404, which a bare DELETE (204 either way) cannot."""
     api = await scope.resolve()
     path = file_path(core.root, key, core.limits)
     headers = pin(key, condition) or {"If-Match": "*"}

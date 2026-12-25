@@ -10,6 +10,7 @@ from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from app_install import declare_install
 from batten.contracts import ArtifactRef, Operation
 from batten.hosting.databricks._channels import profile_of
 from batten.hosting.databricks._deployment import (
@@ -238,13 +239,20 @@ def prepare(
     *,
     entitlements: Mapping[str, object] | None = None,
     job_operations: Collection[str] = (),
+    wheels: Path | None = None,
+    source: Path | None = None,
 ) -> str:
     """`data` selects the app-data provider (the prepared worker by DSN when omitted). An
     `embedded` deployment has no renderer files: the application serves its own pages.
     `operations` are the ones the application gives its local host, and `roles` who may call
     each. They are written into a copy of the bundle, `folder / OWN_BUNDLE`, which is then the
     one to deploy, with `entitlements`, the settings of the local host, and `job: true` on the
-    ones in `job_operations`: only those may be job functions."""
+    ones in `job_operations`: only those may be job functions. `wheels` is the directory of
+    the wheels the App installs from files: Batten's own and at most one of the
+    application's, in `source / "wheels"`. Each is declared with its hash, and the host
+    admits no other. The App's `requirements.txt` is always written into `source`, the App
+    source directory (the parent of `folder` when omitted), and declared by its hash
+    (ADR-024)."""
     data = data or DataBinding()
     if (operations is None) != (roles is None):
         raise ValueError("operations and the roles that may call them go together")
@@ -294,6 +302,7 @@ def prepare(
                 ],
                 "artifacts": artifacts,
                 "hooks": hooks,
+                **declare_install(source or folder.parent, wheels, folder),
             },
         ),
     )
@@ -323,7 +332,7 @@ def prepare(
                 ],
                 "identity": IDENTITY,
                 "limits": {"bytes": 1_048_576, "items": 1000, "depth": 32},
-                "cohort": installed_cohort(data.pin is not None, data.tables),
+                "cohort": installed_cohort(),
                 "bindings": [
                     {
                         "consumer": consumer,
@@ -422,6 +431,19 @@ def main() -> None:
         metavar="MODULE:NAME",
         help="the application's own `batten.entitlements` settings, written beside the operations",
     )
+    parser.add_argument(
+        "--wheels",
+        type=Path,
+        help="the directory of the wheels the App installs from files: Batten's own and at "
+        "most one of the application's, in the App source directory's wheels/; each is "
+        "declared with its hash (ADR-024). Without it, Batten's own come from PyPI",
+    )
+    parser.add_argument(
+        "--app-source",
+        type=Path,
+        help="the App source directory, where requirements.txt is written and declared "
+        "(default: the deployment folder's parent; ADR-024)",
+    )
     args = parser.parse_args()
     chosen = None
     if args.data_binding is not None:
@@ -442,6 +464,8 @@ def main() -> None:
             read_roles(args.operation_roles),
             entitlements=named(args.entitlements),
             job_operations=args.job_operation,
+            wheels=args.wheels,
+            source=args.app_source,
         )
     )
 

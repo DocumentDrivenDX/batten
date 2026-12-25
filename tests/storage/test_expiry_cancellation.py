@@ -1,5 +1,3 @@
-"""Native lifecycle boundaries using controlled clocks/events, never sleeps."""
-
 from __future__ import annotations
 
 import asyncio

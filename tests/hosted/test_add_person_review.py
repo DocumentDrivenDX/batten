@@ -1,7 +1,3 @@
-"""SD-033 after review: a roster login that passes to somebody else, an upgrade at the same
-time as an add, and the half state such an upgrade could leave. On a PostgreSQL 18 cluster
-that imitates Lakebase; fabricated people and ids. Nothing here ran on a workspace."""
-
 from __future__ import annotations
 
 import threading
@@ -45,14 +41,9 @@ pytestmark = pytest.mark.integration
 __all__ = ["admitting", "cohort", "lakebase_fake", "place"]
 
 
-# A login that passes to somebody else, on the roster.
-
-
 async def test_a_roster_login_added_under_another_user_id_refuses_the_start(
     place: Place, tmp_path: Path
 ) -> None:
-    """Cam was added with user id 3 and wrote a row. The roster then gives the login to user
-    id 9. Without the check at start, the new person acts as Cam's role and reads that row."""
     add(place.fake, place.database)
     async with running(place.app()) as client:
         assert (await submit(client, CAM, "chair")).status_code == 200
@@ -69,7 +60,6 @@ async def test_a_roster_login_added_under_another_user_id_refuses_the_start(
 
 
 def roster_with(person: str, subject: str) -> dict[str, object]:
-    """The usual roster, with `person` bound to another workspace user id."""
     given = {**SUBJECTS, person: subject}
     return {
         "identityBindings": [
@@ -82,14 +72,9 @@ def roster_with(person: str, subject: str) -> dict[str, object]:
     }
 
 
-# An upgrade and an add at the same time.
-
-
 def overlapping(
     monkeypatch: pytest.MonkeyPatch, module: Any, name: str, dsn: str
 ) -> dict[str, Any]:
-    """Let an add start while the upgrade is between its read of the installation and its
-    write: it commits then unless the upgrade holds the lock."""
     original, seen = getattr(module, name), {}
 
     def run_add() -> None:
@@ -100,7 +85,7 @@ def overlapping(
         if "thread" not in seen:
             seen["thread"] = threading.Thread(target=run_add)
             seen["thread"].start()
-            seen["thread"].join(timeout=2.0)  # returns at once if nothing blocks it
+            seen["thread"].join(timeout=2.0)
         return original(*args, **kwargs)
 
     monkeypatch.setattr(module, name, applying)
@@ -153,8 +138,6 @@ def test_a_prepared_upgrade_and_an_add_at_once_keep_the_person(
 
 
 async def test_a_half_state_is_repaired_by_the_same_arguments(place: Place) -> None:
-    """`people` lost the person while the role and the record stayed, as an upgrade without
-    the lock could leave it. The gate ignores the record meanwhile; a rerun puts them back."""
     add(place.fake, place.database)
     place.sql(
         "UPDATE batten_tables.installation"
@@ -166,16 +149,11 @@ async def test_a_half_state_is_repaired_by_the_same_arguments(place: Place) -> N
         assert (await submit(client, CAM, "chair")).status_code == 200
 
 
-# Removing a person by hand, and the runtime login.
-
-
 async def test_after_a_revoke_the_command_still_works(place: Place) -> None:
-    """SD-033 section 7: the operator revokes a person's role from the runtime login. The
-    same arguments still say `unchanged` and grant nothing again; others can still be added."""
     add(place.fake, place.database)
     with psycopg.connect(
         place.fake.provisioning_dsn(place.database), autocommit=True
-    ) as db:  # as the guide says: the provisioning identity made the grant
+    ) as db:
         db.execute(f"REVOKE {CAM_ROLE} FROM {APP}".encode())
     before = state(place)
     assert add(place.fake, place.database)["status"] == "unchanged"
@@ -195,7 +173,6 @@ async def test_after_a_revoke_the_command_still_works(place: Place) -> None:
 async def test_a_runtime_login_with_any_power_over_roles_is_refused(
     place: Place, grant: str
 ) -> None:
-    """A superuser, or ADMIN on a group role: either could give a role it acts as more rows."""
     run(place, grant)
     try:
         before = state(place)
@@ -213,8 +190,6 @@ async def test_a_runtime_login_with_any_power_over_roles_is_refused(
 async def test_a_refusal_by_umf_undoes_everything(
     place: Place, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Step 9: a role that also reaches the batch role is refused by UMF's own check, and the
-    role, its grants, the record and the installation row are all rolled back."""
     original = _people.create_table_role
 
     def stronger(admin: Any, role: str) -> None:

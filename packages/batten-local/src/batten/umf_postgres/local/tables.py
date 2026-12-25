@@ -1,7 +1,3 @@
-"""Operator-run install and upgrade of UMF tables on a hosted database. The installation
-reference UMF issues belongs to one database, so it is kept beside the tables, readable by
-the runtime login only."""
-
 from __future__ import annotations
 
 import json
@@ -11,6 +7,18 @@ from typing import TYPE_CHECKING, Any
 from batten.umf_postgres.hosted_tables import read_installation
 from psycopg import sql
 
+from ._identity_key import (
+    DatabricksKeyStore,
+    FileKeyStore,
+    KeyStore,
+    encode,
+    key_ids,
+    new_key,
+    remove_key,
+    shared_profile,
+    shown,
+    write_key,
+)
 from ._people import add_person
 from ._prepared_tables import (
     accepted_change,
@@ -39,7 +47,6 @@ def install_tables(
     *,
     adopt_roles: bool = False,
 ) -> JSON:
-    """The initial install, with the installation reference stored in the same transaction."""
     from ._deployment import install
 
     return install(
@@ -55,8 +62,6 @@ def install_tables(
 
 
 def prepare_install(source: bytes, configuration: Any) -> tuple[bytes, bytes, str]:
-    """What `install_prepared_tables` takes for this model: the prepared initial migration,
-    its table binding and the digest of the plan to approve. Reaches no database."""
     return _prepare(source, configuration, lambda _bundle, initial: [initial])
 
 
@@ -67,12 +72,6 @@ def prepare_upgrade(
     previous_migration: bytes,
     migration_id: str,
 ) -> tuple[bytes, bytes, str]:
-    """What `apply_prepared_upgrade` takes to bring tables from the model `previous` to
-    `source`. UMF applies a migration only with every earlier one in the same file, so this
-    adds to `previous_migration`, the file of the last install or upgrade. A `configuration`
-    may differ from the installed one in the tolerated lists only, and then the model must
-    stay the same."""
-
     def following(bundle: JSON, _initial: JSON) -> list[JSON]:
         from umf_codegen import compile_table_migration
 
@@ -123,10 +122,6 @@ def _prepare(
 
 
 def grant_batch(admin: Any, login: str) -> str:
-    """Let the runtime login `SET ROLE` to the installed batch role, inheriting nothing.
-    Only an application that declares something for that role to do, entitlements or
-    `batch_tables`, needs it, so no install grants it.
-    Safe to repeat; returns the role."""
     role: str = read_installation(admin)["bundle"]["configuration"]["batchRole"]
     admin.execute(
         sql.SQL("GRANT {} TO {} WITH SET TRUE, INHERIT FALSE").format(
@@ -136,8 +131,44 @@ def grant_batch(admin: Any, login: str) -> str:
     return role
 
 
+def _shared_configuration(admin: Any) -> JSON:
+    configuration: JSON = read_installation(admin)["bundle"]["configuration"]
+    if not shared_profile(configuration):
+        raise ValueError("per_person_profile: the installation holds no signing key")
+    return configuration
+
+
+def add_identity_key(admin: Any, store: KeyStore) -> JSON:
+    with admin.transaction():
+        lock_tables(admin)
+        configuration = _shared_configuration(admin)
+        key = new_key()
+        write_key(admin, configuration, *key)
+    try:
+        store.put(encode(*key))
+    except BaseException:
+        with admin.transaction():
+            remove_key(admin, configuration, key[0])
+        raise
+    with admin.transaction():
+        held = key_ids(admin, configuration)
+    return {"added": shown(*key), "keys": held}
+
+
+def retire_identity_key(admin: Any, key_id: str) -> JSON:
+    with admin.transaction():
+        lock_tables(admin)
+        configuration = _shared_configuration(admin)
+        held = key_ids(admin, configuration)
+        if key_id not in held:
+            raise ValueError("unknown_key: the installation holds no key with that id")
+        if len(held) == 1:
+            raise ValueError("last_key: add the new key before removing the old one")
+        remove_key(admin, configuration, key_id)
+    return {"removed": key_id, "keys": [k for k in held if k != key_id]}
+
+
 def _options(changes: JSON) -> JSON | None:
-    """What UMF's compiler needs to change the tolerated lists, and only then."""
     return (
         {"version": "umf.table-migration-options/0.8", **changes} if changes else None
     )
@@ -150,10 +181,6 @@ def plan_upgrade(
     migration_id: str,
     configuration: JSON | None = None,
 ) -> tuple[JSON, JSON, str]:
-    """The plan from the installed model to `upgrade`, the new bundle and the head digest
-    the plan must be applied after. Reads the installed state; changes nothing. A
-    `configuration` may differ from the installed one in the tolerated lists only, and then
-    the model must stay the same."""
     from umf_access.lifecycle import inspect_table_history
     from umf_codegen import compile_table_migration
 
@@ -193,9 +220,6 @@ def plan_upgrade(
 
 
 def _recorded_head(admin: Any, installed: JSON) -> tuple[str, JSON]:
-    """The head and its entry from Batten's record. UMF's own inspection checks the
-    database under the installed lists, which may be why they must change; applying the
-    plan checks everything under the new ones."""
     reference = installed["reference"]
     row = admin.execute(
         sql.SQL(
@@ -214,8 +238,6 @@ def _recorded_head(admin: Any, installed: JSON) -> tuple[str, JSON]:
 def apply_upgrade(
     admin: Any, plan: JSON, new: JSON, approved: str, head: str, login: str
 ) -> JSON:
-    """Apply the approved plan in one transaction as the owner role and record the new
-    installation. The digest must be the one an operator saw in `--plan`."""
     from umf_access.lifecycle import apply_table_migration
 
     from ._deployment import raw_binding
@@ -249,6 +271,9 @@ def apply_upgrade(
 
 
 __all__ = [
+    "DatabricksKeyStore",
+    "FileKeyStore",
+    "add_identity_key",
     "add_person",
     "apply_prepared_upgrade",
     "apply_upgrade",
@@ -260,5 +285,6 @@ __all__ = [
     "prepare_install",
     "prepare_upgrade",
     "refuse_seed_sets",
+    "retire_identity_key",
     "tolerated_change",
 ]

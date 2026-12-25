@@ -1,6 +1,3 @@
-"""Every path to a hosted database asks for a password when it connects, one provisioning
-run makes every schema, and open connections stay under the limit."""
-
 from __future__ import annotations
 
 import argparse
@@ -86,7 +83,6 @@ async def test_the_approval_app_reaches_its_ledger_after_its_password_expires(
             ) as client,
         ):
             assert (await client.get("/api/requests")).status_code == 200
-            # The token ages out and every open connection ends: the pool must log in again.
             assert hosted.invalidate is not None
             hosted.invalidate()
             lakebase_fake.mint(ENDPOINT)
@@ -107,7 +103,6 @@ async def test_provisioning_logs_in_with_minted_passwords(
 
 
 def public_functions(fake: LakebaseFake, database: str) -> list[str]:
-    """Functions of `batten_store` that PUBLIC may execute, extension functions excluded."""
     with psycopg.connect(fake.admin + f" dbname={database}") as db:
         rows = db.execute(
             "SELECT p.proname FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace"
@@ -121,8 +116,6 @@ def public_functions(fake: LakebaseFake, database: str) -> list[str]:
 async def test_the_stores_and_an_application_installed_by_umf_share_one_database(
     lakebase_fake: LakebaseFake, tmp_path: Path
 ) -> None:
-    """UMF refuses to install beside a function PUBLIC may execute, so this fails without the
-    revoke, for a new schema and for one an older release installed."""
     (tmp_path / "index.html").write_text("<h1>app</h1>")
     app = application(MODEL, tmp_path)
     with lakebase_fake.database() as name:
@@ -180,12 +173,10 @@ async def test_concurrent_table_calls_never_exceed_the_limit_and_all_finish(
 
         done = await asyncio.wait_for(asyncio.gather(*map(call, range(15))), 60)
     assert done == list(range(15))
-    assert 1 < most <= limit + 1  # a closed session can linger in the view for a moment
+    assert 1 < most <= limit + 1
 
 
 class Steps:
-    """Stands in for the prepared worker; records the order and whether each DSN logs in."""
-
     def __init__(self) -> None:
         self.ran: list[str] = []
 
@@ -239,4 +230,4 @@ def test_one_provisioning_run_makes_every_schema_in_order(
     assert steps.ran == ["application:before-stores", "link:after-stores"]
 
 
-__all__ = ["lakebase_fake"]  # the fixture, imported from hosted_fixtures
+__all__ = ["lakebase_fake"]

@@ -1,16 +1,12 @@
-"""Thin original-UMF transport adapter; compilation and persistence stay upstream."""
-
 from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Mapping
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
-from batten.contracts import Actor, Identity
+from batten.contracts import Actor, Identity, add_attribute
 
 if TYPE_CHECKING:
-    from umf_access.unified import SessionIdentity
-
     from .generated_batch import (
         GeneratedBatchBinding,
         GeneratedBatchExecution,
@@ -25,7 +21,6 @@ if TYPE_CHECKING:
 
 
 def __getattr__(name: str) -> object:
-    """Resolve generated exports only when the generated provider is selected."""
     if name in {
         "GeneratedBatchBinding",
         "GeneratedBatchExecution",
@@ -57,7 +52,26 @@ class NativeBinding(Protocol):
     schema: str
     module: str
 
-    def for_identity(self, identity: SessionIdentity) -> AuthenticatedTransport: ...
+    def for_identity(self, identity: Any) -> AuthenticatedTransport: ...
+
+
+Identify = Callable[[Actor], Any]
+"""Who a call is for, as UMF's session takes it, or None to refuse it. Anything but a person
+statement is refused: batch work never goes through the provider."""
+
+
+def _signable(identity: Any, local: bool) -> bool:
+    from umf_access.unified.signed_identity import IdentityStatement
+
+    from .signing import permanent_id
+
+    return (
+        isinstance(identity, IdentityStatement)
+        and identity.kind == "person"
+        and isinstance(identity.subject, str)
+        and permanent_id(identity.subject, local=local)
+        and not identity.groups
+    )
 
 
 def table_request(
@@ -90,23 +104,29 @@ def table_request(
 
 
 class UmfTableProvider:
-    """The `TablePort` an application's execution holds: it only ever acts as a person.
-    The commands in `reserved`, the writes of the application's batch actor, are refused here
-    for every actor. `LocalTables.batch` and `HostedTables.batch` run them, for the host to
-    bind. A read the batch actor also uses is not reserved: here it runs as the person.
-
-    A local job's actor is of kind `batch` and names a declared person, so it acts as that
-    person. One that names nobody here, such as the application's batch actor, is refused."""
-
     def __init__(
         self,
         factory: Callable[[], NativeBinding],
         authority: Identity,
         reserved: frozenset[str] = frozenset(),
+        identify: Identify | None = None,
+        *,
+        local: bool = False,
     ):
+        if local and identify is not None:
+            raise ValueError("the local host's provider is given `identify` by `sign`")
         self._factory, self._authority = factory, authority
         self._reserved = reserved
+        self._identify = identify
+        self._local = local
         self._native: NativeBinding | None = None
+
+    def sign(self, identify: Identify) -> None:
+        if not self._local:
+            raise RuntimeError("only the local host's provider is told to sign")
+        if self._native is not None:
+            raise RuntimeError("the provider already serves calls")
+        self._identify = identify
 
     async def prepare(self) -> None:
         if self._native is None:
@@ -143,8 +163,15 @@ class UmfTableProvider:
             cursor=cursor,
             size=size,
         )
+        if self._identify is not None:
+            identity = self._identify(actor)
+            if not _signable(identity, self._local):
+                return {"error": {"code": "DENIED"}}
+            add_attribute("subject", identity.subject)
+        else:
+            identity = SessionIdentity("person", actor.subject)
         try:
-            person = native.for_identity(SessionIdentity("person", actor.subject))
+            person = native.for_identity(identity)
         except SessionError:
             if actor.kind != "batch":
                 raise
@@ -159,8 +186,11 @@ def create_umf_provider(
     factory: Callable[[], NativeBinding],
     authority: Identity,
     reserved: frozenset[str] = frozenset(),
+    identify: Identify | None = None,
+    *,
+    local: bool = False,
 ) -> UmfTableProvider:
-    return UmfTableProvider(factory, authority, reserved)
+    return UmfTableProvider(factory, authority, reserved, identify, local=local)
 
 
 __all__ = [
@@ -174,6 +204,7 @@ __all__ = [
     "GeneratedRelationships",
     "GeneratedTableBinding",
     "GeneratedTableExecution",
+    "Identify",
     "NativeBinding",
     "UmfTableProvider",
     "create_umf_provider",

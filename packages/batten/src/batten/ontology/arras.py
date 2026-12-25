@@ -1,11 +1,3 @@
-"""Adapter from an Arras `Ontology` session to `batten.ontology.Backend`.
-
-Duck-typed: it imports no Arras module. `session_for(actor)` returns that person's
-`arras.Ontology` (from `Arras.session(principal)`), so every call runs with the person's
-own credential and Batten keeps no service identity. Arras is synchronous; calls run in
-worker threads.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -30,7 +22,6 @@ CODES = {
 def _translate(error: Exception, item: str) -> OntologyError:
     code = CODES.get(type(error).__name__)
     if code is None:
-        # Not an Arras error we know: say nothing about it.
         return OntologyError("unavailable", item)
     return OntologyError(code, item)
 

@@ -1,5 +1,3 @@
-"""Build fixture values for generated v4 provider workflows."""
-
 import hashlib
 import json
 import time

@@ -1,5 +1,3 @@
-"""The prepared Databricks runtime must import without the authoring dependencies."""
-
 import subprocess
 import sys
 from pathlib import Path

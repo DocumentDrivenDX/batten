@@ -1,8 +1,3 @@
-"""Admission by group on the Databricks host (SD-022), with a fake workspace and fake pins.
-
-A person on no roster is let in while the workspace says they are in a group the operator
-marked with `admit`. Nothing here ran against a workspace."""
-
 from __future__ import annotations
 
 import asyncio
@@ -39,7 +34,7 @@ WINDOW = 60.0
 
 @pytest.fixture(autouse=True)
 def cohort(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(_deployment, "version", lambda _name: "0.1.0")
+    monkeypatch.setattr(_deployment, "installed", _deployment.locked)
 
 
 def deploy(
@@ -99,8 +94,6 @@ class Pins:
 
 
 class Place:
-    """A host's identity, its gate and a workspace whose answers the test changes."""
-
     def __init__(self, deployment: Deployment) -> None:
         self.now, self.reads = 0.0, 0
         self.answers: dict[str, Verified | None] = {
@@ -184,7 +177,6 @@ async def test_leaving_the_group_ends_access_within_the_window(place: Place) -> 
 async def test_nobody_is_admitted_by_a_group_the_operator_did_not_mark(
     tmp_path: Path,
 ) -> None:
-    """A group that only grants roles lets nobody in, and the workspace is not even asked."""
     place = Place(deploy(tmp_path, [{"group": GROUP, "roles": ["worker"]}]))
     assert await place.get() == 403
     assert (place.log.reasons(), place.reads) == (["unknown"], 0)
@@ -242,7 +234,6 @@ async def test_nobody_is_admitted_before_the_stores_are_open_or_after_they_close
 
 
 async def test_a_long_call_reads_again_with_the_token_it_holds(place: Place) -> None:
-    """What `Host.invoke` asks after a provider that took longer than the window."""
     assert await place.get() == 200
     with place.identity.vault.hold(ANA, TOKEN) as end:
         place.now = 3 * WINDOW
@@ -339,8 +330,6 @@ def test_an_admission_the_host_could_not_serve_refuses_the_start(
 async def test_with_tables_a_group_admits_only_the_people_the_operator_added(
     tmp_path: Path,
 ) -> None:
-    """Each person needs a database role there (SD-033). The host learns at start whom the
-    operator added; before that, and for anybody else, the group admits nobody."""
     people = {**NOBODY, "groupRoles": [{**ADMITS, "roles": ["member"]}]}
     place = Place(
         table_deployment(tmp_path, people=people, stores={"stores": STORES})[0]
@@ -387,7 +376,6 @@ async def test_a_job_never_reads_somebody_a_group_may_admit_as_not_admitted(
 
 
 async def test_each_token_of_a_person_is_read_on_its_own(place: Place) -> None:
-    """Somebody signed in twice is refused on each token within a window of its own read."""
     assert await place.get() == 200
     place.now = 50
     place.answers["second"] = place.answers[TOKEN]
@@ -407,7 +395,6 @@ async def test_each_token_of_a_person_is_read_on_its_own(place: Place) -> None:
 async def test_a_group_admits_only_from_the_workspace_of_the_roster(
     tmp_path: Path,
 ) -> None:
-    """`Me` vouches for the user id, and the roster says which workspace this is."""
     place = Place(deploy(tmp_path, [ADMITS]))
     elsewhere = Actor(ANA.subject, "11@999")
     assert await place.get(elsewhere) == 403

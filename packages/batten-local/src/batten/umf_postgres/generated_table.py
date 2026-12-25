@@ -1,5 +1,3 @@
-"""Disjoint ordinary, Key-batch and planned connection routes on one binding."""
-
 from __future__ import annotations
 
 import asyncio
@@ -57,8 +55,6 @@ _MAX_PLANNED_CALLS = 256
 
 
 class GeneratedTableExecution:
-    """Route reads and both selected families through one held native request."""
-
     def __init__(
         self,
         executor: GeneratedExecutor,

@@ -1,11 +1,3 @@
-"""`batten-databricks person-release BUNDLE DEPLOYMENT LOGIN`: what an operator does when a login
-passes to another person, or when the same person comes back with a new workspace user id.
-
-Without `--user-id` it only prints the pin. With it, it deletes the pin if the id is the pinned
-one, so nobody releases a login they did not look at. Run it as the provisioning identity: the
-App's own login may not delete a pin. Remove what the old person was given first: the next person
-in an admitting group who signs in with the login gets the pin, and what was left."""
-
 from __future__ import annotations
 
 import argparse

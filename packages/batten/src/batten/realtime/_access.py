@@ -11,13 +11,6 @@ Audience = frozenset[str] | Literal["everyone"]
 
 
 class AudienceAccess:
-    """`Access` from audiences keyed by channel id.
-
-    `"everyone"` means every identity the host admits (`is_person`), a frozenset names
-    subjects. A `user` channel needs no entry: the broker delivers it only to the identity
-    it was sent to. An `application` channel with no entry is refused, and `admit` refuses
-    a host whose declared channels and audiences disagree."""
-
     def __init__(
         self, audiences: Mapping[str, Audience], is_person: Callable[[str], bool]
     ) -> None:

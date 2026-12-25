@@ -137,7 +137,8 @@ The local host binds the in-memory provider, filled from what it already has:
 | What the person sees | `"directory": "self"` or `"all"` on the entry, `self` when absent | The same on the actor |
 
 The `job_subject` is not a person there and is not listed. Any other value of `directory` refuses the
-start. A prepared release may declare `directory`, but its TypeScript hooks cannot call it yet.
+start. A prepared release may declare `directory`. Its TypeScript hooks are transitional and cannot call it, and
+no call is planned for them (SD-037).
 
 A host binds one with `DirectoryBindingConfig(backend, own_id)`. `own_id` gives the directory's id for
 an actor without asking the directory. Without it, a person's question about their own groups needs

@@ -1,6 +1,3 @@
-"""The lab's browser test, unchanged, against the Chromium provider instead of the fake
-sandbox. Nightly: needs a `chrome-headless-shell` binary and the `openssl` command."""
-
 import hashlib
 from pathlib import Path
 
@@ -20,7 +17,6 @@ from conftest import OPERATOR
 
 pytestmark = pytest.mark.integration
 
-# The same test function, collected here so it runs with this module's `bindings` fixture.
 test_the_browser_renders_an_approved_source = (
     features.test_the_browser_renders_an_approved_source
 )

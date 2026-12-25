@@ -62,7 +62,6 @@ def test_the_vault_hands_the_token_to_one_person() -> None:
     )
     with vault.hold(PERSON, TOKEN):
         assert vault.token_for(PERSON) == TOKEN
-        # A storage call names its person without a session.
         assert vault.token_for(Actor(PERSON.subject)) == TOKEN
         for other in (
             replace(PERSON, session="9@9"),
@@ -162,7 +161,6 @@ async def get(
 
 
 async def test_two_people_streaming_for_two_minutes_each_keep_their_own_token() -> None:
-    """The operator's binding holds its own `ForwardedCredentials`, as a files binding does."""
     clock, both, operator = Clock(), asyncio.Barrier(2), ForwardedCredentials()
     seen: dict[str, list[str | None]] = {}
 

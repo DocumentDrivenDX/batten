@@ -1,7 +1,4 @@
-"""Tether's audit records written to the host's `Observations` (CONTRACT-033 audit).
-
-Tether's records are metadata only; the sink keeps scalar codes and counts and drops
-anything else, so a frame never carries message, argument, result or reply text."""
+"""Tether's audit records written to the host's `Observations` (CONTRACT-033 audit)."""
 
 from __future__ import annotations
 
@@ -66,7 +63,6 @@ def _scalar(name: str, value: object) -> str | None:
 
 
 def status_of(kind: str, detail: Mapping[str, JsonValue]) -> str:
-    """Tether's codes and ids, plus the token counts of a model call's nested `usage`."""
     parts = [kind.removeprefix("x.tether.")]
     parts += [p for n in FIELDS if (p := _scalar(n, detail.get(n))) is not None]
     usage = detail.get("usage")
@@ -78,8 +74,6 @@ def status_of(kind: str, detail: Mapping[str, JsonValue]) -> str:
 
 
 def _followed(kind: str, detail: Mapping[str, JsonValue]) -> bool:
-    """An allowed gate of a follower's stream (`FOLLOWED`), which has rows of its own. Tether
-    says `other` for that reason, and batten allows with no other reason Tether does not know."""
     return (
         kind == "authorization"
         and detail.get("origin") == "client"
@@ -89,21 +83,11 @@ def _followed(kind: str, detail: Mapping[str, JsonValue]) -> bool:
 
 
 def _kept(kind: str, detail: Mapping[str, JsonValue]) -> bool:
-    """Whether a record of Tether's becomes a frame. Every other record is thrown away: a kind
-    outside `KINDS` (context, attempt, receipt, effect, message, session-start and client-call
-    records), which batten has never written, and an allowed gate of a follower's stream, whose
-    row batten writes itself (`followed`)."""
     return kind in KINDS and not _followed(kind, detail)
 
 
 class ObservationsAudit:
-    """`tether.client.SelectiveAuditSink` over the host's required capture.
-
-    Tether delivers one record at a time and gives up on it after a time limit, so a slow
-    `attributes` must not hold a delivery: the frame would be lost. Each frame is described in
-    the background, all at once, and written in the order Tether gave it. When `BACKLOG`
-    frames wait, the questions still open are dropped (`attributes` omitted), so frames can
-    be lost only to a slow log, as without attributes."""
+    """`tether.client.SelectiveAuditSink` over the host's required capture."""
 
     def __init__(
         self,
@@ -114,7 +98,6 @@ class ObservationsAudit:
         actors: SessionActors | None = None,
         operations: Mapping[tuple[str, str], str] | None = None,
     ) -> None:
-        """`operations` names the declared operation of each `(agent, tool)`."""
         self._capture = capture
         self._attributes, self._seconds = attributes, attributes_seconds
         self._actors = actors or SessionActors()
@@ -122,10 +105,9 @@ class ObservationsAudit:
         self._asking: set[asyncio.Task[AuditFacts]] = set()
         self._writing: set[asyncio.Task[None]] = set()
         self._last: asyncio.Task[None] | None = None
-        self.failed = 0  # background writes that the log refused
+        self.failed = 0
 
     async def describing(self, call: AgentCall) -> AbstractContextManager[None]:
-        """The context to write one frame in, for a frame the binding writes itself."""
         if self._attributes is None:
             return nullcontext()
         return audited(await described(self._attributes, call, self._seconds))
@@ -133,10 +115,6 @@ class ObservationsAudit:
     def accepts_audit(
         self, *, context: AuditContext, kind: str, detail: Mapping[str, JsonValue]
     ) -> bool:
-        """Tether asks before it queues a record: one `emit` would throw away is declined, so it
-        never takes one of Tether's `max_pending_events` slots. A follower replaying a session
-        asks a gate for each event, and those records filled the queue, which then dropped
-        records that had to be written. The answer is `emit`'s own rule, from the arguments."""
         del context
         return _kept(kind, detail)
 
@@ -159,8 +137,6 @@ class ObservationsAudit:
     async def followed(
         self, actor: HostActor, resource: str, session: str | None, what: str
     ) -> None:
-        """The row of a follower's stream, written before this returns, or an error. It stands
-        for the checks the stream made, so it has their name and takes one lookup."""
         call = AgentCall(actor, None, session, None) if session is not None else None
         status = f"authorization action=read_session allowed=true reason=allowed {what}"
         with audited(await described(self._attributes, call, self._seconds)):
@@ -181,10 +157,6 @@ class ObservationsAudit:
         status: str,
         facts: AuditFacts,
     ) -> None:
-        """The frame of a policy gate that refuses. A gate has a time limit of Tether's, and one
-        that ran out would hide the refusal, so a lookup never holds the gate up. `facts` name
-        the refused resource and are kept beside the attributes."""
-        # The request names no agent.
         frame = (actor, "agent:refusal:unknown", session or resource, status, False)
         if self._attributes is None:
             with audited(facts):
@@ -215,7 +187,6 @@ class ObservationsAudit:
     def _call(
         self, actor: HostActor, context: AuditContext, detail: Mapping[str, JsonValue]
     ) -> AgentCall | None:
-        """None for a request that names no session, such as creating one."""
         session, agent = context.session_id, context.spec_id
         if session is None:
             return None
@@ -246,7 +217,6 @@ class ObservationsAudit:
             LOG.warning("agent frame not recorded: %s", type(error).__name__)
 
     async def aclose(self) -> bool:
-        """Write what Tether has already delivered. False when the log did not take it in time."""
         if self._last is not None:
             await asyncio.wait({self._last}, timeout=self._seconds + CLOSE_SECONDS)
         if self._writing:

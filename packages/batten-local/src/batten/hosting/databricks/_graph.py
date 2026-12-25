@@ -1,12 +1,3 @@
-"""Graph data on a deployed host, stored by Truss in the application's own database.
-
-The operator runs `provision_graph` once (an administrative step that installs Truss in the
-`truss` schema beside Batten's store schema) and gives the host the binding built here. Truss
-is one installation per database. On Lakebase the install needs
-`provision_graph(tolerate_lakebase_platform_grantees=True)`, an explicit opt-in whose trade-off is
-in the graph guide; with it, provisioning, the operations and this binding ran there as a
-non-owner role (`scripts/workspace_graph.py`, 2026-12-10). A deployed host serving a graph has not."""
-
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -30,9 +21,6 @@ def graph_binding(
     password: Callable[[], str] | None = None,
     bun: str = "bun",
 ) -> GraphBindingConfig:
-    """The graph binding for a release that declares `graph_data`: its declared types and
-    properties become Truss's catalog, and each call connects with `dsn` (TLS required) and,
-    when given, a fresh `password()` such as a short-lived Lakebase token."""
     settings = deployment.settings.get(SETTING)
     if settings is None:
         raise ValueError("deployment declares no graph data")

@@ -1,6 +1,3 @@
-"""A deployment that serves the approval desk's UMF tables, prepared as an operator would.
-All data is fabricated."""
-
 from __future__ import annotations
 
 import hashlib
@@ -36,7 +33,6 @@ def roles(*names: str) -> dict[str, object]:
     return {"kind": "roles", "roles": list(names)}
 
 
-# `edit_request` is left out, so nobody may call it.
 AUTHORIZATION: dict[str, object] = {
     "list_requests": roles("member"),
     "get_request": roles("member"),
@@ -66,15 +62,12 @@ def bundle(
 
 
 def unseeded() -> bytes:
-    """The desk's model without its seed set, which a prepared install refuses."""
     document = json.loads(MODEL.read_bytes())
     document["modules"][0]["extensions"]["umf.tables"]["seedSets"] = []
     return json.dumps(document).encode()
 
 
 def with_text_column(source: bytes, name: str) -> bytes:
-    """The next release: the first table has one more optional text column. Its field comes
-    last in the module's elements, because UMF refuses one put among the others."""
     document = json.loads(source)
     module = document["modules"][0]
     table = module["extensions"]["umf.tables"]["tables"][0]
@@ -99,7 +92,6 @@ def with_text_column(source: bytes, name: str) -> bytes:
 
 
 def roster() -> dict[str, object]:
-    """Ana and Cam are members. Ben is a member and a reviewer."""
     return {
         "identityBindings": [
             {"principal": person, "subject": subject, "key": f"key-{subject}"}
@@ -127,7 +119,6 @@ def table_deployment(
     source: bytes | None = None,
     entitlements: Mapping[str, object] | None = None,
 ) -> tuple[Deployment, Path, str]:
-    """The admitted deployment, its bundle and the digest the operator approved."""
     folder.mkdir(parents=True, exist_ok=True)
     archive = bundle(folder / "app.bab", authorization, source)
     for name in ("app.js", "app.css"):
@@ -152,6 +143,7 @@ def table_deployment(
         may_call,
         entitlements=entitlements,
         job_operations=job_operations,
+        source=folder,
     )
     if operations is not None:
         archive = folder / OWN_BUNDLE
@@ -159,7 +151,6 @@ def table_deployment(
 
 
 def headers(person: str) -> dict[str, str]:
-    """What the Databricks Apps proxy forwards for a signed-in person."""
     return {
         "x-forwarded-email": person.removeprefix("user:"),
         "x-forwarded-user": SUBJECTS[person],

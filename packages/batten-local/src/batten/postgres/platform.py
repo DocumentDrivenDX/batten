@@ -1,12 +1,3 @@
-"""The platform deployment ledger on PostgreSQL: request claims, append-only receipts and an
-ownership lease, shared by the operator's CLI and the application.
-
-`claim` reports who inserted the row, so two operators with one request ID cannot both run
-effects; the lease serializes applies for one ownership scope in database time. Requests and
-receipts are append-only (the runner installs the refuse-change triggers), so reconciliation
-adds a receipt and never rewrites one. The application only reads; the deployer is the one
-who writes, from a login of its own that holds the same runtime role."""
-
 from __future__ import annotations
 
 import json
@@ -67,10 +58,6 @@ __all__ = ["COMPONENT", "PostgresLedger"]
 
 
 class PostgresLedger:
-    """`platform.Ledger` over the family's connection source, for one application scope.
-    A database failure is `capability_unavailable`; an ambiguous commit is the same, and a
-    retried `claim` then reads as already claimed, so the apply is recovered, not repeated."""
-
     durable: ClassVar[bool] = True
 
     def __init__(

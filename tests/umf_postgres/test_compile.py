@@ -1,5 +1,3 @@
-"""The approval model compiles with the released umf-codegen, without a database."""
-
 from __future__ import annotations
 
 import json
@@ -70,7 +68,6 @@ def test_raw_binding_describes_every_table(tmp_path: Path) -> None:
 
 
 def test_a_json_field_is_refused_before_anything_is_installed(tmp_path: Path) -> None:
-    """UMF stores `jsonb`, but the pinned table operations have no carrier for it."""
     bundle, _plan = compile_model(
         library(tmp_path, model(detail="json")), CONFIGURATION
     )

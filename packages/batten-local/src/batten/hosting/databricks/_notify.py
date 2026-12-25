@@ -1,11 +1,3 @@
-"""Notification binding for the Databricks host (internal; the host construction calls it).
-
-A deployed host needs a ledger that survives restarts and is shared by every instance, so a
-binding is refused unless the ledger says `durable = True`. The PostgreSQL send ledger is not
-built yet (wave B of the notifications design), so no ledger in this repository qualifies and
-the host refuses a release that declares notification channels (`_deployment.py`).
-"""
-
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -20,17 +12,11 @@ from batten.notify import valid_address as valid_address
 from batten.secrets import SecretSource
 
 SETTINGS = {"channels", "chat_ids"}
-# A deployed host starts tighter than the local one; every number is an operator setting.
 DATABRICKS_LIMITS = Limits(sends=60, window_seconds=60, per_recipient=5, daily=2000)
 
 
 @dataclass(frozen=True)
 class RosterDirectory:
-    """Addresses from the deployment's identity roster (`Deployment.identities`), keyed by
-    the person's subject. A service principal has no email, so it is never addressed.
-    `chat_ids` maps an identity to its id on the chat service. Operator-curated data only:
-    no workspace directory lookup."""
-
     roster: Mapping[str, Mapping[str, object]]
     chat_ids: Mapping[str, str] = field(default_factory=dict)
 
@@ -59,10 +45,6 @@ async def notify_binding(
     transport: Transport,
     roster: Mapping[str, Mapping[str, object]],
 ) -> NotifyBindingConfig:
-    """Build the binding, or raise `ValueError` naming the setting (never a value).
-
-    Refuses a ledger that is not durable, a lease that does not exceed the backend's worst
-    case, a limit out of range, and a credential secret that cannot be read now."""
     if getattr(ledger, "durable", False) is not True:
         raise ValueError("a durable notification send ledger is required")
     extra = sorted(set(settings) - SETTINGS)

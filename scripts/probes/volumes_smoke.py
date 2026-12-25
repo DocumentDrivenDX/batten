@@ -1,10 +1,4 @@
-"""Operator-run: the Volumes adapter itself against a real Files API, 2.0 or 3.0.
-
-    uv run python scripts/probes/volumes_smoke.py --api 2.0 --host https://<workspace host> \\
-        --token-file "$TOKEN_FILE" --volume /Volumes/<c>/<s>/batten-test-objects
-
-Profile `ashlar-dev` only (never `erg-prod`); writes under `<volume>/batten-test-<run id>/` and
-removes it. Prints each step and the provider's claimed features; exits 1 on the first failure."""
+"""Operator-run: the Volumes adapter itself against a real Files API, 2.0 or 3.0."""
 
 from __future__ import annotations
 
@@ -129,7 +123,6 @@ async def exercise(
 async def conditional_refused(
     store: ObjectStore, step: Step, features: frozenset[str]
 ) -> None:
-    """Where the profile lacks a conditional feature the write must be refused, not run."""
     if "create_only" in features:
         return
     for name, condition in (("create-only", Absent()), ("replace", Matches("v1"))):
@@ -168,8 +161,6 @@ async def run(args: argparse.Namespace) -> int:
         step("storage operation", False, f"{error.code} ({error.effect})")
     finally:
         await provider.aclose()
-        # 2.0 deletes only empty directories and 3.0 may not either: the scratch schema is
-        # dropped by the operator, so leave the run directory's contents to that.
         print(f"left under {root} for the scratch schema's removal", flush=True)
     return 1 if failures else 0
 

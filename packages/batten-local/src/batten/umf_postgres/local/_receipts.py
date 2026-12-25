@@ -1,5 +1,3 @@
-"""Pruning of expired action receipts."""
-
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -17,8 +15,6 @@ from ._instant import parse_instant
 def prune_sync(
     uri: str, lock_wait_ms: int, cutoff: Callable[[psycopg.Connection[Any]], datetime]
 ) -> int:
-    """Delete receipts older than `cutoff`, advancing the horizon in the same transaction
-    that holds the action lock. The wait for the lock is bounded."""
     with connect_once(uri, connect_timeout=5) as connection:
         connection.execute(
             sql.SQL("SET LOCAL statement_timeout = {}").format(
@@ -40,14 +36,6 @@ def prune_sync(
 def capabilities(
     multi: bool, emits: bool, retention: timedelta, future_skew: timedelta
 ) -> dict[str, Any]:
-    """What an executor guarantees (`umf.actions.tx/2`, CONTRACT-911), for admission.
-
-    Actions run in one `SERIALIZABLE` transaction under a global advisory lock. The worker
-    starts from a snapshot, selector effects are evaluated in the database at their
-    position, and predicate reads are protected by serializable isolation.
-
-    A profile `/1` worker (not `multi`) applies one change per action with none of `tx/2`'s
-    `issued_at`, retention or stepping, so it names no UMF protocol or profile."""
     if not multi:
         return {
             "protocol": None,
@@ -79,7 +67,6 @@ def admit_issued(
     retention: timedelta,
     future_skew: timedelta,
 ) -> OperationOutcome | None:
-    """Refuse a missing, malformed, future or expired `issued_at` before any receipt is read."""
     key = call.key or ""
     issued = parse_instant(call.issued_at or "")
     if issued is None or issued > now + future_skew:

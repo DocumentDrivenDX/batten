@@ -1,9 +1,3 @@
-"""A `json-utf8` payload codec: one UTF-8 JSON instance, no BOM, no duplicate keys.
-
-It checks encoding and well-formedness only. It does not validate against a UMF JSON
-Schema, so it is not the qualified codec the contract calls for.
-"""
-
 from __future__ import annotations
 
 import json

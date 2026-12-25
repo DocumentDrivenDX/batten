@@ -20,7 +20,10 @@ from batten.contracts import (
     Operation,
     OperationCall,
     OperationOutcome,
+    audit_facts,
+    call_facts,
     correlated,
+    surfaced,
 )
 from batten.hosting.local import _otlp
 from batten.hosting.local._observations import LocalObservations
@@ -121,6 +124,36 @@ async def test_a_value_that_is_not_a_short_scalar_is_named_not_copied(
         assert frame["omitted"] == ["note"]
 
 
+async def test_a_frame_names_the_surface_and_client_it_came_through(
+    tmp_path: Path,
+) -> None:
+    with surfaced("mcp", "fabricated-client"):
+        await run(tmp_path, "alex", "read", {"workspace_id": "w-1"})
+    await run(tmp_path, "alex", "read", {"workspace_id": "w-1"})
+    first, second, plain, _ = frames(tmp_path / "audit.jsonl")
+    span, _ = frames(tmp_path / "spans.jsonl")
+    assert (first["via"], first["client"]) == (second["via"], second["client"])
+    assert (first["via"], first["client"]) == ("mcp", "fabricated-client")
+    assert "via" not in plain and "client" not in plain
+    assert span["attributes"]["batten.via"] == "mcp"
+
+
+@pytest.mark.parametrize("client", ["", "x" * 65, "a\nb", None])
+def test_a_client_name_that_is_not_short_printable_text_is_left_out(
+    client: str | None,
+) -> None:
+    with surfaced("mcp", client):
+        facts = call_facts((), {})
+    assert (facts.via, facts.client) == ("mcp", None)
+
+
+@pytest.mark.parametrize("via", ["", "MCP", "m cp", "x" * 17])
+def test_a_surface_name_is_checked(via: str) -> None:
+    with pytest.raises(ValueError), surfaced(via):
+        pass
+    assert audit_facts() is None
+
+
 @pytest.mark.parametrize(
     "slots",
     [
@@ -158,9 +191,12 @@ async def test_an_unusable_traceparent_starts_a_local_trace(
 def test_http_joins_the_trace_and_audits_ingress_denials(tmp_path: Path) -> None:
     log = LocalObservations(tmp_path, "app-1", timeout_ms=1000)
     app = create_app(
-        host_for(people(), log), people_ := people(), tmp_path, origin=ORIGIN,
+        host_for(people(), log),
+        people_ := people(),
+        tmp_path,
+        origin=ORIGIN,
         max_body_bytes=4096,
-    )  # fmt: skip
+    )
     body = {"inputs": {"workspace_id": "w"}}
     with TestClient(app, base_url=ORIGIN, client=("127.0.0.1", 1)) as client:
         post = client.post
@@ -197,8 +233,6 @@ async def test_repeated_denials_are_bounded_and_counted(tmp_path: Path) -> None:
 
 
 class Collector(ThreadingHTTPServer):
-    """A fake OTLP/HTTP collector on loopback."""
-
     def __init__(self) -> None:
         super().__init__(("127.0.0.1", 0), Handler)
         self.status, self.reply = 200, b"{}"
@@ -332,7 +366,6 @@ async def test_a_partial_success_counts_as_lost(
 def slow_export(
     monkeypatch: pytest.MonkeyPatch, outcome: tuple[str | None, int]
 ) -> tuple[_otlp.OtlpExport, list[dict[str, object]], threading.Event]:
-    """An export whose post outlasts the wait for it at shutdown."""
     notes: list[dict[str, object]] = []
     started, release = threading.Event(), threading.Event()
     export = _otlp.OtlpExport(
@@ -408,7 +441,6 @@ def test_invalid_operator_settings_refuse_without_echo(
 async def test_capture_outside_the_host_still_exports(
     tmp_path: Path, collector: Collector
 ) -> None:
-    """Agent and capability frames use `capture` alone, with no facts."""
     log = LocalObservations(
         tmp_path,
         "app-1",

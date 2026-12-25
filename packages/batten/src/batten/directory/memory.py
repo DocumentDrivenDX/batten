@@ -1,5 +1,3 @@
-"""An identity directory held in memory, for tests and the local host."""
-
 from __future__ import annotations
 
 from collections.abc import Collection, Iterable
@@ -17,9 +15,6 @@ T = TypeVar("T", UserIdentity, GroupIdentity)
 
 @dataclass(frozen=True)
 class FixturePerson:
-    """A declared person, the ids of their groups, and what they may see: `self` is themselves
-    and their own groups, `all` is everyone and every group."""
-
     identity: UserIdentity
     groups: tuple[str, ...] = ()
     view: str = "self"
@@ -42,14 +37,6 @@ def _holds(text: str | None, *names: str | None) -> bool:
 
 
 class MemoryIdentityDirectory:
-    """A `batten.directory.Backend` over a fixture that does not change. It does no I/O.
-
-    `revoked` holds the subjects whose access has ended. It may change: each call reads it, and
-    reports those people as not active.
-
-    A person with the view `self` is refused every other read, the same for an id that exists
-    and one that does not. Listings are ordered by display name, then id."""
-
     def __init__(
         self,
         people: Iterable[FixturePerson],
@@ -74,7 +61,6 @@ class MemoryIdentityDirectory:
             raise ValueError("a fixture person is in a group that is not declared")
 
     def own_id(self, actor: Actor) -> str | None:
-        """The directory's id for the actor, as a host gives it to the client."""
         found = self._callers.get(actor.subject)
         return None if found is None else found.identity.id
 
@@ -134,7 +120,6 @@ class MemoryIdentityDirectory:
         return found
 
     def _seen(self, actor: Actor, id: str | None = None) -> None:
-        """Refuse the caller unless they see everyone or ask about themselves."""
         caller = self._caller(actor)
         if caller.view != "all" and caller.identity.id != id:
             raise DirectoryError("permission_denied")

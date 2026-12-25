@@ -1,28 +1,5 @@
-"""Operator-run probe of Batten's headless browser on the Databricks dev workspace.
-
-Accepts only the CLI profile `ashlar-dev`. Creates only resources named `batten-test-browser-<id>`
-(a schema with one volume that holds the browser archive and the Batten sources, a workspace
-folder for the entry script, one serverless job run, and with `--app` one App), then lists and
-deletes everything it made, including after a failure. Nothing it produces is committed and no
-credential is written anywhere; the job and the App mint nothing and read no secret.
-
-    export PYTHONPATH=scripts
-    uv run python scripts/workspace_browser.py --dry-run          # the plan and every download; no calls
-    uv run python scripts/workspace_browser.py --run              # serverless job only
-    uv run python scripts/workspace_browser.py --run --app        # also the Apps container
-
-The one download is the Chrome for Testing `chrome-headless-shell` build for Linux arm64 (below;
-the serverless nodes are aarch64, so the x86-64 build died with `Exec format error`), taken to
-this machine, checked against the size and MD5 the server states, hashed (that archive sha256
-only verifies the upload; the job separately hashes the *extracted* binary, which is the digest
-`pins.json` takes, and prints it as its own `INFO binary sha256` line), and uploaded to the
-volume. With `--app` the App fetches the same URL itself, which also tests its outbound access to
-that host.
-
-The job (`probes/browser_entry.py`) prints `RESULT ok|FAIL <name>` lines, and this script exits 1
-if one fails or is missing, so claims in docs/services.json that name this script are asserted
-here. `INFO` lines (kernel, user namespaces, limits, outcomes per conformance case) are observed,
-not judged: say so when recording them."""
+"""Operator-run probe of Batten's headless browser on the Databricks dev workspace; it creates
+only resources named `batten-test-browser-<id>` and then lists and deletes all of them."""
 
 from __future__ import annotations
 
@@ -57,16 +34,16 @@ URL = (
     f"{VERSION}/linux-arm64/chrome-headless-shell-linux-arm64.zip"
 )
 ARCHIVE = "chrome-headless-shell-linux-arm64.zip"
-SIZE = 130_026_028  # Content-Length, read with a HEAD request on 2026-12-10
-MD5_B64 = "i+s9hS3yylK1qwOgMXlAMg=="  # x-goog-hash, same request
+SIZE = 130_026_028
+MD5_B64 = "i+s9hS3yylK1qwOgMXlAMg=="
 # The Apps container is x86-64 (Ubuntu 22.04), not aarch64: it needs this build, not the one above.
 APP_URL = (
     "https://storage.googleapis.com/chrome-for-testing-public/"
     f"{VERSION}/linux64/chrome-headless-shell-linux64.zip"
 )
-APP_SIZE = 131_910_365  # Content-Length, HEAD request on 2026-12-10
-APP_MD5_B64 = "iCCQTYN1SLoP4Z/nYaAlpA=="  # x-goog-hash, same request
-FILES = ROOT / "scripts/probes/browser_files.json"  # written by scripts/browser_debs.py
+APP_SIZE = 131_910_365
+APP_MD5_B64 = "iCCQTYN1SLoP4Z/nYaAlpA=="
+FILES = ROOT / "scripts/probes/browser_files.json"
 ENTRY = ROOT / "scripts/probes/browser_entry.py"
 APP_PROBE = ROOT / "scripts/probes/browser_probe.py"
 EXPECTED = (
@@ -124,7 +101,6 @@ def app_files() -> list[dict[str, Any]]:
 
 
 def app_plan(names: Names) -> list[str]:
-    """What the App itself downloads, and what it checks before using each file."""
     files = app_files()
     total = APP_SIZE + sum(f["size"] for f in files)
     rows = [
@@ -148,10 +124,8 @@ def app_plan(names: Names) -> list[str]:
 
 
 def download(folder: Path) -> tuple[Path, str]:
-    """One GET, size and MD5 checked against what the server stated. Returns the file and its
-    SHA-256."""
     target = folder / ARCHIVE
-    md5, sha = hashlib.md5(), hashlib.sha256()  # md5 only checks the transfer
+    md5, sha = hashlib.md5(), hashlib.sha256()
     with urllib.request.urlopen(URL, timeout=120) as response, target.open("wb") as out:
         while block := response.read(1 << 20):
             out.write(block)
@@ -247,7 +221,6 @@ def run_job(profile: str, names: Names, entry: str) -> tuple[str, str]:
                 break
             time.sleep(10)
     finally:
-        # Covers the real timeout, Ctrl-C and a polling error alike: never leave the run going.
         if not terminal:
             databricks(profile, "jobs", "cancel-run", str(run), check=False)
     tasks = state.get("tasks") or []
@@ -256,15 +229,13 @@ def run_job(profile: str, names: Names, entry: str) -> tuple[str, str]:
         databricks(profile, "jobs", "get-run-output", str(task), check=False) or "{}"
     )
     logs = databricks(profile, "fs", "cat", f"dbfs:{names.volume}/out.txt", check=False)
-    if not logs:  # the entry wrote nothing: show what the job reported
+    if not logs:
         logs = str(out.get("error", "")) + "\n" + str(out.get("logs", ""))[:1500]
         logs += "\n" + str(out.get("error_trace", ""))[:2500]
     return logs, str(state.get("state", {}).get("result_state"))
 
 
 def run_app(profile: str, names: Names) -> tuple[str, list[str]]:
-    """The existing App probe, fetching the same archive itself. It deletes its own app.
-    Returns its combined output and the problems found in its report (never judged before)."""
     done = subprocess.run(
         [
             sys.executable,
@@ -344,11 +315,11 @@ def cleanup(profile: str, names: Names) -> list[str]:
         entry = names.folder.format(user=user_name(profile))
         databricks(profile, "workspace", "delete", entry, "--recursive", check=False)
     except RuntimeError:
-        pass  # the OAuth session may have expired over a long run; other deletes still ran
+        pass
     databricks(profile, "apps", "delete", check_name(names.app), check=False)
     left: list[str] = names.all()
     verified = False
-    for _ in range(12):  # deletion is asynchronous
+    for _ in range(12):
         schemas = databricks(profile, "schemas", "list", CATALOG, check=False)
         apps = databricks(profile, "apps", "list", check=False)
         if not schemas and not apps:
@@ -366,8 +337,6 @@ def cleanup(profile: str, names: Names) -> list[str]:
 
 
 def judge(logs: str, result: str) -> list[str]:
-    """A RESULT line that is not ok, an expected check that never ran, or a job that did not
-    succeed. The checks are asserted by the entry script; this only counts them."""
     rows = [line for line in logs.splitlines() if line.startswith("RESULT ")]
     bad = [line for line in rows if not line.startswith("RESULT ok")]
     missing = [

@@ -1,5 +1,3 @@
-"""Mechanical native grant setup for the registered browser scenario."""
-
 import sys
 from pathlib import Path
 

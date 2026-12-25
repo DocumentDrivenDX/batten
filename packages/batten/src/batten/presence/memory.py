@@ -1,5 +1,3 @@
-"""A credential store in memory, for one process (tests and the local host)."""
-
 from __future__ import annotations
 
 from dataclasses import replace

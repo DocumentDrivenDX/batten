@@ -1,0 +1,144 @@
+from __future__ import annotations
+
+import os
+import re
+import secrets
+import tempfile
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any, Protocol
+
+from batten.umf_postgres.signing import (
+    decode,
+    encode,
+    fingerprint,
+    shared_profile,
+)
+from psycopg import sql
+
+SCOPE_KEY = re.compile(
+    r"(?P<scope>[A-Za-z0-9_.@-]{1,128})/(?P<key>[A-Za-z0-9_.-]{1,128})"
+)
+STORE_FAILED = "identity_key_store_failed: the host's secret store refused the key"
+
+
+def new_key() -> tuple[str, bytes]:
+    return "k" + secrets.token_hex(8), secrets.token_bytes(32)
+
+
+class KeyStore(Protocol):
+    def put(self, value: str) -> None: ...
+
+    def discard(self) -> None: ...
+
+
+class FileKeyStore:
+    def __init__(self, path: Path) -> None:
+        self.path = Path(path)
+
+    def put(self, value: str) -> None:
+        directory = self.path.parent
+        if not directory.is_dir():
+            raise ValueError("identity key file: the directory does not exist")
+        handle, staged = tempfile.mkstemp(dir=directory, prefix=".identity-key-")
+        try:
+            os.fchmod(handle, 0o600)
+            os.write(handle, value.encode() + b"\n")
+            os.fsync(handle)
+        finally:
+            os.close(handle)
+        try:
+            os.replace(staged, self.path)
+        except OSError:
+            Path(staged).unlink(missing_ok=True)
+            raise
+
+    def discard(self) -> None:
+        self.path.unlink(missing_ok=True)
+
+
+class DatabricksKeyStore:
+    def __init__(self, target: str, client: Callable[[], Any]) -> None:
+        match = SCOPE_KEY.fullmatch(target)
+        if match is None:
+            raise ValueError("identity key secret: expected SCOPE/KEY")
+        self.scope, self.key = match["scope"], match["key"]
+        self._client = client
+
+    def put(self, value: str) -> None:
+        try:
+            self._client().put_secret(self.scope, self.key, string_value=value)
+        except Exception:
+            raise ValueError(STORE_FAILED) from None
+
+    def discard(self) -> None:
+        try:
+            self._client().delete_secret(self.scope, self.key)
+        except Exception:
+            raise ValueError(STORE_FAILED) from None
+
+
+def _runtime() -> Any:
+    try:
+        import umf_migration_runtime
+    except ImportError:
+        raise ValueError(
+            "install the pinned UMF migration runtime for prepared migrations"
+        ) from None
+    return umf_migration_runtime
+
+
+def write_key(
+    admin: Any, configuration: dict[str, Any], key_id: str, key: bytes
+) -> None:
+    runtime = _runtime()
+    admin.execute(
+        sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(configuration["ownerRole"]))
+    )
+    try:
+        runtime.write_identity_key(admin, configuration["schema"], key_id, key)
+    except runtime.CatalogError as error:
+        raise ValueError(str(error)) from None
+    admin.execute("RESET ROLE")
+
+
+def key_ids(admin: Any, configuration: dict[str, Any]) -> list[str]:
+    admin.execute(
+        sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(configuration["ownerRole"]))
+    )
+    rows = admin.execute(
+        sql.SQL("SELECT key_id FROM {}.umf_identity_keys ORDER BY key_id").format(
+            sql.Identifier(configuration["schema"])
+        )
+    ).fetchall()
+    admin.execute("RESET ROLE")
+    return [row[0] for row in rows]
+
+
+def remove_key(admin: Any, configuration: dict[str, Any], key_id: str) -> None:
+    runtime = _runtime()
+    admin.execute(
+        sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(configuration["ownerRole"]))
+    )
+    runtime.remove_identity_key(admin, configuration["schema"], key_id)
+    admin.execute("RESET ROLE")
+
+
+def shown(key_id: str, key: bytes) -> dict[str, str]:
+    return {"keyId": key_id, "fingerprint": fingerprint(key)}
+
+
+__all__ = [
+    "DatabricksKeyStore",
+    "FileKeyStore",
+    "KeyStore",
+    "decode",
+    "encode",
+    "fingerprint",
+    "key_ids",
+    "new_key",
+    "remove_key",
+    "shared_profile",
+    "shown",
+    "write_key",
+]

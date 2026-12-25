@@ -1,5 +1,3 @@
-"""Provision and invoke a hosted release from installed, compiler-free wheels."""
-
 import hashlib
 import json
 import subprocess
@@ -10,7 +8,6 @@ import pytest
 from batten.hosting.databricks import _deployment
 from prepare_databricks_app import prepare
 
-# The worker decides who may call it; an action that declares nothing is refused.
 POLICY = {"kind": "policy", "profile": "p", "resources": []}
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -37,6 +34,7 @@ from pathlib import Path
 
 import psycopg
 from batten.contracts import Actor, OperationCall
+from batten.hosting.databricks import _deployment
 from batten.hosting.databricks._deployment import load
 from batten.hosting.databricks._stage import stage
 from batten.umf_postgres import hosted
@@ -47,6 +45,9 @@ from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 # The fixture database is a local Unix socket; the TLS rule belongs to hosted databases.
 hosted.require_tls_dsn = hosted_worker.require_tls_dsn = lambda dsn: dsn
+
+
+_deployment.installed = _deployment.locked
 
 
 async def replay():
@@ -172,28 +173,16 @@ def _release(directory: Path) -> str:
             "roles": [{"role": "member", "principals": ["user:person@example.org"]}],
         })
     )
-    return prepare(bundle, directory, identities, "postgres:fixture/compiled")
+    return prepare(
+        bundle, directory, identities, "postgres:fixture/compiled", source=directory
+    )
 
 
 @pytest.mark.integration
 def test_hosted_provision_and_recovery_use_only_the_approved_install_plan(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    versions = subprocess.check_output(
-        [
-            str(RUNTIME),
-            "-I",
-            "-c",
-            (
-                "from importlib.metadata import distributions; import json; "
-                "print(json.dumps({d.metadata['Name'].lower().replace('_', '-'): "
-                "d.version for d in distributions()}))"
-            ),
-        ],
-        text=True,
-    )
-    runtime_cohort = json.loads(versions)
-    monkeypatch.setattr(_deployment, "version", runtime_cohort.__getitem__)
+    monkeypatch.setattr(_deployment, "installed", _deployment.locked)
     approved = _release(tmp_path)
     result = subprocess.run(
         [str(RUNTIME), "-I", "-c", PROBE, str(tmp_path), approved],
@@ -209,7 +198,7 @@ def test_hosted_provision_and_recovery_use_only_the_approved_install_plan(
 def test_local_bundle_initializes_from_the_same_plan_in_compiler_free_runtime(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(_deployment, "version", lambda name: "fixture-runtime")
+    monkeypatch.setattr(_deployment, "installed", _deployment.locked)
     _release(tmp_path)
     bundle = tmp_path / "hosted.bab"
     with ZipFile(bundle) as archive:

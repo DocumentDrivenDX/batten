@@ -377,3 +377,28 @@ async def test_one_person_joining_two_invitations_at_once_gets_one_id(
         held = await store.admissions(person.user_id)
         assert {h.scope for h in held} == {ROOM, OTHER_ROOM}
         assert len({h.person_id for h in held}) == 1
+
+
+async def test_a_join_whose_record_fails_keeps_nothing(store: Store) -> None:
+    made = await created(store, shared(uses=1))
+    seen: list[Joined] = []
+
+    async def broken(joined: Joined) -> None:
+        seen.append(joined)
+        raise OSError("record unavailable")
+
+    with pytest.raises(OSError, match="record unavailable"):
+        await store.join(replace(joining(made, ANA), recorded=broken))
+    assert [j.new for j in seen] == [True]
+    assert await store.admissions(ANA.user_id) == ()
+
+    async def kept(joined: Joined) -> None:
+        seen.append(joined)
+
+    first = await store.join(replace(joining(made, BEN), recorded=kept))
+    again = await store.join(replace(joining(made, BEN), recorded=kept))
+    assert seen[1:] == [first, again] and not again.new
+    assert await refused(store.join(replace(joining(made, CAL), recorded=kept))) == (
+        "invitation_used"
+    )
+    assert len(seen) == 3

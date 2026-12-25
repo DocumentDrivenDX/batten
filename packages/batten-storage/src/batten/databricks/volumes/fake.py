@@ -1,8 +1,3 @@
-"""An in-memory Files API for tests and for hosts' own labs. It models only what the Files API
-pages document; everything they leave open is a named switch, never a hidden default, so a
-workspace run can decide each one. The fake serializes requests under a lock: it proves the
-adapter sends the right headers and handles the loser, not the service's commit-point atomicity."""
-
 from __future__ import annotations
 
 import base64
@@ -23,25 +18,19 @@ Path = tuple[str, ...]
 
 @dataclass
 class Switches:
-    """Each unverified assumption about the real service, as a switch."""
-
-    etag_mode: str = "content"  # "content" hash, or "revision" counter (P3)
-    weak_etag: bool = False  # P3
-    send_etag: bool = (
-        True  # P3: the 2.0 API sends none (probed on a workspace, 2026-12-08)
-    )
-    ignore_range: bool = False  # P6: answer 200 to a ranged request
-    list_unordered: bool = False  # P7
-    no_multipart: bool = False  # P10/P14
-    put_creates_parents: bool = False  # P9
-    status_for_missing_parent: int = 404  # P9
-    overwrite_unconditional: bool = True  # P4: unconditional PUT replaces
-    conditions_at_complete: bool = (
-        True  # multipart conditions are evaluated at complete
-    )
-    drop_response_after_commit: int = 0  # lost responses, applied then raised
-    fail_after_bytes: int | None = None  # next GET stream breaks after this many bytes
-    rate_limit_after: int | None = None  # every request after N answers 429 (P13)
+    etag_mode: str = "content"
+    weak_etag: bool = False
+    send_etag: bool = True
+    ignore_range: bool = False
+    list_unordered: bool = False
+    no_multipart: bool = False
+    put_creates_parents: bool = False
+    status_for_missing_parent: int = 404
+    overwrite_unconditional: bool = True
+    conditions_at_complete: bool = True
+    drop_response_after_commit: int = 0
+    fail_after_bytes: int | None = None
+    rate_limit_after: int | None = None
     latency: float = 0.0
 
 
@@ -119,7 +108,6 @@ class FakeFilesApi:
     def now(self) -> float:
         return time.time() if self._clock is None else self._clock()
 
-    # -- the port -----------------------------------------------------------------
     def request(
         self,
         method: str,
@@ -146,7 +134,6 @@ class FakeFilesApi:
                     raise TimeoutError("fabricated lost response")
             return response
 
-    # -- routing ------------------------------------------------------------------
     def _route(
         self, method: str, path: str, q: dict[str, str], h: dict[str, str], body: bytes
     ) -> FakeResponse:

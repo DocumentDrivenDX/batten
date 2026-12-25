@@ -1,6 +1,3 @@
-"""The guide's order of commands for a database whose platform owns pgvector's functions and
-grants its own roles rights on every new object, as Lakebase does. Local PostgreSQL only."""
-
 from __future__ import annotations
 
 import asyncio
@@ -45,7 +42,6 @@ def imitate_the_platform(desk: Desk) -> None:
             f" IF tg_tag LIKE 'CREATE%' AND to_regnamespace('{schema}') IS NOT NULL THEN"
             f" EXECUTE format('{statements}', '{schema}'); END IF; END $$"
         )
-    # The platform installs the extension's functions, whoever asks for the extension.
     desk.platform("CREATE EXTENSION vector")
     desk.platform("GRANT ALL ON SCHEMA public TO batten_provisioner")
 

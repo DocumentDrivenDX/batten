@@ -1,5 +1,3 @@
-"""The bundled worker's snapshot bounds, shared by reads and admission."""
-
 import json
 from collections.abc import Iterable, Mapping
 from typing import Any
@@ -9,7 +7,7 @@ from psycopg import sql
 
 MAX_MESSAGE = 4 * 1024 * 1024
 MAX_ROWS = 1000
-_INPUT_HEADROOM = 64 * 1024
+INPUT_RESERVE = 64 * 1024
 
 
 class SnapshotLimit(ValueError):
@@ -38,6 +36,11 @@ def payload(
     return raw
 
 
+def inputs_fit(operation: str, inputs: Mapping[str, object]) -> bool:
+    encoded = json.dumps({"operation": operation, "inputs": dict(inputs)}).encode()
+    return len(encoded) <= INPUT_RESERVE
+
+
 def check(
     db: psycopg.Connection[Any],
     records: Iterable[Mapping[str, Any]],
@@ -47,7 +50,7 @@ def check(
     snapshot = payload(
         db, records, {"actor": actor, "operation": "snapshot", "inputs": {}}
     )
-    if len(snapshot) > MAX_MESSAGE - _INPUT_HEADROOM:
+    if len(snapshot) > MAX_MESSAGE - INPUT_RESERVE:
         raise SnapshotLimit(
             "prepared worker inputs exceed limit with 64 KiB reserved for operation inputs"
         )

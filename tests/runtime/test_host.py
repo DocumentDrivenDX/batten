@@ -1,5 +1,3 @@
-"""Host lifecycle, admission, outcomes and bounded concurrency, with fake services."""
-
 from __future__ import annotations
 
 import asyncio
@@ -286,10 +284,10 @@ def limited(
 @pytest.mark.parametrize(
     ("declared", "ceiling", "status"),
     [
-        (5.0, 5.0, "succeeded"),  # longer than the host default, within the ceiling
-        (5.0, None, "unavailable"),  # no ceiling: an operation can only ask for less
-        (5.0, 0.06, "unavailable"),  # capped
-        (None, 5.0, "unavailable"),  # the ceiling alone changes nothing
+        (5.0, 5.0, "succeeded"),
+        (5.0, None, "unavailable"),
+        (5.0, 0.06, "unavailable"),
+        (None, 5.0, "unavailable"),
     ],
 )
 async def test_an_operation_limit_is_capped_by_the_operator(
@@ -318,7 +316,7 @@ async def test_only_a_batch_actor_may_ask_for_a_jobs_deadline() -> None:
             (ALEX, 1000.0, 130.0),
             (worker, 400.0, 400.0),
             (worker, 1000.0, 700.0),
-            (worker, None, 130.0),  # it did not ask
+            (worker, None, 130.0),
         ):
             scope = await host.open_scope(actor, "r", deadline_monotonic=asked)
             assert scope.deadline_monotonic == given
@@ -339,7 +337,7 @@ async def test_a_scope_deadline_still_ends_a_long_operation() -> None:
     execution.delay = 1.0
     async with host:
         assert await host.admit(ARTIFACT)
-        scope = await host.open_scope(ALEX, "req")  # the host default, 50 ms
+        scope = await host.open_scope(ALEX, "req")
         outcome = await host.invoke(OperationCall("read", {}, ALEX, scope=scope))
         assert outcome.status == "unavailable"
 

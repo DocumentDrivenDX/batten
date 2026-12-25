@@ -1,4 +1,3 @@
-// SD-010 slice 4: the desk assistant in a browser, over Tether's mounted API.
 import {expect, test as base, type Browser, type Page} from '@playwright/test';
 import {AgentHost} from './agent_host.js';
 
@@ -13,7 +12,6 @@ type Trace = {kind: string; text?: string}[];
 
 async function assistant(browser: Browser, url: string, actor: string): Promise<Page> {
   const page = await browser.newPage();
-  // Record the page's provisional text and turn completion, in order.
   await page.addInitScript(() => {
     const trace: {kind: string; text?: string}[] = [];
     (window as unknown as {trace: typeof trace}).trace = trace;
@@ -51,7 +49,6 @@ test('an answer streams, a reload resumes and follows, and other people are kept
   const session = await blake.evaluate(() => localStorage.getItem('batten.desk.assistant.blake'));
   expect(session).toBeTruthy();
 
-  // A reload reads the conversation back, follows /events again and streams the next answer.
   await blake.reload();
   await expect(blake.locator('#log li[data-role="user"]')).toHaveText(['Does anything wait for me?']);
   await expect(blake.locator('#log li[data-role="assistant"]')).toHaveText(['Nothing waits for you.']);
@@ -75,7 +72,6 @@ test('text after an emoji is assembled whole, and a reset drops provisional text
     expect(item.text).not.toMatch(/\p{Surrogate}/u);
   }
 
-  // A stream that resets its attempt leaves no provisional text behind.
   const event = (name: string, data: object): string => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`;
   await blake.route(/\/events\?/, route => route.fulfill({
     contentType: 'text/event-stream',
@@ -89,7 +85,6 @@ test('text after an emoji is assembled whole, and a reset drops provisional text
 test('the conversation is read past one page of history', async ({agent, browser}) => {
   const blake = await assistant(browser, agent.url, 'blake');
   const starts: string[] = [];
-  // Two history slots per page, so one turn spans several pages.
   await blake.route(/\/history\?/, async route => {
     const url = new URL(route.request().url());
     starts.push(url.searchParams.get('start') ?? '');
@@ -102,7 +97,6 @@ test('the conversation is read past one page of history', async ({agent, browser
   await expect(blake.locator('#log li[data-role="assistant"]')).toHaveText(['Nothing waits for you.']);
   expect(starts.filter(start => start !== '0').length).toBeGreaterThan(0);
 
-  // A waiting call whose arguments cannot be shown cannot be approved.
   await blake.route(/\/pending$/, route => route.fulfill({
     json: {invocation_id: 'fabricated', tool: 'decide', arguments: null, history_status: 'denied'},
   }));

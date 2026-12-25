@@ -1,5 +1,3 @@
-"""Installing and upgrading UMF tables on a hosted database as a non-superuser provisioner."""
-
 from __future__ import annotations
 
 import asyncio
@@ -114,8 +112,7 @@ def test_entitlements_need_the_operators_grant(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """The install does not let the runtime login act as the batch role (CONTRACT-035). A host
-    that declares entitlements does not open until an operator does."""
+    """The install does not let the runtime login act as the batch role (CONTRACT-035)."""
     app, identities = setup(tmp_path)
     with lakebase_fake.database() as name:
         admin_dsn = lakebase_fake.provisioning_dsn(name)
@@ -143,7 +140,7 @@ def test_entitlements_need_the_operators_grant(
             )
             await tables.open()
             try:
-                if not commands:  # entitlements alone run no table command
+                if not commands:
                     assert await tables.batch.execute(
                         "list_requests", {}, key=None, mutation=False
                     ) == {"error": {"code": "DENIED"}}
@@ -156,7 +153,6 @@ def test_entitlements_need_the_operators_grant(
         with pytest.raises(ValueError, match="run tables-migrate --grant-batch"):
             asyncio.run(rows(True))
 
-        # Nor does a job open, which knows no people, though it declares neither.
         job = HostedTables(hosted, MODEL, identities, os.urandom(64), people=False)
         with pytest.raises(ValueError, match="run tables-migrate --grant-batch"):
             asyncio.run(job.open())
@@ -178,28 +174,29 @@ def test_entitlements_need_the_operators_grant(
             assert grant(APP, *more) == 2
             assert "--grant-batch runs alone" in capsys.readouterr().out
         with pytest.raises(ValueError, match="--grant-batch"):
-            asyncio.run(rows(True))  # nothing was granted
-        assert grant("absent_login") == 2  # the server's own text would name the roles
+            asyncio.run(rows(True))
+        assert grant("absent_login") == 2
         assert "".join(capsys.readouterr()) == (
             "tables-migrate refused: batch_grant_refused (SQLSTATE 42704)\n"
         )
         assert [grant(APP), grant(APP)] == [0, 0]
-        # `batch_tables` and entitlements share the one batch identity and the one grant.
         for commands in (False, True):
             assert asyncio.run(rows(True, commands)) == [
                 EntitlementRow("group", "reviewers", "decide", "request", "*", "allow")
             ]
-        # Without the declaration the host reads no rows, whatever the login may do, and
-        # whether or not `batch_tables` gives it the batch identity.
         for commands in (False, True):
             with pytest.raises(RuntimeError, match="declares no entitlements"):
                 asyncio.run(rows(False, commands))
 
 
-class Operator:
-    """An operator with one folder of files for each release, and the digests each command
-    is given taken from the last."""
+def released_wheel() -> bool:
+    try:
+        return os.environ["BATTEN_UMF_RUNTIME"] == "wheel"
+    except KeyError:
+        return False
 
+
+class Operator:
     def __init__(
         self,
         folder: Path,
@@ -207,9 +204,9 @@ class Operator:
         capsys: pytest.CaptureFixture[str],
         *models: bytes,
     ):
-        patch.setattr(_deployment, "version", lambda _name: "0.1.0")
-        # UMF builds the wheel an operator installs from this module of `umf-access`.
-        patch.setitem(sys.modules, "umf_migration_runtime", prepared)
+        patch.setattr(_deployment, "installed", _deployment.locked)
+        if not released_wheel():
+            patch.setitem(sys.modules, "umf_migration_runtime", prepared)
         patch.setenv("BATTEN_POSTGRES_RESOURCE", RESOURCE)
         self.folder, self.patch, self.capsys = folder, patch, capsys
         self.approvals = {}
@@ -264,7 +261,6 @@ class Operator:
         return head
 
     def upgrade(self, n: int, head: str) -> str:
-        """Release `n - 1` to `n`, from the database's head to the one it returns."""
         change = [f"--previous-model={self.model(n - 1)}", f"--migration-id=00{n}"]
         before = f"--previous-migration={self.file('migration', n - 1)}"
         pins = self.prepare(n, *change, before)
@@ -303,7 +299,7 @@ def test_what_tables_prepare_writes_installs(
         monkeypatch.setenv("BATTEN_PROVISION_DATABASE_URL", admin_dsn)
         head = operator.install()
         tables = opened(lakebase_fake, name, operator.model(1))
-        asyncio.run(tables.open())  # refuses a model that is not the installed one
+        asyncio.run(tables.open())
         assert tables.metadata["reference"]["headDigest"] == head
         asyncio.run(tables.aclose())
 
@@ -314,9 +310,6 @@ def test_what_tables_prepare_writes_upgrades(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Two upgrades, each prepared from the file of the one before. The second needs the whole
-    chain, which UMF compares with the history in the database. A host of the release before
-    reads no more tables after an upgrade."""
     first = unseeded()
     second = with_text_column(first, "note")
     third = with_text_column(second, "remark")
@@ -332,7 +325,7 @@ def test_what_tables_prepare_writes_upgrades(
     async def upgraded(database: str, head: str) -> None:
         old = opened(lakebase_fake, database, operator.model(1), batch)
         await old.open()
-        assert await refusal(old) == "DENIED"  # the desk gives its batch role no rows
+        assert await refusal(old) == "DENIED"
         for n in (2, 3):
             head = await asyncio.to_thread(operator.upgrade, n, head)
         assert await refusal(old) == "SCHEMA_MISMATCH"
@@ -371,7 +364,7 @@ def test_the_login_cannot_inherit_person_privileges(
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 db.execute("SELECT * FROM approval_app.requests")
             db.rollback()
-            db.execute("SET LOCAL ROLE approval_alex")  # set, but nothing inherited
+            db.execute("SET LOCAL ROLE approval_alex")
 
 
 def test_host_material_is_exactly_64_bytes_and_never_echoed() -> None:
@@ -416,4 +409,11 @@ def test_an_upgrade_needs_the_exact_approved_digest(
             assert done["reference"]["generation"] == 2
 
 
-__all__ = ["lakebase_fake"]  # the fixture, imported from hosted_fixtures
+__all__ = ["lakebase_fake"]
+
+
+def test_the_runtime_is_the_released_wheel_when_ci_says_so() -> None:
+    if not released_wheel():
+        pytest.skip("the released umf-migration-runtime wheel is installed in CI only")
+    runtime = pytest.importorskip("umf_migration_runtime")
+    assert "umf_access" not in str(runtime.__file__)

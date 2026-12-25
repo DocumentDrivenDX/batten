@@ -1,6 +1,3 @@
-"""A pending release is approved through the approval app, starts, and stops at its next
-firing once the approval is revoked. Fakes only: a shared memory ledger stands in for PostgreSQL."""
-
 from __future__ import annotations
 
 from dataclasses import replace
@@ -32,7 +29,7 @@ OPS = "user:ops@example.com"
 
 @pytest.fixture(autouse=True)
 def cohort(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(_deployment, "version", lambda _name: "0.1.0")
+    monkeypatch.setattr(_deployment, "installed", _deployment.locked)
 
 
 async def passthrough(call: OperationCall, context: Context, proceed: Proceed):

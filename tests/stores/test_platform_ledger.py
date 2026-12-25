@@ -1,6 +1,3 @@
-"""What only the database shows for the platform ledger: one claim wins, receipts are
-append-only, `latest` survives a new process, and the lease is held in database time."""
-
 from __future__ import annotations
 
 import asyncio
@@ -51,9 +48,7 @@ async def test_latest_is_the_newest_receipt_for_the_manifest_and_environment(
     await ledger.settle(receipt("r-a", "q1", "unsettled"))
     await ledger.settle(receipt("r-b", "q1", operations={"p": "op-1"}))
     await ledger.settle(receipt("r-c", "q2", phases={"p/x": "done"}))
-    other = PostgresLedger(
-        store_family.source, store_family.scope
-    )  # a restarted process
+    other = PostgresLedger(store_family.source, store_family.scope)
     found = await other.latest("m1", "lab")
     assert found is not None and found.operation_id == "q2"
     assert found.phases == {"p/x": "done"}
@@ -62,7 +57,7 @@ async def test_latest_is_the_newest_receipt_for_the_manifest_and_environment(
         and await other.latest("m2", "lab") is None
     )
     first = await ledger.find("q1")
-    assert first is None  # only `claim` creates a request row
+    assert first is None
 
 
 async def test_the_runtime_role_cannot_change_or_remove_a_receipt(
@@ -98,7 +93,7 @@ async def test_a_lease_is_exclusive_until_it_expires_in_database_time(
     assert await ledger.lease("lab", "a", 60)
     clock[0] = now + timedelta(seconds=61)
     assert await ledger.lease("lab", "b", 60)
-    await ledger.release("lab", "a")  # not the holder: no effect
+    await ledger.release("lab", "a")
     assert not await ledger.lease("lab", "a", 60)
     await ledger.release("lab", "b")
     assert await ledger.lease("lab", "a", 60)

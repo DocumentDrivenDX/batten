@@ -1,11 +1,3 @@
-"""Consume the local outbox: receive what actions staged, hand each message to a handler, settle it.
-
-The local host keeps staged messages in the `batten_messaging` schema beside `app_data`. This is
-a consumer over `PostgresMessageStore` (the store the Databricks host also reads), run by the
-host's operator. Delivery is at least once: a handler returning acks, raising `Reject` rejects
-the message for good, and any other exception retries it until the store's attempt limit makes
-it terminal. A handler must tolerate a repeat of the same `message_id`."""
-
 from __future__ import annotations
 
 import asyncio
@@ -19,14 +11,12 @@ from batten.postgres.messaging import PostgresMessageStore
 
 from . import _emit
 
-Handler = Callable[
-    [str, str, Delivery], Awaitable[None]
-]  # resource, subscription, delivery
+Handler = Callable[[str, str, Delivery], Awaitable[None]]
 MAINTAIN_EVERY_S = 60.0
 
 
 class Reject(Exception):
-    """A handler's verdict that the message can never be processed; it is not retried."""
+    pass
 
 
 class OutboxConsumer:
@@ -54,7 +44,6 @@ class OutboxConsumer:
         self._visibility_ms, self._retry_ms = visibility_ms, retry_delay_ms
 
     async def drain(self) -> int:
-        """One pass over every subscription without waiting; returns the deliveries handled."""
         handled = 0
         for resource, requirement in self._resources.items():
             for subscription in requirement.subscriptions:
@@ -83,7 +72,7 @@ class OutboxConsumer:
             await self._handler(resource, subscription, delivery)
         except Reject:
             method, reason = "reject", "handler_rejected"
-        except Exception:  # any other failure is retried, bounded by `max_attempts`
+        except Exception:
             method, reason, delay = "retry", "handler_failed", self._retry_ms
         try:
             await self._store.settle(
@@ -96,14 +85,10 @@ class OutboxConsumer:
                 self._limits,
             )
         except MessagingError as error:
-            if (
-                error.code != "lease_lost"
-            ):  # another pass took over a slow handler's message
+            if error.code != "lease_lost":
                 raise
 
     async def run(self, stop: asyncio.Event, idle_s: float = 0.25) -> None:
-        """Drain until `stop` is set, sleeping `idle_s` when there was nothing to do and making
-        expired and exhausted deliveries terminal once a minute."""
         last = 0.0
         try:
             while not stop.is_set():

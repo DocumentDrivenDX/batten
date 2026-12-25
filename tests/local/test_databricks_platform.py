@@ -1,7 +1,3 @@
-"""Platform assets on the deployed Databricks host: the stores binding must list `platform`,
-the host reads the operator's receipt from the ledger and cannot apply. A fake workspace
-stands in for Databricks; nothing here ran against one."""
-
 from __future__ import annotations
 
 import hashlib
@@ -32,7 +28,7 @@ INVENTORY = {n: hashlib.sha256(b).hexdigest() for n, b in FILES.items()}
 
 @pytest.fixture(autouse=True)
 def cohort(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(_deployment, "version", lambda _name: "0.1.0")
+    monkeypatch.setattr(_deployment, "installed", _deployment.locked)
 
 
 def stores(*components: str) -> dict[str, object]:

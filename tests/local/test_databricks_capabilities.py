@@ -1,7 +1,3 @@
-"""Capabilities and hooks on the deployed Databricks host, with fakes only.
-
-Nothing here ran against a Databricks workspace, a warehouse or a PostgreSQL database."""
-
 from __future__ import annotations
 
 import json
@@ -62,14 +58,12 @@ ORIGIN = "https://app.example.cloud.databricks.com"
 
 
 class DurableStore(MemoryStore):
-    """Stands in for a PostgreSQL store, which this repository does not have yet."""
-
     durable = True
 
 
 @pytest.fixture(autouse=True)
 def cohort(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(_deployment, "version", lambda _name: "0.1.0")
+    monkeypatch.setattr(_deployment, "installed", _deployment.locked)
     monkeypatch.setattr(
         prepare_databricks_app,
         "compile_install_statements",
@@ -88,8 +82,6 @@ def deploy(
 
 
 class Api:
-    """Records the credential and statement of each call; returns one fabricated row."""
-
     def __init__(self) -> None:
         self.tokens: list[str] = []
         self.statements: list[str] = []
@@ -310,7 +302,7 @@ async def test_forwarded_credentials_belong_to_the_signed_in_person_only(
     person = Actor(USER, session="123@456")
     service = Actor(SP, session="x", kind="batch")
     credentials = identity.credentials
-    assert await credentials.credential(person) is None  # outside a request
+    assert await credentials.credential(person) is None
     with identity.bind(person, request_for("tok")):
         assert await credentials.credential(person) == "tok"
         assert await credentials.credential(Actor(USER, session="other")) is None

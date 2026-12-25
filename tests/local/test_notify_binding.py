@@ -1,5 +1,3 @@
-"""Local profile `notify` section and the Databricks notification binding."""
-
 import json
 
 import pytest

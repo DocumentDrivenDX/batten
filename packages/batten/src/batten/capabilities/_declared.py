@@ -1,5 +1,3 @@
-"""What a manifest's settings declare, parsed once, and the permissions that implies."""
-
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
@@ -66,7 +64,6 @@ class Declared:
 
 
 def _consumer(settings: Mapping[str, object]) -> str:
-    """The declared service consumer; the wiring validates the declaration strictly."""
     declared = settings.get("service_binding")
     name = declared.get("consumer") if isinstance(declared, Mapping) else None
     return name if isinstance(name, str) else ""
@@ -82,7 +79,6 @@ def _realtime(settings: Mapping[str, object]) -> tuple[RealtimeSpec, ...]:
 
 
 def parse_declared(settings: Mapping[str, object]) -> Declared:
-    """Parse the settings the way `HostCapabilities` does, and keep only the specs."""
 
     return Declared(
         parse_connections(settings.get("connections", ())),
@@ -126,8 +122,6 @@ def parse_declared(settings: Mapping[str, object]) -> Declared:
 
 
 def _egress(declared: Declared) -> list[Draft]:
-    """One request for each host, and one for each credential that goes to it, however many
-    connections name them. The approver sees every method and the widest limits asked for."""
     found: dict[str, Draft] = {}
     by_host: dict[str, list[ConnectionSpec]] = {}
     for spec in declared.connections:
@@ -159,8 +153,6 @@ def _egress(declared: Declared) -> list[Draft]:
 
 
 def _public_params(spec: ConnectionSpec) -> dict[str, object]:
-    """What the approver of the public-fetch connection sees: any public host on port 443,
-    GET only, what leaves with each fetch, the rate asked for and any lower limits."""
     params: dict[str, object] = {
         "hosts": "any public host",
         "port": 443,
@@ -194,8 +186,6 @@ def _jobs(declared: Declared) -> list[Draft]:
 
 
 def _statements(declared: Declared) -> list[Draft]:
-    """The approver sees the exact text and the tables behind its names; changing either is
-    a new request."""
     tables = {s.id: s.table for s in declared.sources}
     return [
         Draft(
@@ -204,7 +194,7 @@ def _statements(declared: Declared) -> list[Draft]:
                 "text": s.text,
                 "tables": {id: tables[id] for id in s.sources},
                 "parameters": dict(s.parameters),
-                "limit": str(s.limit),  # text, so a condition cannot claim to lower it
+                "limit": str(s.limit),
             },
             True,
             "data",
@@ -214,7 +204,6 @@ def _statements(declared: Declared) -> list[Draft]:
 
 
 def _storage(requirement: StorageRequirement) -> Draft:
-    # Reading is routine; a requirement that can change or remove objects is data access.
     risk = "data" if requirement.operations & {"write", "delete"} else "routine"
     return Draft(
         f"storage/resource/{requirement.resource}",
@@ -229,7 +218,6 @@ def _storage(requirement: StorageRequirement) -> Draft:
 
 
 def _batch(declared: Declared) -> list[Draft]:
-    """One request for each table command that runs as the application, not as the caller."""
     batch = declared.batch
     if batch is None:
         return []
@@ -264,8 +252,6 @@ def _agents(declared: Declared) -> list[Draft]:
 
 
 def _invitations(declared: InvitationsDeclaration) -> Draft:
-    """One permission for the whole declaration: what it lets the application's operations
-    admit, so the approver sees every role an outsider could be given."""
     roles = {
         role: {
             "inviters": sorted(rule.inviters),
@@ -283,9 +269,6 @@ def drafts_from(
     declared: Declared,
     browser_hosts: Mapping[str, Sequence[str]] | None = None,
 ) -> tuple[Draft, ...]:
-    """The permissions a manifest asks for, by capability. Deterministic and pure.
-    `browser_hosts` names, per source id, the hosts of the operator's binding, so the
-    browser draft shows what a render can reach; without it the list is empty."""
     found = _egress(declared) + _jobs(declared) + _agents(declared)
     found += [
         Draft(f"secrets/use/{s.purpose}", {}, s.required, "credential")
@@ -380,7 +363,6 @@ def drafts_from(
             "history": graph.history,
         }
         found.append(Draft(f"graph/resource/{graph.graph}", params, True, "routine"))
-        # Writes are a separate, riskier request than reading.
         found.append(Draft(f"graph/write/{graph.graph}", params, True, "data"))
     if declared.ontology is not None:
         found += [
@@ -447,14 +429,10 @@ def permission_drafts(
     settings: Mapping[str, object],
     browser_hosts: Mapping[str, Sequence[str]] | None = None,
 ) -> tuple[Draft, ...]:
-    """The permissions a manifest's capability settings ask for; submit them to the ledger.
-    An external host caller that holds the operator's browser binding passes `browser_hosts`;
-    a caller without one submits browser requests that name no hosts."""
     return drafts_from(parse_declared(settings), browser_hosts)
 
 
 def guard_names(declared: Declared) -> dict[str, str]:
-    """The one declared name behind a graph's and a consumer's operations."""
     names: dict[str, str] = {}
     if declared.graph is not None:
         names["graph"] = declared.graph.graph

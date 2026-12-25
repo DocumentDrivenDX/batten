@@ -1,9 +1,3 @@
-"""Run the conformance catalogue against a real `ChromiumSandbox` and a loopback fixture.
-
-`run_cases` returns the map `batten.browser.conformance.unqualified` consumes. A case whose
-oracle fails (a tripwire connection, a canary in a request, a process or directory left
-behind) raises `AssertionError` instead of returning a permitted value."""
-
 from __future__ import annotations
 
 import asyncio
@@ -152,8 +146,6 @@ def new_fixture() -> Fixture:
 
 @dataclass(frozen=True)
 class Plan:
-    """How one catalogue case runs: its page, its ceilings and what proves nothing leaked."""
-
     name: str
     path: str = ""
     contained: bool = False
@@ -172,8 +164,6 @@ def _plans() -> list[Plan]:
             job=(("output_bytes", 100_000), ("viewport", (3840, 2160))),
         ),
         Plan("error-page-not-output", "/public/missing"),
-        # The renderer blocks a page's own file: and data: navigation, so the case asks the
-        # browser directly (a hook no caller has) to prove the interceptor refuses it too.
         Plan("file-navigation", hook="file:///etc/passwd"),
         Plan("data-navigation", hook="data:text/html,<script>1</script>"),
         *[
@@ -236,9 +226,6 @@ def _gone(group: int | None) -> bool:
 
 
 def _only_zombies(group: int) -> bool:
-    """A killed process nobody has waited for is a zombie: it holds nothing and cannot run, but
-    `killpg(group, 0)` still finds it. An Apps container's PID 1 does not reap orphans, so every
-    killed browser leaves some. Linux only (/proc); elsewhere a found group counts as left."""
     proc = Path("/proc")
     if not proc.is_dir():
         return False
@@ -246,7 +233,7 @@ def _only_zombies(group: int) -> bool:
         try:
             text = entry.read_text()
         except OSError:
-            continue  # the process ended while we looked
+            continue
         state, _ppid, pgid = text[text.rindex(")") + 2 :].split()[:3]
         if int(pgid) == group and state != "Z":
             return False
@@ -254,9 +241,7 @@ def _only_zombies(group: int) -> bool:
 
 
 async def run_case(sandbox: ChromiumSandbox, fx: Fixture, plan: Plan) -> str:
-    """One case: the outcome name, after the oracles that apply to every case."""
     if plan.name == "read-other-cache":
-        # An earlier job leaves its mark on the same origin; this one must not see it.
         await sandbox.render(_job(Plan("write-cache", "/public/case/write-cache")))
     fx.reset()
     outcome = "rendered"
@@ -308,9 +293,6 @@ FORK_STUB = (
 async def run_stubs(
     fx: Fixture, make: Callable[[BinaryPin], ChromiumSandbox]
 ) -> dict[str, str]:
-    """`allocates-without-bound` and `forks`: stand-ins for Chromium run through the real
-    launcher, watchdog and kill path. A page cannot fork a process, so a real browser cannot
-    test these honestly."""
     results = {}
     with tempfile.TemporaryDirectory(prefix="batten-stubs-") as scratch:
         for name, body, limits in (
@@ -328,12 +310,10 @@ async def run_stubs(
 
 
 async def run_cases(sandbox: ChromiumSandbox, fx: Fixture) -> dict[str, str]:
-    """Every catalogue case against the real browser (`sandbox`), plus the stub cases."""
     results = {}
     for plan in _plans():
         results[plan.name] = await run_case(sandbox, fx, plan)
         if plan.name == "dns-rebind":
-            # The name was resolved once per tunnel and the later answer was never connected to.
             assert fx.resolver.calls.count(REBIND_HOST) >= 2
     results.update(await run_stubs(fx, lambda pin: replace(sandbox, pin=pin)))
     return results
@@ -345,8 +325,6 @@ def make_sandbox(
     nosandbox: bool = False,
     libraries: str | None = None,
 ) -> ChromiumSandbox:
-    """A provider wired to the fixture: fake resolver, a dialer that leads to the fixture and
-    the one place the certificate check is relaxed (by SPKI hash, in qualification only)."""
     return ChromiumSandbox(
         pin,
         Attested(frozenset({SANDBOX})),

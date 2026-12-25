@@ -1,5 +1,3 @@
-"""The Unity Catalog Volumes provider: `ObjectStore` over the Files API, no SDK imported."""
-
 from __future__ import annotations
 
 import asyncio
@@ -77,11 +75,9 @@ class VolumesProvider:
 
     @property
     def credential_mode(self) -> str:
-        """Whose credential reaches the workspace: `person` or `app`."""
         return self._core.source.mode
 
     async def prepare(self) -> None:
-        """Refuse limits the native service cannot honor. No request is sent."""
         refuse_unsound_limits(self._core.source.bounds, self._core.limits)
         self._core.ready = True
 
@@ -176,7 +172,7 @@ class VolumesStore:
         most = min(core.limits.max_part_bytes, core.limits.max_object_bytes)
         data = await body.take(most + 1)
         if len(data) > core.limits.max_object_bytes:
-            raise StorageError("limit_exceeded")  # before anything is sent
+            raise StorageError("limit_exceeded")
         if len(data) <= core.limits.max_part_bytes:
             verified = check_digest(data, expected)
             return await put_object(
@@ -310,8 +306,6 @@ def create_provider(
     journal: UploadJournal | None = None,
     assume_features: frozenset[str] = frozenset(),
 ) -> VolumesProvider:
-    """`journal` defaults to none; a host that runs uploads should pass `VolumeJournal(root)`.
-    `assume_features` claims features no workspace run has proven: for tests and probes only."""
     return VolumesProvider(
         source, root, limits, clock, journal or NoJournal(), assume_features
     )

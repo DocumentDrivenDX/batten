@@ -1,7 +1,3 @@
-"""An embedding application starts a job with its own bindings, on local PostgreSQL 18: a
-fabricated principal and a fabricated hook that calls a declared connection. The UMF worker is
-replaced by a fake; nothing here ran on a workspace."""
-
 from __future__ import annotations
 
 import asyncio
@@ -33,11 +29,11 @@ from test_databricks_capabilities import approve
 from test_databricks_embedded import AUDIT, KEY, SUBMIT, Place, cohort
 from test_databricks_jobs_deployment import JOBS, SP, SP_ID, USER, build, identities
 
-__all__ = ["cohort"]  # the fixture pins the installed versions here too
+__all__ = ["cohort"]
 
 pytestmark = pytest.mark.integration
 OTHER = "ffffffff-1111-2222-3333-444455556666"
-BARE: dict[str, object] = {"id": "bare"}  # declares no authorization
+BARE: dict[str, object] = {"id": "bare"}
 ACTIONS = (SUBMIT, BARE, *({**SUBMIT, "id": i} for i in ("other", "parent", "follow")))
 CAPABILITIES = {
     "hooks": ["submit", "bare", "parent"],
@@ -64,15 +60,13 @@ DECLARED: dict[str, Any] = {
 
 
 class JobPlace(Place):
-    """An embedded deployment whose hook does the work, and the application's bindings."""
-
     def __init__(self, monkeypatch: pytest.MonkeyPatch, *given: Any) -> None:
         super().__init__(*given)
         self.monkeypatch = monkeypatch
         self.files: list[str] = []
         self.actors: list[Actor] = []
         self.seconds: list[float] = []
-        self.recorded: list[list[tuple[Any, ...]]] = []  # when each request left
+        self.recorded: list[list[tuple[Any, ...]]] = []
         self.asked = 0
         self.jobs_api: JobsApi | None = JobsApi(DECLARED["jobs"])
         self.refused: list[str] = []
@@ -87,7 +81,6 @@ class JobPlace(Place):
 
     def bindings(self) -> DatabricksBindings:
         self.asked += 1
-        # A secret is no task parameter, so the application brings it (from a secret scope).
         self.monkeypatch.setenv("BATTEN_LEDGER_KEY", b64encode(KEY).decode())
         place = self
 
@@ -135,7 +128,6 @@ class JobPlace(Place):
         )
 
     def argv(self, function: str = "submit") -> list[str]:
-        """What a run gets as its task parameters, with nothing set on the compute."""
         return [
             str(self.archive),
             str(self.directory),
@@ -147,7 +139,6 @@ class JobPlace(Place):
         ]
 
     def approve(self) -> None:
-        """The first start submits the release's requests; a person then approves them."""
         with pytest.raises(SystemExit) as pending:
             job_main(self.bindings, self.argv())
         assert pending.value.code == 2 and self.actors == []
@@ -188,7 +179,6 @@ def place(
         lambda _data: pg_server.conninfo(LOGIN, found.database),
     )
     monkeypatch.setattr(_job_command, "workspace_user", lambda: SP_ID)
-    # `--setting` writes the process environment; give each test one of its own.
     monkeypatch.setattr("os.environ", dict[str, str]())
     return found
 
@@ -199,13 +189,12 @@ def test_a_hook_runs_as_the_application_with_the_applications_bindings(
     place.approve()
     capsys.readouterr()
     place.files.clear()
-    job_main(place.bindings, place.argv())  # returns: an exit would be a failed run
+    job_main(place.bindings, place.argv())
     assert json.loads(capsys.readouterr().out)["status"] == "succeeded"
     assert place.actors == [Actor(SP, session=SP_ID, kind="batch")]
     assert [c.operation for c in place.worker.calls] == ["submit"]
     assert place.files == ["prepared", "closed after 1"]
-    assert 100 < place.seconds[0] <= 120  # declared, under the operator's 600
-    # The request was on the durable record before it left.
+    assert 100 < place.seconds[0] <= 120
     assert place.recorded == [[("submit", "started"), ("egress:feed", "GET started")]]
     assert place.rows() == [
         ("submit", "started"),
@@ -267,7 +256,6 @@ def test_a_job_function_starts_another_declared_job_function(
         ("jobs:start:follow-up", "ok"),
         ("parent", "succeeded"),
     ]
-    # What Databricks then passes to the second run is a run this process admits.
     argv = [a for a in place.argv("follow") if not a.startswith("--run-key")]
     argv += [f"--{n.replace('_', '-')}={sent[n]}" for n in ("inputs", "run_key")]
     job_main(place.bindings, [*argv, f"--started-by={sent['started_by']}"])
@@ -280,7 +268,6 @@ def test_a_job_function_starts_another_declared_job_function(
 def test_a_job_function_cannot_start_what_is_not_a_declared_job(
     place: JobPlace, wanted: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """An operation that is no job, a job's function in place of its id, and a schedule."""
     place.approve()
     capsys.readouterr()
     with pytest.raises(SystemExit) as failed:
@@ -359,7 +346,6 @@ def test_the_definitions_call_the_applications_entry_point(
 def test_a_release_prepared_for_the_standalone_host_is_refused(
     place: JobPlace, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Only an embedded deployment always has the durable audit record."""
     place.archive, place.directory, place.approval = build(
         place.path, DECLARED, identities(), CAPABILITIES, ACTIONS
     )

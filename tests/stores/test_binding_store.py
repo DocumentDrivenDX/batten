@@ -1,6 +1,3 @@
-"""What only the database shows for the binding store: immutability, the activation log,
-the composite key, scope isolation and failures that never carry native text."""
-
 from __future__ import annotations
 
 import pytest
@@ -52,7 +49,7 @@ async def test_every_activation_and_retirement_is_logged(store_family: StoreFami
     await store.activate("r1", "r1@a", "ops")
     await store.activate("r1", "r1@b", "ops")
     await store.retire("r1", "ops")
-    await store.retire("r1", "ops")  # nothing to retire: nothing logged
+    await store.retire("r1", "ops")
 
     async def work(cur):
         await cur.execute(
@@ -77,7 +74,7 @@ async def test_scopes_do_not_share_revisions_or_activations(store_family: StoreF
     assert await two.active("r1") is None and await two.history("r1") == []
     with pytest.raises(ServicesError, match="binding_stale"):
         await two.activate("r1", "r1@x", "ops")
-    await two.issue(binding())  # the same id in another scope is not a conflict
+    await two.issue(binding())
 
 
 async def test_concurrent_issues_and_activations_leave_one_answer(
@@ -102,7 +99,6 @@ async def test_concurrent_issues_and_activations_leave_one_answer(
         won = await stores[0].active("r1")
         assert won is not None and won.id in ids
         assert await stores[1].active("r1") == won
-        # the same id with two contents: one wins, the rest are refused
         clash = [
             ServiceBinding("c@1", "req", "r1", "exp", "prod", f"res-{n}", "e/c", SHA)
             for n in range(6)

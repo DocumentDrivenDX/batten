@@ -1,5 +1,3 @@
-"""One scope-bound authority for every capability: live-lease check and required audit."""
-
 from __future__ import annotations
 
 import hashlib
@@ -14,31 +12,20 @@ from batten.storage import Requirement, StorageError, in_assigned_namespace
 
 
 class ScopeGate(Protocol):
-    """Answers whether a scope's lease is still live; `batten.runtime.Host` does."""
-
     def scope_active(self, scope: ExecutionScope) -> bool: ...
 
 
 class Capture(Protocol):
-    """The host's required audit capture (`batten.contracts.Observations`)."""
-
     async def capture(
         self, actor: Actor, operation: str, invocation: str, status: str, mutation: bool
     ) -> None: ...
 
 
 class Guard(Protocol):
-    """The use-time permission check: whether the ledger currently allows an operation.
-
-    A guard also implements `params(operation) -> Mapping | None`, the approved params, for
-    capabilities that hold a call to them; without it those calls are refused."""
-
     async def allowed(self, operation: str) -> bool: ...
 
 
 class PermissionGate:
-    """A scope gate that also carries the ledger check, applied by every `ScopeAuthority`."""
-
     def __init__(self, gate: ScopeGate, guard: Guard) -> None:
         self._gate, self.guard = gate, guard
 
@@ -47,8 +34,6 @@ class PermissionGate:
 
 
 class ScopeAuthority:
-    """`error` builds the capability's own `permission_denied` refusal."""
-
     def __init__(
         self,
         gate: ScopeGate,
@@ -71,7 +56,6 @@ class ScopeAuthority:
             raise self._error("permission_denied", operation)
 
     async def granted(self, operation: str) -> Mapping[str, object] | None:
-        """The approved params of the operation's permission; None with no ledger bound."""
         gate = self._gate
         if not isinstance(gate, PermissionGate):
             return None
@@ -151,14 +135,6 @@ _IDENTITY_DOMAIN = b"batten.storage.identity/1"
 
 
 class StorageAuthority:
-    """Adapts one scope to a provider's `Authority` for one resource.
-
-    A call must be inside the application's declaration (operation and features), the
-    scope's lease must be live and the ledger must still allow `storage:{op}:{resource}`;
-    a key in the host-assigned namespace needs an `assigned` authority, which reaches nothing
-    else; all of that is decided before the provider touches anything. Audit carries the
-    resource, operation, outcome and counts, never keys, versions, upload ids or digests."""
-
     def __init__(
         self,
         gate: ScopeGate,
@@ -184,17 +160,14 @@ class StorageAuthority:
 
     @property
     def subject(self) -> str:
-        """Who is acting, for a provider that needs the person's own credential."""
         return self._scope.principal.subject
 
     @property
     def kind(self) -> str:
-        """`person`, `service` or `batch`: only a person has a credential of their own."""
         return self._scope.principal.kind
 
     @property
     def identity(self) -> str:
-        """Stable across invocations of one person, application, resource and profile."""
         return self._identity
 
     async def check(self, operation: str, key: str, features: frozenset[str]) -> None:

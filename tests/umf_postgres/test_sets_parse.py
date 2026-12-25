@@ -1,5 +1,3 @@
-"""Set-selecting effects (`umf.actions.sets/1`): what a worker reply may ask for."""
-
 from __future__ import annotations
 
 import shutil
@@ -60,13 +58,9 @@ def test_profile_one_has_no_selectors() -> None:
 @pytest.mark.parametrize(
     "change",
     [
-        {
-            "where": {"eq": ["locked", False]}
-        },  # no access term on the key or an indexed field
-        {
-            "where": {"or": [WEEK, {"eq": ["id", "e1"]}]}
-        },  # a term in only one branch is not enough
-        {"where": {"gt": ["week", "w0"]}},  # a range alone does not qualify
+        {"where": {"eq": ["locked", False]}},
+        {"where": {"or": [WEEK, {"eq": ["id", "e1"]}]}},
+        {"where": {"gt": ["week", "w0"]}},
         {"where": {"eq": ["nope", 1]}},
         {"where": {"like": ["week", "w%"]}},
         {"limit": 0},
@@ -78,12 +72,10 @@ def test_profile_one_has_no_selectors() -> None:
         {"expect": {"min": 3, "max": 1}},
         {"expect": {"min": -1}},
         {"expect": {}},
-        {"values": {"id": "x"}},  # the key is not assignable
+        {"values": {"id": "x"}},
         {"values": {"other": 1}},
         {"id": "bad id"},
-        {
-            "where": {"eq": ["week", {"input": "w"}]}
-        },  # values arrive resolved, not as inputs
+        {"where": {"eq": ["week", {"input": "w"}]}},
     ],
 )
 def test_malformed_selectors_are_refused_whole(change: dict[str, Any]) -> None:
@@ -121,7 +113,11 @@ def test_the_executor_declares_what_it_guarantees(tmp_path: Any) -> None:
         "operations": [],
     }
     capabilities = AppWorkerPostgres(
-        tmp_path, PreparedCommand("0" * 64, value), tmp_path, tmp_path
+        tmp_path,
+        PreparedCommand("0" * 64, value),
+        tmp_path,
+        tmp_path,
+        allow_ungated_network=True,
     ).executor_capabilities()
     assert capabilities["protocol"] == "umf.actions.tx/2"
     assert (capabilities["isolation"], capabilities["supports_step"]) == (
@@ -148,7 +144,11 @@ def test_a_profile_1_executor_declares_no_tx2_guarantees(tmp_path: Any) -> None:
         "operations": [],
     }
     capabilities = AppWorkerPostgres(
-        tmp_path, PreparedCommand("0" * 64, value), tmp_path, tmp_path
+        tmp_path,
+        PreparedCommand("0" * 64, value),
+        tmp_path,
+        tmp_path,
+        allow_ungated_network=True,
     ).executor_capabilities()
     assert capabilities == {
         "protocol": None,

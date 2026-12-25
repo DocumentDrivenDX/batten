@@ -33,11 +33,11 @@ jobs:
           bun-version: 1.4.5
       - run: uv sync --frozen --all-packages --python 3.11
       - run: bun install --frozen-lockfile
-      - name: Check out the UMF 0.10.21 source for the generated Access executor
+      - name: Check out the UMF 0.10.24 source for the generated Access executor
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: DocumentDrivenDX/umf
-          ref: 34ce420ba3b3da32dde026578eeb794c25a7f478
+          ref: 8d71759f3148075f436ba7f70ac97e2c019ea4f1
           path: .cache/quality-umf
           persist-credentials: false
       - name: Check out the qualified Lintel source
@@ -54,6 +54,9 @@ jobs:
           uv pip install --python .venv/bin/python .cache/generated-wheels/*.whl
       - name: Boundaries, lint, types and unit tests
         run: uv run --no-sync python scripts/check.py
+      # ADR-024
+      - name: Install the databricks-apps profile on Python 3.11 and run the start check
+        run: uv run --no-sync python scripts/apps_profile.py
       # CONTRACT-040
       - name: Pinned executables under Linux namespaces
         run: |
@@ -179,6 +182,18 @@ jobs:
       - name: Integration tests
         if: matrix.integration && steps.classify.outputs.skip-native != 'true'
         run: uv run pytest ${{ matrix.integration }} -m integration --require-lintel
+      - name: Prepared installs with the released umf-migration-runtime wheel
+        if: matrix.shard == 'hosted' && steps.classify.outputs.skip-native != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BATTEN_UMF_RUNTIME: wheel
+        run: |
+          mkdir -p .cache/umf-runtime
+          gh release download umf-v0.10.24 --repo DocumentDrivenDX/umf --dir .cache/umf-runtime \
+            --pattern 'umf_migration_runtime-0.10.24-*.whl' --pattern SHA256SUMS
+          (cd .cache/umf-runtime && grep ' umf_migration_runtime-0.10.24-' SHA256SUMS | sha256sum -c -)
+          uv pip install --no-deps .cache/umf-runtime/umf_migration_runtime-0.10.24-*.whl
+          uv run --no-sync pytest tests/hosted/test_tables_install.py -m integration
       - name: Truss graph integration tests
         if: matrix.shard == 'graph-browser-wheels' && steps.classify.outputs.skip-native != 'true'
         run: uv run pytest tests/graph -m integration

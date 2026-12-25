@@ -1,5 +1,3 @@
-"""Prepared local installation (`batten tables-install`) pins its inputs."""
-
 from __future__ import annotations
 
 from hashlib import sha256

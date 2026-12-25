@@ -20,7 +20,7 @@ Required telemetry, assertions and behavioral coverage are admission/upgrade
 obligations (PRD FR-23/27/29/42). Shared hosting targets hundreds of applications
 with scoped resources, fairness and attribution (FR-43); platform-ontology discovery and service bindings
 retain explicit contracts and current grants (FR-44). These requirements preserve
-module ownership, local Python/TypeScript hooks and the decreasing test budget.
+module ownership, local Python hooks, local Python/TypeScript controls and the decreasing test budget.
 Capacity and upgrade-safety claims require measured cohort/workload evidence.
 
 ## Active Concerns
@@ -43,7 +43,7 @@ decisions. Selection sources distinguish rulings from proposed defaults.
 | browser-client | project-local; assumption/default, ADR-001 | ui | Screens and views need a browser bridge, not Python host objects. | Browser-compatible JavaScript; TypeScript/Bun build tools outside runtime; no shell imports; Chromium/Playwright qualification. |
 | typed-file-configuration | project-local; operator-override, ADR-006 | all | Files are authoritative; no new environment variables. | Immutable typed settings, explicit layers, injected identity/services, redacted diagnostics. |
 | cleanroom-public-artifacts | project-local; operator-override | all | Batten is independently implemented and openly distributable. | MIT OR Apache-2.0, copyright Synaptiq; no private source/history, client identities, credentials, or operational data. |
-| ux-builder-integration | project-local; operator-override | ui, cli | Owner requires ux-builder integration without duplicating its design system. | Public semantic controls/slots and blueprint/component/theme/audit surfaces; local Python/TypeScript without added packages; exceptional platform dependencies; per-renderer evidence. |
+| ux-builder-integration | project-local; operator-override | ui, cli | Owner requires ux-builder integration without duplicating its design system. | Public semantic controls/slots and blueprint/component/theme/audit surfaces; local Python on the host and TypeScript in the browser (SD-037), without added packages; exceptional platform dependencies; per-renderer evidence. |
 | attributed-cqrs-and-otel | project-local; operator-override | all | Every interaction needs user attribution, audit and OpenTelemetry (OTel) coverage. | Command Query Responsibility Segregation (CQRS) by default; trusted causal context, native attribution where supported, durable audit independent of sampling, explicit gaps and redacted export. |
 | upstream-saga-semantics | project-local; operator-override | api, data | UMF owns saga meaning. | Exact declared executor pairing; preserve uncertainty; no Batten saga compiler or orchestrator selected. |
 

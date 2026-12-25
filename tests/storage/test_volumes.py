@@ -1,5 +1,3 @@
-"""What only the Volumes adapter does: profile, native faults, journal, credentials."""
-
 from __future__ import annotations
 
 import asyncio
@@ -25,8 +23,6 @@ from conftest import ASSUMED, ROOT, Clock, Grant
 
 
 class Person(Grant):
-    """A grant that also says who is acting."""
-
     def __init__(self, subject: str = "sam", kind: str = "person") -> None:
         super().__init__()
         self.subject, self.kind = subject, kind
@@ -56,8 +52,6 @@ def puts(fake: FakeFilesApi) -> int:
 
 
 class Refusing:
-    """A `FilesApi` that answers some methods with a refusal, as a credential without rights."""
-
     def __init__(
         self, inner: FakeFilesApi, status: int, methods: frozenset[str] | None = None
     ) -> None:
@@ -227,13 +221,13 @@ async def test_a_lost_response_after_commit_is_unknown_and_never_retried(
     provider = make(fake, limits)
     await provider.prepare()
     store = provider.bind(Grant())
-    await store.write("warm", b"x")  # makes the parent directory
+    await store.write("warm", b"x")
     before = puts(fake)
     fake.switches.drop_response_after_commit = 1
     with pytest.raises(StorageError) as lost:
         await store.write("k", b"body")
     assert (lost.value.code, lost.value.effect) == ("timeout", "unknown")
-    assert puts(fake) - before == 1  # exactly one object PUT: no retry
+    assert puts(fake) - before == 1
     assert (await store.stat("k")).size_bytes == 4
     await provider.aclose()
 
@@ -338,7 +332,7 @@ async def test_an_operator_sweep_aborts_what_a_crash_orphaned(limits: Limits) ->
     await store.write_part(old.upload, 1, b"x")
     clock.now += limits.upload_ttl_seconds - 10
     await store.begin_upload("young")
-    await first.aclose()  # a crash: two native uploads, no process left to abort them
+    await first.aclose()
     assert len(fake.uploads) == 2
     clock.now += 20
     dry = sweep(fake, ROOT, clock(), dry_run=True)

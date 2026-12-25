@@ -1,6 +1,3 @@
-"""A Databricks job gets its approved settings as task parameters: serverless compute sets no
-environment variables."""
-
 from __future__ import annotations
 
 import asyncio
@@ -17,20 +14,18 @@ from batten.hosting.databricks._job_settings import NAMES, apply, for_definition
 from batten.lakebase import LakebaseError, LakebasePin
 from test_databricks_jobs_deployment import JOBS, SP, SP_ID, build, cohort, identities
 
-__all__ = ["cohort"]  # the fixture pins the installed versions here too
+__all__ = ["cohort"]
 APPROVED = "BATTEN_ENVIRONMENT_SHA256"
 
 
 @pytest.fixture(autouse=True)
 def environ(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
-    """A process environment with nothing set, as on serverless compute."""
     found: dict[str, str] = {}
     monkeypatch.setattr(_job_settings.os, "environ", found)
     return found
 
 
 def settings(environ: dict[str, str]) -> dict[str, str]:
-    """Without what pytest adds of its own."""
     return {name: value for name, value in environ.items() if name in NAMES}
 
 
@@ -115,7 +110,6 @@ def test_the_compute_and_the_job_must_agree(environ: dict[str, str]) -> None:
 async def test_a_command_runs_where_an_event_loop_is_already_running(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """As in a Databricks wheel task."""
 
     async def nothing() -> int:
         return 3

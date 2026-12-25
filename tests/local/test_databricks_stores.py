@@ -1,7 +1,3 @@
-"""The stores binding and the ledger rules of the deployed Databricks host, with fakes only.
-
-Nothing here ran against a Databricks workspace; the PostgreSQL cases are in `tests/stores`."""
-
 from __future__ import annotations
 
 import base64
@@ -20,7 +16,7 @@ from batten.hosting.databricks._capabilities import (
     model_binding,
     with_ledger,
 )
-from batten.hosting.databricks._deployment import installed_cohort
+from batten.hosting.databricks._deployment import locked
 from batten.hosting.databricks._stores import components_of, ledger_key, needs_key
 from batten.hosting.databricks._stores_binding import StoresPlan
 from batten.model import AliasBinding, Budget, Reply, Request
@@ -48,7 +44,7 @@ STORES = {
 
 @pytest.fixture(autouse=True)
 def cohort(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(_deployment, "version", lambda _name: "0.1.0")
+    monkeypatch.setattr(_deployment, "installed", _deployment.locked)
 
 
 QUEUE = {
@@ -76,9 +72,8 @@ def family() -> StoreFamily:
     return StoreFamily(source, "example.app")
 
 
-def test_the_cohort_names_the_connection_pool() -> None:
-    names = installed_cohort.__code__.co_consts
-    assert any("psycopg-pool" in item for item in names if isinstance(item, tuple))
+def test_the_cohort_locks_the_connection_pool() -> None:
+    assert "psycopg-pool" in locked().distributions
 
 
 def test_a_composed_release_admits_the_stores_binding(tmp_path: Path) -> None:
@@ -154,7 +149,7 @@ def test_the_ledger_comes_from_the_family_or_the_operator_never_both_or_neither(
     keys = LedgerKeys(b"k" * 32)
     built = with_ledger(DatabricksBindings(hooks=operator.hooks), family(), keys)
     assert built is not None
-    check_bindings(declaring, built)  # the host's own ledger is the one declared ledger
+    check_bindings(declaring, built)
     plain_dir = tmp_path / "plain"
     plain_dir.mkdir()
     plain = deploy(plain_dir)
@@ -173,7 +168,7 @@ def test_a_release_with_no_hooks_starts_without_operator_code(tmp_path: Path) ->
     hooked_dir = tmp_path / "hooked"
     hooked_dir.mkdir()
     hooked = deploy(hooked_dir, declared())
-    assert effective_bindings(hooked, None) is None  # hooks need operator code
+    assert effective_bindings(hooked, None) is None
 
 
 def test_with_ledger_builds_the_postgres_store_only_when_none_was_given() -> None:
@@ -289,7 +284,7 @@ def test_vector_and_services_are_built_only_from_the_declared_components(
     assert built is not None and isinstance(built.backend, PostgresVectorStore)
     config = _services(full, given, family())
     assert config is not None and isinstance(config.store, PostgresBindingStore)
-    assert _services(full, DatabricksBindings(), family()) is None  # no catalog
+    assert _services(full, DatabricksBindings(), family()) is None
 
 
 def test_the_catalog_file_is_pinned_by_its_sha256(tmp_path: Path) -> None:
@@ -302,7 +297,7 @@ def test_the_catalog_file_is_pinned_by_its_sha256(tmp_path: Path) -> None:
     path.write_text('{"applications": []}')
     pin = hashlib.sha256(path.read_bytes()).hexdigest()
     assert load_catalog(path, pin).applications == ()
-    path.write_text('{"applications": [ ]}')  # one byte differs
+    path.write_text('{"applications": [ ]}')
     with pytest.raises(ServicesError, match="artifact_invalid"):
         load_catalog(path, pin)
 
@@ -369,7 +364,7 @@ async def test_the_host_builds_the_messaging_store_from_the_family(
         built = await _messaging(deployment, mine, opened)
         assert built is not None and isinstance(built.store, PostgresMessageStore)
         assert built.reason_codes == {"bad-input"}
-        assert await _messaging(deployment, mine, opened) is not None  # idempotent
+        assert await _messaging(deployment, mine, opened) is not None
 
 
 def test_several_warehouses_need_the_settings_store(tmp_path: Path) -> None:

@@ -1,5 +1,3 @@
-"""Server-sent events for a viewer's own session: the browser's way to subscribe."""
-
 from __future__ import annotations
 
 import json
@@ -27,7 +25,6 @@ Audit = Callable[[Actor, str, str], Awaitable[None]]
 
 
 def audit_to(observations: Observations) -> Audit:
-    """Write `realtime:subscribe:<channel>` frames to the host's observation log."""
 
     async def audit(actor: Actor, channel: str, outcome: str) -> None:
         operation, invocation = (
@@ -75,7 +72,6 @@ Admitted = Callable[[Actor], Awaitable[bool]]
 
 
 async def _standing(admitted: Admitted | None, actor: Actor) -> bool:
-    """Whether the host still admits the viewer; a question that raises admits nobody."""
     try:
         return admitted is None or await admitted(actor)
     except Exception as error:
@@ -86,7 +82,6 @@ async def _standing(admitted: Admitted | None, actor: Actor) -> bool:
 def _resolve(
     resolve: Callable[[Request], Actor | None], request: Request
 ) -> Actor | None:
-    """Who the viewer is; a `resolve` that raises admits nobody."""
     try:
         return resolve(request)
     except Exception as error:
@@ -100,7 +95,6 @@ async def _still(
     request: Request,
     actor: Actor,
 ) -> bool:
-    """The recheck: the same viewer, still admitted. A `resolve` that raises admits nobody."""
     if _resolve(resolve, request) != actor:
         return False
     return await _standing(admitted, actor)
@@ -125,13 +119,6 @@ def events_route(
     *,
     admitted: Admitted | None = None,
 ) -> BaseRoute:
-    """`GET <path>` streams a channel to the viewer `resolve(request)` identifies.
-
-    `resolve` and the channel's access are asked again every `keepalive` seconds, so a viewer
-    the host no longer admits, or whose grant was revoked, stops receiving within one interval.
-    A `resolve` that raises admits nobody. `admitted`, when given, is asked as well, when
-    the stream opens and at each recheck, before the channel's access: a host whose `resolve`
-    returns the actor stored when the request began learns from it that the person has gone."""
 
     async def events(request: Request) -> Response:
         actor = _resolve(resolve, request)

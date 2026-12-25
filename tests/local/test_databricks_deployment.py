@@ -1,5 +1,3 @@
-"""The hosted adapter pins separate assets and resolves only bound users."""
-
 from __future__ import annotations
 
 import json
@@ -14,14 +12,12 @@ from batten.hosting.databricks.identity import DatabricksIdentities
 from prepare_databricks_app import prepare
 from starlette.requests import Request
 
-# The worker decides who may call it; an action that declares nothing is refused.
 POLICY = {"kind": "policy", "profile": "p", "resources": []}
 
 
 @pytest.fixture
 def release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, str]:
-    # The unit suite imports the optional host from source without its wheel metadata.
-    monkeypatch.setattr(_deployment, "version", lambda _name: "0.1.0")
+    monkeypatch.setattr(_deployment, "installed", _deployment.locked)
     monkeypatch.setattr(
         prepare_databricks_app,
         "compile_install_statements",
@@ -80,7 +76,9 @@ def release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, str]
             "roles": [{"role": "member", "principals": ["user:person@example.org"]}],
         })
     )
-    return archive, prepare(archive, directory, identities, "postgres:example/app")
+    return archive, prepare(
+        archive, directory, identities, "postgres:example/app", source=directory
+    )
 
 
 def test_deployment_uses_separate_worker_and_rejects_bad_pins(

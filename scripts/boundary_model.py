@@ -80,10 +80,19 @@ ROOTS = {
         "umf_postgres",
         "umf_postgres.hosted",
         "messaging",
+        "nodehook",
         "postgres",
         "postgres.messaging",
     ),
+    "hosting.invited": (
+        "contracts",
+        "capabilities",
+        "entitlements",
+        "invitations",
+        "runtime",
+    ),
     "hosting.databricks": (
+        "hosting.invited",
         "contracts",
         "entitlements",
         "asgi",
@@ -123,6 +132,8 @@ ROOTS = {
         "postgres.settings",
         "postgres.audit",
         "postgres.identity",
+        "postgres.invitations",
+        "invitations",
         "postgres.model",
         "postgres.transfers",
         "postgres.messaging",
@@ -170,10 +181,24 @@ ROOTS = {
         "nodehook",
         "lintel",
         "tether",
+        "hosting.invited",
+        "invitations",
+        "postgres",
+        "postgres.audit",
+        "postgres.identity",
+        "postgres.invitations",
     ),
     "app.approval": ("contracts", "runtime", "tables", "asgi", "hosting.local"),
     "app.embedded": ("hosting.databricks",),
-    "mcp": ("contracts",),
+    "app.studio": (
+        "contracts",
+        "capabilities",
+        "tables",
+        "asgi",
+        "hosting.local",
+        "hosting.databricks",
+    ),
+    "mcp": ("contracts", "agent", "model"),
     "presence": ("contracts",),
     "secrets": (),
     "ontology": ("contracts",),
@@ -283,6 +308,7 @@ VENDORS = {
         "opentelemetry",
     },
     "hosting.databricks": {"uvicorn", "starlette", "psycopg", "tether", "databricks"},
+    "hosting.invited": {"starlette"},
     "hosting.local": {
         "opentelemetry",
         "grpc",
@@ -295,7 +321,8 @@ VENDORS = {
         "tether",
     },
     "app.embedded": {"starlette"},
-    "mcp": {"mcp"},
+    "app.studio": {"starlette", "umf"},
+    "mcp": {"mcp", "mcp_types", "starlette"},
     "presence": {"webauthn", "starlette"},
     "realtime.sse": {"starlette"},
 }
@@ -327,6 +354,8 @@ def owner(name: str) -> str:
         return "app.approval"
     if name == "examples.embedded-host.app":
         return "app.embedded"
+    if name.startswith(("examples.studio-records.", "studio_records.")):
+        return "app.studio"
     if not name.startswith("batten."):
         if name.startswith(("scripts.", "tests.", "docs.helix.site.", "skills.")):
             return "tools"

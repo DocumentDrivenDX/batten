@@ -1,11 +1,3 @@
-"""What each model alias has spent, on PostgreSQL: one budget for every instance of a host,
-kept across restarts.
-
-A reservation adds up the window and inserts its estimate under one lock for the alias, in
-database time, so two instances cannot both take the last of a budget. A row holds a scope, an
-alias, a time and a number of tokens: never a person, a prompt or an answer. Rows older than the
-alias's window go when the next call reserves."""
-
 from __future__ import annotations
 
 import uuid
@@ -69,9 +61,6 @@ __all__ = ["COMPONENT", "PostgresSpend"]
 
 
 class PostgresSpend:
-    """`batten.model.SpendStore` over the family's connection source, for one scope. `clock`
-    replaces the database's time in tests."""
-
     durable: ClassVar[bool] = True
 
     def __init__(

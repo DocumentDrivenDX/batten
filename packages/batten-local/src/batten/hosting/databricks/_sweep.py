@@ -1,13 +1,4 @@
-"""Operator cleanup of uploads a crash or an expired token left open in a volume.
-
-    uv run python -m batten.hosting.databricks._sweep --host https://<workspace> \\
-        --token-file <file> --root /Volumes/<catalog>/<schema>/<volume>/<dir>            # report only
-    ... --apply                                                      # abort and forget
-
-The application never does this: background jobs and staging cleanup have no signed-in person
-and so no credential under the default per-person mode. Run it as a principal that may abort the
-sessions in question (the person who started one, or a workspace administrator). A record the
-credential cannot abort is kept and reported by journal name; nothing is reported by object key."""
+"""Operator cleanup of uploads a crash or an expired token left open in a volume."""
 
 from __future__ import annotations
 

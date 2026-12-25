@@ -1,5 +1,3 @@
-"""Read-only protocols for immutable generated connection route values."""
-
 from __future__ import annotations
 
 from collections.abc import Mapping

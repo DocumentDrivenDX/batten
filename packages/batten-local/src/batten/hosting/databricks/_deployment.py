@@ -1,12 +1,8 @@
-"""Admit an immutable app release and separately approved standalone bindings."""
-
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +13,7 @@ from batten.jobs import JobsError, JobSpec, ScheduleSpec, parse_jobs, parse_sche
 from batten.runtime import job_limit
 from batten.umf_postgres.local.prepared import PreparedCommand
 
+from . import _declared, _lock, _stores_binding
 from ._admission import check_admission
 from ._channels import PROFILE as PROFILE
 from ._channels import declared_settings
@@ -31,6 +28,7 @@ from ._documents import (
     principals,
 )
 from ._group_names import GroupNames, group_names
+from ._invited import InvitationsPlan, invitations_plan
 from ._relational import DataBinding, binding_settings, data_binding
 from ._release import MAX_ARCHIVE as MAX_ARCHIVE
 from ._release import read_release
@@ -50,9 +48,6 @@ JOBS_REQUIREMENTS = {
     "schedules": "batten.jobs.schedules",
 }
 CAPABILITIES_MODULE = {"id": "batten.databricks.capabilities", "version": "0.1.0"}
-# Declared settings a deployed host can admit: those with a Databricks provider, host-independent
-# ones, those backed by the store schema, and those an operator binds (graph data, `_graph.py`).
-# Others are refused here.
 CAPABILITY_REQUIREMENTS = {
     "secrets": "batten.secrets",
     "connections": "batten.network.egress",
@@ -71,10 +66,10 @@ CAPABILITY_REQUIREMENTS = {
     "browser": "batten.browser",
     "people": "batten.identity",
     "batch_tables": "batten.tables.batch",
+    "invitations": "batten.invitations",
 }
 REQUIREMENTS = {**JOBS_REQUIREMENTS, **CAPABILITY_REQUIREMENTS}
 HOST_TIMEOUT_SECONDS = 30.0
-# Who owns the HTTP app (CONTRACT-004): Batten, or an application that embeds the host.
 STANDALONE, EMBEDDED = "standalone", "embedded"
 RENDERER = {STANDALONE: ("app.js", "app.css"), EMBEDDED: ()}
 
@@ -107,37 +102,42 @@ def descriptor(root: Path, kind: str) -> tuple[bytes, dict[str, Any]]:
     return raw, ext
 
 
-def installed_cohort(lakebase: bool = False, tables: bool = False) -> dict[str, str]:
-    """The pinned set of installed packages; a Lakebase deployment adds the SDK that mints
-    its database credential, and one that serves UMF tables adds UMF's table access."""
-    packages = (
-        "novirhyza-batten",
-        "novirhyza-batten-local",
-        "novirhyza-batten-storage",
-        "psycopg",
-        "psycopg-pool",
-        "pgserver-pg18",
-        "starlette",
-        "uvicorn",
-        "opentelemetry-sdk",
-    )
-    extra = (*(("databricks-sdk",) if lakebase else ()), *(("umf-access",) * tables))
-    installed = {name: version(name) for name in (*packages, *extra)}
-    return pin(
-        "batten.databricks.apps/0.1.0", json.dumps(installed, sort_keys=True).encode()
-    )
+LOCK = "databricks-apps"
+installed = _lock.installed
 
 
-def check_cohort(cohort: object, data: DataBinding) -> None:
-    if cohort != installed_cohort(data.pin is not None, data.tables):
+def installed_cohort() -> dict[str, str]:
+    return pin(f"batten.lock/{LOCK}", _lock.read(LOCK))
+
+
+def locked() -> _lock.Installed:
+    return _lock.exact(_lock.load(LOCK))
+
+
+def check_cohort(cohort: object) -> None:
+    if cohort != installed_cohort():
         raise ValueError("unsupported Databricks host profile")
+
+
+def check_installed(
+    wheels: tuple[_declared.Wheel, ...], install: _declared.Install | None = None
+) -> None:
+    found = [
+        *_declared.install_problems(install),
+        *_lock.differences(_lock.load(LOCK), installed(), wheels),
+    ]
+    if found:
+        raise ValueError(
+            f"dependency_unapproved: installed distributions differ from the {LOCK} lock: "
+            + ", ".join(found)
+        )
 
 
 def app_data(
     host: dict[str, Any], consumer: dict[str, str], env: dict[str, Any]
 ) -> tuple[str, DataBinding]:
-    """The `app-data` binding: its resource and provider, which must be exactly what the
-    environment and the pinned cohort approve."""
+    if not isinstance(host["bindings"], list) or not host["bindings"]:
+        raise ValueError("exactly the declared bindings required")
     binding = object_fields(
         host["bindings"][0],
         "consumer requirement provider placement ownership resource settings",
@@ -162,16 +162,12 @@ def app_data(
         or env["publish"] != {"publishers": [], "approvers": [], "approval": "none"}
     ):
         raise ValueError("unsupported PostgreSQL binding or environment policy")
-    check_cohort(host["cohort"], data)
+    check_cohort(host["cohort"])
     return resource, data
 
 
 @dataclass(frozen=True)
 class Deployment:
-    """An admitted deployment. `command`, `worker` and `ddl` belong to a prepared worker; a
-    deployment that serves installed UMF tables has none. With `own_operations` the
-    application's own code answers the operations (`DatabricksBindings.execution`)."""
-
     artifact: ArtifactRef
     command: PreparedCommand | None
     operation_names: tuple[str, ...]
@@ -189,25 +185,26 @@ class Deployment:
     stores: StoresPlan | None = None
     data: DataBinding = field(default_factory=DataBinding)
     group_roles: Mapping[str, frozenset[str]] = field(default_factory=dict)
-    admitting: frozenset[str] = frozenset()  # of `group_roles`: their members may enter
+    admitting: frozenset[str] = frozenset()
     mode: str = STANDALONE
     operations: tuple[Operation, ...] = ()
     own_operations: bool = False
     entitlements: EntitlementSettings | None = None
-    group_names: GroupNames = None  # what the worker sees of a person's groups (SD-022)
+    group_names: GroupNames = None
+    invitations: InvitationsPlan | None = None
+    wheels: tuple[_declared.Wheel, ...] = ()
+    install: _declared.Install | None = None
 
     def __post_init__(self) -> None:
         for function in sorted(self.jobs.functions if self.jobs else ()):
-            self.job_seconds(function)  # refuses more than the operator allows
+            self.job_seconds(function)
 
     @property
     def composed(self) -> bool:
-        """Whether the host must build capabilities: hooks or declared capability settings."""
         return bool(self.hooks or set(self.settings) - set(JOBS_REQUIREMENTS))
 
     @property
     def job_config(self) -> HostConfig:
-        """The limits of the one-call host that a job process runs."""
         return HostConfig(
             self.artifact,
             self.operations,
@@ -217,8 +214,6 @@ class Deployment:
         )
 
     def job_seconds(self, function: str) -> float:
-        """How long one run of `function` may take. A run knows its function and not which
-        job started it, so the smallest `timeout_ms` among the function's jobs counts."""
         jobs = () if self.jobs is None else self.jobs.jobs
         declared = [j.timeout_ms for j in jobs if j.function == function]
         timeout_ms = min((ms for ms in declared if ms is not None), default=None)
@@ -227,14 +222,12 @@ class Deployment:
 
 @dataclass(frozen=True)
 class JobsPlan:
-    """Declared jobs and schedules, the Databricks binding that carries them, and who runs them."""
-
     jobs: tuple[JobSpec, ...]
     schedules: tuple[ScheduleSpec, ...]
     prefix: str
     run_as: str
     resource: str
-    max_seconds: int | None = None  # the operator's ceiling for one run
+    max_seconds: int | None = None
 
     @property
     def functions(self) -> frozenset[str]:
@@ -245,10 +238,6 @@ class JobsPlan:
 
 
 def job_requirements(requires: object) -> dict[str, dict[str, Any]]:
-    """The requirements after the relational one, by id; each settings object is kept as is.
-
-    Jobs and schedules also take a Databricks binding in the host document; the capability
-    requirements take none, because their operator bindings are code the operator runs."""
     if not isinstance(requires, list) or requires[:1] != [REQUIREMENT]:
         raise ValueError("unsupported application composition")
     extras: dict[str, dict[str, Any]] = {}
@@ -269,9 +258,6 @@ def job_requirements(requires: object) -> dict[str, dict[str, Any]]:
 
 
 def declared_hooks(value: object, operations: tuple[str, ...]) -> tuple[str, ...]:
-    """Hooks are named by operation only. The release never supplies code: the operator's
-    composition must supply exactly this set, so a hook cannot be added or dropped without a
-    new approved descriptor."""
     if not isinstance(value, list):
         raise ValueError("unsupported application composition")
     names = [
@@ -335,7 +321,13 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
     )
     app_raw, app = descriptor(directory, "application")
     host_raw, host = descriptor(directory, "host")
-    object_fields(app, "kind id version sdk requires artifacts hooks", "application")
+    object_fields(
+        app,
+        "kind id version sdk requires artifacts hooks"
+        + (" wheels" if "wheels" in app else "")
+        + (" install" if "install" in app else ""),
+        "application",
+    )
     object_fields(
         host, "kind id version mode modules bindings identity limits cohort", "host"
     )
@@ -363,15 +355,16 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
     ):
         raise ValueError("unsupported Databricks host profile")
     count = 1 + len(jobs_extras)
+    resource, data = app_data(host, consumer, env)
     _declared_bindings(
         host["bindings"],
         count,
         composed
+        or data.shared
         or "groupRoles" in env
         or "groupNames" in env
         or host["mode"] == EMBEDDED,
     )
-    resource, data = app_data(host, consumer, env)
     if "batch_tables" in extras and not data.tables:
         raise ValueError("batch_tables needs a deployment that serves UMF tables")
     renderer = {
@@ -404,6 +397,10 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
     settings = declared_settings(extras, release.command, stores)
     if admitting:
         check_admission(stores, release.command is not None or data.tables)
+    _stores_binding.check_shared_stores(data.shared, stores)
+    invited = invitations_plan(
+        settings, env["access"], release, stores, data.per_person, plan is not None
+    )
     return Deployment(
         release.artifact,
         release.command,
@@ -428,6 +425,9 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
         release.own_operations,
         release.entitlements,
         group_names(env),
+        invited,
+        _declared.declared_wheels(app.get("wheels")),
+        _declared.declared_install(app.get("install"), directory),
     )
 
 
@@ -472,7 +472,6 @@ def _jobs_plan(
 
 
 def _check_functions(plan: JobsPlan | None, allowed: frozenset[str] | None) -> None:
-    """A release with operations of its own says which of them may run as a job."""
     if plan is None or allowed is None:
         return
     refused = sorted(plan.functions - allowed)
@@ -483,8 +482,6 @@ def _check_functions(plan: JobsPlan | None, allowed: frozenset[str] | None) -> N
 
 
 def _declared_bindings(bindings: object, count: int, stores: bool) -> None:
-    """The app-data binding, one per jobs requirement, and one more where a stores binding
-    has a use: in a composed release, an embedded host, or where groups have roles."""
     allowed = {count, *([count + 1] if stores else [])}
     if not isinstance(bindings, list) or len(bindings) not in allowed:
         raise ValueError("exactly the declared bindings required")

@@ -1,14 +1,14 @@
-"""The execution a deployed host runs: the worker alone, or behind hooks and capabilities."""
-
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import asynccontextmanager
 
 from batten.capabilities import HostCapabilities
 from batten.capabilities.compose import LateGate
 from batten.contracts import Execution, Observations
 from batten.governed import Credentials
 from batten.postgres import StoreFamily
+from batten.storage import StorageProvider
 from batten.umf_postgres.local.app_worker import AppWorkerPostgres
 
 from ._capabilities import (
@@ -17,6 +17,7 @@ from ._capabilities import (
     compose_capabilities,
 )
 from ._deployment import Deployment
+from ._invited import LateHost, Served
 
 
 def bind_staging(
@@ -24,7 +25,6 @@ def bind_staging(
     stage_status: Callable[[str], Awaitable[str]] | None,
     operator: MessagingOperator | None,
 ) -> None:
-    """Emitted messages need their stage grant and the operator's message bounds."""
     if isinstance(provider, AppWorkerPostgres):
         provider.stage_gate = stage_status
         if operator is not None:
@@ -38,17 +38,15 @@ async def hosted_composition(
     capture: Observations,
     provider: Execution,
     family: StoreFamily | None = None,
-) -> tuple[Execution, LateGate, HostCapabilities | None]:
-    """The execution to give the host, the gate to bind to that host once it exists, and the
-    capabilities. A deployment that declares neither hooks nor capabilities gets the provider
-    itself and None."""
-    gate = LateGate()
+    served: Served | None = None,
+) -> tuple[Execution, LateHost, HostCapabilities | None]:
+    gate = LateHost()
     if not deployment.composed:
         return provider, gate, None
     if bindings is None:
         raise ValueError("deployment declares hooks or capabilities; bindings required")
     built = await compose_capabilities(
-        deployment, bindings, credentials, capture, provider, gate, family
+        deployment, bindings, credentials, capture, provider, gate, family, served
     )
     bind_staging(
         provider, built.capabilities.permissions.stage_status, bindings.messaging
@@ -64,8 +62,24 @@ async def hosted_execution(
     provider: Execution,
     family: StoreFamily | None = None,
 ) -> tuple[Execution, LateGate]:
-    """`hosted_composition` for a host that needs no capabilities outside its hooks."""
     execution, gate, _ = await hosted_composition(
         deployment, bindings, credentials, capture, provider, family
     )
     return execution, gate
+
+
+@asynccontextmanager
+async def storage_lifecycle(
+    bindings: DatabricksBindings | None,
+) -> AsyncGenerator[None, None]:
+    binding = None if bindings is None else bindings.storage
+    providers = [] if binding is None else list(binding.resources.values())
+    opened: list[StorageProvider] = []
+    try:
+        for provider in providers:
+            await provider.prepare()
+            opened.append(provider)
+        yield
+    finally:
+        for provider in reversed(opened):
+            await provider.aclose()

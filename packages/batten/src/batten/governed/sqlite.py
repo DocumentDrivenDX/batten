@@ -1,10 +1,3 @@
-"""A local catalog in one SQLite file whose grants stand in for the platform's.
-
-A person's credential is the key into `grants`, which an operator fills in the way a
-platform administrator grants access. It exists so an application can be built and tested
-without a workspace; it is not Unity Catalog.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -36,8 +29,6 @@ def _local(table: str) -> str:
 
 
 class _Reads:
-    """Lets a statement read its own sources and nothing else, as SQLite resolves names."""
-
     def __init__(self, operation: NamedRead) -> None:
         self._tables = {s.table.replace(".", "__").lower() for s in operation.sources}
         self.refused = False
@@ -58,8 +49,6 @@ class _Reads:
 
 
 class SqliteCatalog:
-    """`grants` maps a credential to `{ "catalog.schema.table": "read" | "write" }`."""
-
     def __init__(self, path: Path, grants: Mapping[str, Mapping[str, str]]) -> None:
         self._path, self._grants = path, {k: dict(v) for k, v in grants.items()}
 
@@ -123,14 +112,12 @@ class SqliteCatalog:
         return await asyncio.to_thread(self._run, operation)
 
     async def grants(self, credential: str, tables: tuple[str, ...]) -> TableGrants:
-        """Every table's level; this catalog's own grants are the whole answer."""
         held = self._grants.get(credential, {})
         return TableGrants(
             "sqlite", datetime.now(UTC), {t: held.get(t, "none") for t in tables}
         )
 
     def create_table(self, table: str, ddl_columns: str) -> None:
-        """Operator setup: create `catalog.schema.table` with `ddl_columns` if missing."""
         with closing(sqlite3.connect(self._path)) as db:
             db.execute(f"CREATE TABLE IF NOT EXISTS {_local(table)} ({ddl_columns})")
             db.commit()

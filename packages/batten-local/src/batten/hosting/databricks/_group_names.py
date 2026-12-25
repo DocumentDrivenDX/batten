@@ -1,11 +1,3 @@
-"""The groups a prepared worker sees for a person (SD-022 slice 1): `groupNames` in the approved
-environment, and the view of the people whose entries carry them.
-
-`user.groups` holds the SCIM id of every group the workspace's `Me` named, and the names the
-operator allows, in one sorted list without duplicates: the `name` of each listed group, or
-with `"workspace"` the display name of every group. A stored id matches on both hosts, and so
-does a name the release's rules use."""
-
 from __future__ import annotations
 
 import re
@@ -21,8 +13,6 @@ _ID = re.compile(r"[0-9]{1,32}")
 
 
 def group_names(env: Mapping[str, Any]) -> GroupNames:
-    """`groupNames` from the approved environment: absent, `"workspace"`, or a list of
-    `{group, name}` whose ids and names are each unique."""
     if "groupNames" not in env:
         return None
     listed = env["groupNames"]
@@ -49,8 +39,6 @@ def group_names(env: Mapping[str, Any]) -> GroupNames:
 
 
 def displays(listed: object) -> dict[str, str] | None:
-    """The SCIM `groups` of `Me` as `{id: display}`, or None when the list is not well formed
-    or longer than `MAX_GROUPS`. A display that is missing or not a string is an empty one."""
     if (
         not isinstance(listed, list)
         or len(listed) > MAX_GROUPS
@@ -66,8 +54,6 @@ def displays(listed: object) -> dict[str, str] | None:
 
 
 def _shown(display: str) -> bool:
-    """A display name the `workspace` form passes: printable, at most 256 bytes, not empty and
-    not all digits, so it can never equal an id."""
     return (
         display.isprintable()
         and 0 < len(display.encode()) <= 256
@@ -76,7 +62,6 @@ def _shown(display: str) -> bool:
 
 
 def worker_groups(names: GroupNames, groups: Mapping[str, str]) -> list[str]:
-    """What the worker sees as `user.groups` for a person in `groups` (`{id: display}`)."""
     if names is None:
         return []
     if names == WORKSPACE:
@@ -90,52 +75,61 @@ def worker_groups(names: GroupNames, groups: Mapping[str, str]) -> list[str]:
 def without_reads(
     people: Mapping[str, Mapping[str, Any]], names: GroupNames
 ) -> Mapping[str, Mapping[str, Any]]:
-    """The roster for a process that reads nobody's groups, such as a job: with `groupNames`,
-    every entry has an empty `groups`, as the batch actor does."""
     if names is None:
         return people
     return {s: {**e, "attributes": {"groups": []}} for s, e in people.items()}
 
 
-class _Guests(Protocol):
+class _Held(Protocol):
     def entry(self, subject: str) -> dict[str, Any] | None: ...
 
     def subjects(self) -> list[str]: ...
 
 
-class _Identities(Protocol):
-    """What `EffectivePeople` reads of `DatabricksPersonIdentities`."""
+class _Invited(Protocol):
+    @property
+    def held(self) -> _Held: ...
 
+
+class _Identities(Protocol):
     @property
     def people(self) -> Mapping[str, Mapping[str, object]]: ...
 
     @property
-    def guests(self) -> _Guests: ...
+    def guests(self) -> _Held: ...
+
+    @property
+    def invited(self) -> _Invited | None: ...
 
     def effective(self, subject: str, entry: Mapping[str, Any]) -> dict[str, Any]: ...
 
 
-class EffectivePeople(Mapping[str, dict[str, Any]]):
-    """A read-only view of the roster whose entries carry effective roles, and of the people a
-    group admitted. With `groupNames`, each entry also carries `attributes.groups`."""
+def _subjects(found: _Identities) -> list[str]:
+    invited = [] if found.invited is None else found.invited.held.subjects()
+    return [*found.people, *found.guests.subjects(), *invited]
 
+
+class EffectivePeople(Mapping[str, dict[str, Any]]):
     def __init__(self, identities: _Identities) -> None:
         self._identities = identities
 
     def __getitem__(self, subject: str) -> dict[str, Any]:
         found = self._identities
-        entry = found.people.get(subject) or found.guests.entry(subject)
+        invited = found.invited
+        entry = (
+            found.people.get(subject)
+            or found.guests.entry(subject)
+            or (invited.held.entry(subject) if invited is not None else None)
+        )
         if entry is None:
             raise KeyError(subject)
         return found.effective(subject, entry)
 
     def __iter__(self) -> Iterator[str]:
-        found = self._identities
-        return iter([*found.people, *found.guests.subjects()])
+        return iter(_subjects(self._identities))
 
     def __len__(self) -> int:
-        found = self._identities
-        return len(found.people) + len(found.guests.subjects())
+        return len(_subjects(self._identities))
 
 
 __all__ = [

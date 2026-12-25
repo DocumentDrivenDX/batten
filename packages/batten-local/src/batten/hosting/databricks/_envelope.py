@@ -1,5 +1,3 @@
-"""The JSON envelope of an operation request."""
-
 from __future__ import annotations
 
 from typing import cast
@@ -10,7 +8,6 @@ from starlette.requests import Request
 
 
 async def read_call(request: Request) -> OperationCall:
-    """The operation call in a signed-in person's request body; anything else raises."""
     actor = cast(Actor, request.state.actor)
     if (
         request.headers.get("content-type", "").split(";")[0].strip().lower()

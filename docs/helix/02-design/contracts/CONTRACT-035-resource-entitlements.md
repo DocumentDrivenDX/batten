@@ -141,7 +141,7 @@ batch actor; people never read it directly.
 | --- | --- | --- |
 | `id` | text | Row id |
 | `subject_kind` | `person` or `group` | Who |
-| `subject` | text | The person's subject, or a group id the host's identity provider reports |
+| `subject` | text | The person's subject (for a person only an invitation admits, their permanent id), or a group id the host's identity provider reports |
 | `action` | text | A declared action, or `*` |
 | `resource_kind` | text | A declared kind |
 | `resource_id` | text | An id, or `*` for every resource of the kind |
@@ -168,8 +168,12 @@ member, or an administrator excludes someone.
 decide(actor, action, kind, id) -> Decision(allowed, reason)
 ```
 
-1. **Subjects.** A set of typed pairs: `(person, <actor's subject>)`, plus `(group, <id>)` for
-   each group the host's identity provider reports for the actor:
+1. **Subjects.** A set of typed pairs: `(person, <the person's subject>)`, plus `(group, <id>)` for
+   each group the host's identity provider reports for the actor. The person's subject is the
+   actor's sign-in subject, except for a person only an invitation admits (SD-034 5.4): theirs is
+   their permanent id, `invited:<32 hex>`, the id `joined` is given. The local and Databricks
+   hosts both decide so. When the host cannot tell the permanent id the call is refused
+   (rule 5). Groups come from:
    - verified workspace groups on Databricks (`hosting/databricks/identity.py`, `effective`);
    - the roster's groups locally (`memberships`, or a fixture actor's `groups`). Roles are not groups.
 
@@ -368,7 +372,8 @@ operations invite people into a role on one resource. The resource is checked he
 `list` and `remove` ask it before anything is read or written. `revoke` must first read the
 invitation to learn its scope, then asks it before anything is written; an id that does not exist
 and one whose scope the caller may not invite to are both `invitation_unknown`, so the answer does
-not say which invitations exist. A batch actor is allowed, as everywhere in this contract.
+not say which invitations exist; the audit row keeps the real reason, `not_entitled` or `excluded`.
+A batch actor is allowed, as everywhere in this contract.
 
 Only the person themself creates an invitation: a batch actor, a service and a person actor with a
 delegation (an agent acting for them) are refused `permission_denied`, because an invitation lets
@@ -392,12 +397,13 @@ invitations: {
 
 - Every role and inviter is a role of the release, every scope is a declared `kinds[].id`, and
   `actions` includes `invite`. `check_release` in `batten.invitations` refuses anything else with
-  `invalid_declaration`. No host serves invitations yet; calling it at start is a requirement of
-  SD-034 slice 5a, the first host that binds `context.invitations`.
+  `invalid_declaration`. The Databricks host calls it at start and does not start on a refusal
+  (CONTRACT-001), as the local host does with its application's declaration; they are the only
+  hosts that bind `context.invitations`.
 - `joined` names a mutation with no `resource` that is not person-only. After a person joins, the
-  host runs it as the batch actor, with the person, role, scope and fields, and it writes the allow
-  row that admits them to the resource. That run belongs to the host's join route, which is not
-  built yet.
+  host runs it as the batch actor, with `person` (the permanent id), `role`, `scope_kind`,
+  `scope_id` and `fields`, and it writes the allow row, for the permanent id, that admits them to
+  the resource.
 - The operator allows invitations per deployment (`access.invitations`,
   `{"enabled": true, "maxLifetimeDays": 1..365, "maxUses": 1..10000}`, read by
   `parse_allowance`). Without it every call is refused `not_enabled`.

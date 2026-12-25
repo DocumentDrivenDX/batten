@@ -1,13 +1,3 @@
-"""Invitations and the people they admitted, on PostgreSQL, shared by every instance of one
-application. The tables are version 2 of the `identity` component (`batten.postgres.identity`).
-
-A join is decided by `batten.invitations.decide` inside one transaction that holds the
-application's join lock, so two joins never both take the last use and one user id never gets two
-permanent ids. That transaction is always READ COMMITTED, whatever the database's default: each
-statement after the lock then sees every join committed before it. Under a snapshot taken before
-the lock, as repeatable read takes it, the lock would protect nothing. The runtime role can insert rows and set a revocation or a removal once; it cannot
-delete a row or change anything else."""
-
 from __future__ import annotations
 
 import json
@@ -26,8 +16,8 @@ from batten.invitations import (
     decide,
     parse_token,
 )
-from batten.postgres import ConnectionSource
-from psycopg import AsyncCursor, errors, sql
+from batten.postgres import ConnectionSource, StoreUnavailable
+from psycopg import AsyncCursor, errors, pq, sql
 
 __all__ = ["PostgresInvitations"]
 
@@ -51,6 +41,7 @@ LISTED: LiteralString = (
     " WHERE application = %s AND scope_kind = %s AND scope_id = %s"
     " ORDER BY created_at, id"
 )
+INERROR = pq.TransactionStatus.INERROR
 READ_COMMITTED: LiteralString = "SET TRANSACTION ISOLATION LEVEL READ COMMITTED"
 LOCK: LiteralString = "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))"
 KNOWN: LiteralString = (
@@ -110,9 +101,6 @@ def _admission(row: Sequence[Any]) -> Admission:
 
 
 class PostgresInvitations:
-    """A `batten.invitations.Store` for one application. A database failure raises
-    `StoreUnavailable`; a refusal raises `InvitationError`."""
-
     def __init__(self, source: ConnectionSource, application: str) -> None:
         self._source, self._application = source, application
         schema = source.settings.schema
@@ -211,9 +199,14 @@ class PostgresInvitations:
                         a.removed_at,
                     ),
                 )
+            if join.recorded is not None:
+                with self._source.sharing(cur):
+                    await join.recorded(joined)
+                if cur.connection.info.transaction_status == INERROR:
+                    raise StoreUnavailable
             return joined
 
-        return await self._source.run(work)
+        return await self._source.run(work, retry=join.recorded is None)
 
     async def revoke(self, id: str, at: datetime) -> Invitation:
         async def work(cur: AsyncCursor[Any]) -> Invitation:

@@ -1,5 +1,3 @@
-"""Jobs on the Databricks host: admission, service identity and the job runner."""
-
 from __future__ import annotations
 
 import json
@@ -9,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 from zipfile import ZipFile
 
+import app_install
 import prepare_databricks_app
 import pytest
 from batten.contracts import Actor, OperationCall, OperationOutcome
@@ -25,7 +24,6 @@ from batten.hosting.databricks.identity import DatabricksIdentities, JobIdentity
 from batten.umf_postgres.hosted import DatabaseUnreachable
 from prepare_databricks_app import prepare
 
-# The worker decides who may call it; an action that declares nothing is refused.
 POLICY = {"kind": "policy", "profile": "p", "resources": []}
 
 SP = "service-principal:0a1b2c3d-1111-2222-3333-444455556666"
@@ -58,6 +56,10 @@ def identities(
     if services:
         roles.append({"role": "worker", "principals": services})
     return {"identityBindings": bindings, "roles": roles}
+
+
+def published(names: list[str]) -> list[str]:
+    return [f"{name}==0.1.0 --hash=sha256:{'0' * 64}" for name in sorted(names)]
 
 
 def build(
@@ -108,10 +110,13 @@ def build(
     if capabilities is not None:
         capabilities_file = tmp_path / "capabilities.json"
         capabilities_file.write_text(json.dumps(capabilities))
-    # This shared host fixture has a synthetic command and worker. SQL is
-    # exercised separately with a real prepared PostgreSQL model.
-    with patch.object(
-        prepare_databricks_app, "compile_install_statements", return_value=["SELECT 1"]
+    with (
+        patch.object(
+            prepare_databricks_app,
+            "compile_install_statements",
+            return_value=["SELECT 1"],
+        ),
+        patch.object(app_install, "published_wheels", published),
     ):
         approval = prepare(
             archive,
@@ -121,13 +126,14 @@ def build(
             jobs_file,
             capabilities_file,
             mode=mode,
+            source=tmp_path,
         )
     return archive, tmp_path, approval
 
 
 @pytest.fixture(autouse=True)
 def cohort(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(_deployment, "version", lambda _name: "0.1.0")
+    monkeypatch.setattr(_deployment, "installed", _deployment.locked)
 
 
 @pytest.fixture
@@ -207,7 +213,6 @@ async def test_the_service_principal_cannot_sign_in_over_http(
     assert http.resolve(Request({"type": "http", "headers": headers})) is None
     assert deployment.jobs is not None
     service = JobIdentity(deployment, deployment.jobs).actor()
-    # The one provider admits the batch actor for declared functions only, never as a person.
     assert service.kind == "batch"
     assert await http.check(service, "submit")
     assert not await http.check(service, "snapshot")
@@ -225,7 +230,7 @@ async def test_job_identity_admits_only_the_batch_principal_for_declared_functio
     assert not await identity.check(actor, "snapshot")
     person = Actor(USER, session="123@456")
     assert not await identity.check(person, "submit")
-    assert not await identity.check(Actor(SP, session=SP_ID), "submit")  # not batch
+    assert not await identity.check(Actor(SP, session=SP_ID), "submit")
 
 
 class Provider:
@@ -421,7 +426,6 @@ def test_job_command_runs_the_function_as_the_batch_identity_with_a_stable_key(
         "--run-key",
         "run-42",
     ]
-    # A succeeded job exits 0 and prints its one bounded summary line.
     assert job_command(argv) == 0
     assert json.loads(capsys.readouterr().out) == {
         "status": "succeeded",
@@ -430,21 +434,17 @@ def test_job_command_runs_the_function_as_the_batch_identity_with_a_stable_key(
     assert job_command(argv) == 0
     capsys.readouterr()
     (first, second) = provider.calls
-    # The job runs as the bound service principal, as a batch actor, never as a person.
     assert first.actor == Actor(SP, session=SP_ID, kind="batch")
     assert second.actor == first.actor
-    # Two runs of one request replay one receipt: the same invocation key both times.
     assert first.key == second.key
     assert first.key == invocation_key(
         request_from("submit", '{"n": 1}', "run-42", "", "")
     )
     assert len(first.key or "") == 32
-    # A failed job exits 1: `execute_job` returns 0 only for a succeeded outcome.
     provider.status = "failed"
     assert job_command(argv) == 1
     assert json.loads(capsys.readouterr().out)["status"] == "failed"
 
-    # A job whose worker cannot log in as it starts ran nothing: a refusal, not a failed run.
     async def rejected() -> None:
         raise DatabaseUnreachable("database_login_rejected")
 

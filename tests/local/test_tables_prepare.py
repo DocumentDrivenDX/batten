@@ -1,5 +1,3 @@
-"""`tables-prepare`, up to the database: what it refuses and what it leaves behind."""
-
 from __future__ import annotations
 
 import json
@@ -25,10 +23,8 @@ from table_deployment import (
 
 
 class Operator:
-    """An operator's folder, with the admitted release and nothing that reaches a database."""
-
     def __init__(self, folder: Path, patch: pytest.MonkeyPatch, source: bytes | None):
-        patch.setattr(_deployment, "version", lambda _name: "0.1.0")
+        patch.setattr(_deployment, "installed", _deployment.locked)
         for name in ("BATTEN_PROVISION_DATABASE_URL", "BATTEN_PROVISION_USER"):
             patch.delenv(name, raising=False)
         self.release = folder / "release"
@@ -147,8 +143,6 @@ def test_a_configuration_umf_does_not_accept_is_refused(
 
 
 class Upgrade(Operator):
-    """The same operator at the next release, with the model and the migration of the last."""
-
     def __init__(
         self, folder: Path, patch: pytest.MonkeyPatch, source: bytes, *earlier: bytes
     ):
@@ -218,7 +212,6 @@ def seeded(source: bytes) -> bytes:
 
 
 def moved(source: bytes) -> bytes:
-    """The new field put first in the module's elements."""
     document = json.loads(source)
     elements = document["modules"][0]["elements"]
     elements.insert(0, elements.pop())

@@ -1,7 +1,3 @@
-"""A job asks whether fabricated people are still admitted, on local PostgreSQL 18, on the local
-host and through the Databricks host's job runner. The Databricks worker is a fake; nothing here
-ran on a workspace."""
-
 from __future__ import annotations
 
 import json
@@ -37,8 +33,6 @@ OTHER = "user:other@example.org"
 
 
 class Asking:
-    """A hook that asks about each subject and keeps what it was told."""
-
     def __init__(self, *subjects: str) -> None:
         self.subjects = subjects
         self.told: list[Person | str | None] = []
@@ -55,7 +49,6 @@ class Asking:
 
 
 def desk(tmp_path: Path, asking: Asking, *, declared: bool = True) -> LocalRuntime:
-    """The approval desk with a job whose function has the hook. Alex's entry has roles."""
     assets = tmp_path / "assets"
     assets.mkdir()
     (assets / "index.html").write_text("<h1>app</h1>")
@@ -84,7 +77,6 @@ def desk(tmp_path: Path, asking: Asking, *, declared: bool = True) -> LocalRunti
 
 
 async def sweep(local: LocalRuntime, key: str) -> None:
-    """Start the job as a person does and let the supervisor run it as the application."""
     actor = local.identities.resolve(local.identities.login("alex"))
     assert actor is not None and local.jobs is not None
     scope = await local.host.open_scope(actor, key)
@@ -116,7 +108,6 @@ async def test_a_local_job_asks_and_a_revoked_person_is_not_admitted(
     try:
         await sweep(local, "first")
         alex = Person("alex", frozenset({"requester"}), True)
-        # Blake's entry names operations only, so no role is made up.
         assert asking.told == [alex, Person("blake", frozenset(), False), None, None]
         asking.told.clear()
         local.identities.revoke("blake")
@@ -168,7 +159,7 @@ async def test_a_databricks_job_asks_the_pinned_roster(
     new_database: Callable[[bool], str],
     grouped: bool | str,
 ) -> None:
-    monkeypatch.setattr(_deployment, "version", lambda _name: "0.1.0")
+    monkeypatch.setattr(_deployment, "installed", _deployment.locked)
     people: dict[str, Any] = dict(identities())
     if grouped:
         marked = {"admit": True} if grouped == "admitting" else {}
@@ -206,9 +197,6 @@ async def test_a_databricks_job_asks_the_pinned_roster(
         await approve(ledger, deployment)
         assert (await run()).status == "succeeded"
     await log.aclose()
-    # A group's roles need the person's own token, so they can only be missing here.
-    # Whether a group admits somebody off the roster cannot be known here either, and a job must
-    # not read that as "not admitted". The service principal is nobody's answer.
     off = "not_known" if grouped == "admitting" else None
     known = Person(USER, frozenset({"member"}), not grouped)
     assert asking.told == [known, off, None]

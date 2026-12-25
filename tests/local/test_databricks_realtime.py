@@ -1,9 +1,3 @@
-"""Realtime streams through the deployed Databricks app, over a real socket.
-
-The release is admitted and the capabilities composed behind a permission ledger, as on the
-host; the PostgreSQL worker is replaced by a fake. Nothing here ran against a Databricks
-workspace, its proxy, or a PostgreSQL database."""
-
 from __future__ import annotations
 
 import asyncio
@@ -57,7 +51,7 @@ PEOPLE = {"user:person@example.org"}
 
 @pytest.fixture(autouse=True)
 def cohort(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(_deployment, "version", lambda _name: "0.1.0")
+    monkeypatch.setattr(_deployment, "installed", _deployment.locked)
 
 
 @dataclass
@@ -73,7 +67,6 @@ class Running:
 async def ask_and_approve(
     deployment: Deployment, bindings: DatabricksBindings, store: DurableStore
 ) -> None:
-    """The host submits the manifest's requests and refuses while they are pending."""
     with pytest.raises(PermissionsError, match="permission_pending"):
         await compose_capabilities(
             deployment, bindings, NoCredentials(), Log(), Provider(), LateGate()
@@ -135,10 +128,10 @@ async def test_refusals_over_the_deployed_app(
         wrong_host = {**SIGNED_IN, "x-forwarded-host": "evil.example.com"}
         stranger = {**SIGNED_IN, "x-forwarded-email": "stranger@example.org"}
         for path, headers, status in (
-            ("invoices", {"x-forwarded-host": HOST}, 403),  # no identity
+            ("invoices", {"x-forwarded-host": HOST}, 403),
             ("invoices", wrong_host, 403),
             ("invoices", stranger, 403),
-            ("invoices", SIGNED_IN, 403),  # a person, but not in the audience
+            ("invoices", SIGNED_IN, 403),
             ("nope", SIGNED_IN, 404),
         ):
             reply = await app.client.get(f"/api/realtime/{path}", headers=headers)
@@ -154,7 +147,7 @@ async def test_a_person_receives_messages_and_a_disconnect_removes_the_subscript
     async with running(tmp_path, monkeypatch) as app:
         async with app.client.stream("GET", "/api/realtime/invoices") as response:
             assert response.status_code == 200
-            assert response.headers["cache-control"] == "no-store"  # the gate's header
+            assert response.headers["cache-control"] == "no-store"
             assert response.headers["content-type"].startswith("text/event-stream")
             reader = Reader(response)
             await reader.until(b": open\n\n")
@@ -164,7 +157,6 @@ async def test_a_person_receives_messages_and_a_disconnect_removes_the_subscript
             got = await reader.until(b"i1")
             body = json.loads(got.split(b"data: ", 1)[1].split(b"\n\n")[0])
             assert body["channel"] == "invoices" and body["value"] == {"id": "i1"}
-        # The client hung up through `request_gate`: nothing keeps the subscription.
         await eventually(lambda: app.broker.count() == 0, timeout=1.0)
 
 
@@ -193,7 +185,7 @@ async def test_a_revoked_permission_ends_the_stream_at_the_next_keepalive(
             await asyncio.wait_for(reader.rest(), 3)
         await eventually(lambda: app.broker.count() == 0)
         reply = await app.client.get("/api/realtime/invoices")
-        assert reply.status_code == 403  # the ledger refuses a new subscribe too
+        assert reply.status_code == 403
     audit = (tmp_path / "audit/audit.jsonl").read_text()
     assert '"revoked"' in audit
 
@@ -212,7 +204,7 @@ async def test_a_person_over_the_cap_gets_429(
     limits = Limits(subscribers_per_subject=1)
     async with running(tmp_path, monkeypatch, limits=limits) as app:
         async with app.client.stream("GET", "/api/realtime/invoices") as first:
-            reader = Reader(first)  # kept: dropping it would close the stream
+            reader = Reader(first)
             await reader.until(b": open\n\n")
             reply = await app.client.get("/api/realtime/invoices")
             assert reply.status_code == 429 and reply.json() == {"code": "backpressure"}
@@ -246,8 +238,6 @@ async def test_a_declared_channel_without_a_broker_refuses_the_host(
 
 
 class Vouches:
-    """A workspace that attributes a token to one person, or to nobody."""
-
     def __init__(self, found: tuple[str, str] | None) -> None:
         self.found = found
 
@@ -261,7 +251,7 @@ async def test_a_stream_needs_the_forwarded_token_when_a_verifier_is_set(
     mine = Vouches(("123", "person@example.org"))
     async with running(tmp_path, monkeypatch, verifier=mine) as app:
         bare = await app.client.get("/api/realtime/invoices")
-        assert bare.status_code == 403  # no token
+        assert bare.status_code == 403
         token = {"x-forwarded-access-token": "tok"}
         async with app.client.stream(
             "GET", "/api/realtime/invoices", headers=token

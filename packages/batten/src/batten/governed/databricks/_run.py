@@ -1,10 +1,3 @@
-"""One statement on the Databricks SQL statement API, from submit to its last result chunk.
-
-A statement goes on running after the API stops waiting for it, so this polls it, cancels it when
-the time is up or the caller leaves, and never reports a write as failed unless the platform said
-that it failed. Each API call runs in a thread that cannot be stopped, so no call is waited for
-past the time limit: the thread is left to finish and its answer is dropped."""
-
 from __future__ import annotations
 
 import asyncio
@@ -46,11 +39,6 @@ class _NotSent(Exception):
 
 
 class _Submission:
-    """Sends a statement from a worker thread, unless it is too late when the thread starts.
-
-    The call may wait for a free thread for longer than the statement has. The caller has then
-    been told that nothing was sent and may try again, so it must not be sent after that."""
-
     def __init__(self, send: Callable[..., object], left: Callable[[], float]) -> None:
         self._send, self._left = send, left
         self._lock = threading.Lock()
@@ -64,7 +52,6 @@ class _Submission:
         return self._send(**statement)
 
     def abandon(self) -> bool:
-        """Never send it from now on. True when it was sent already."""
         with self._lock:
             self._abandoned = True
             return self._sent
@@ -79,7 +66,6 @@ def state_of(response: object) -> str:
 
 
 def waiting(response: object) -> bool:
-    """Whether the statement has not said that it ended. None is no answer yet."""
     return response is None or state_of(response) in WAITING
 
 
@@ -89,10 +75,6 @@ def id_of(response: object) -> str:
 
 @dataclass
 class StatementRun:
-    """`write` decides what an unknown ending means: `uncertain` for a write, which must not
-    be repeated blindly, and `unavailable` for a read. A read answered after its time is
-    refused; a write that is known to have ended is reported as it ended."""
-
     api: Any
     write: bool
     seconds: float
@@ -105,8 +87,6 @@ class StatementRun:
         return GovernedError("uncertain" if self.write else "unavailable", why)
 
     async def finished(self, **statement: object) -> object:
-        """The response of the statement once it has succeeded, or the error that says how it
-        ended."""
         response = await self._submit(statement)
         id = id_of(response)
         try:
@@ -131,7 +111,6 @@ class StatementRun:
     async def _asked(
         self, left: float, call: Callable[..., object], *given: object, **named: object
     ) -> object:
-        """The API's answer, waited for at most `left` seconds."""
         asked = asyncio.create_task(asyncio.to_thread(call, *given, **named))
         try:
             done, _ = await asyncio.wait({asked}, timeout=left)
@@ -144,7 +123,6 @@ class StatementRun:
         return asked.result()
 
     async def rows(self, response: object, most: int) -> list[list[object]]:
-        """The rows of every chunk, up to `most`."""
         result = getattr(response, "result", None)
         found, last = _rows(result), 0
         while (following := getattr(result, "next_chunk_index", None)) is not None:
@@ -195,8 +173,6 @@ class StatementRun:
             raise self.unknown("submit") from None
 
     def _abandon(self, submission: _Submission, sending: asyncio.Task[object]) -> bool:
-        """Give up on the statement. True when it was already sent: then it is cancelled once
-        its id is known."""
         sent = submission.abandon()
         if sent:
             self._leave(self._cancel_sent(sending))
@@ -205,7 +181,6 @@ class StatementRun:
         return sent
 
     async def _poll(self, id: str) -> object:
-        """The last response seen before the statement ended or the time was up."""
         response: object = None
         pause, lost = FIRST_POLL, 0
         while waiting(response):
@@ -226,8 +201,6 @@ class StatementRun:
         return response
 
     async def _stopped(self, id: str) -> object:
-        """Cancel. A read is over; a write gets up to `AFTER_CANCEL` seconds more to say how it
-        ended, because it may have finished first."""
         if not self.write:
             self._leave(self._cancel(id, AFTER_CANCEL))
             raise self.unknown("timeout")
@@ -253,7 +226,6 @@ class StatementRun:
         raise GovernedError("unavailable", state)
 
     async def _cancel(self, id: str, left: float) -> None:
-        """Ask for the statement to be cancelled, waiting at most `left` seconds."""
         try:
             await self._asked(left, self.api.cancel_execution, id)
         except Exception:
@@ -268,7 +240,6 @@ class StatementRun:
             await self._cancel(id_of(response), AFTER_CANCEL)
 
     def _leave(self, work: Coroutine[Any, Any, None]) -> None:
-        """Finish `work` after the caller has gone."""
         self._keep(asyncio.create_task(work))
 
     @staticmethod

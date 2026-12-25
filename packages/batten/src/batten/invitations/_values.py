@@ -4,7 +4,7 @@ import hashlib
 import hmac
 import re
 import secrets
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
@@ -18,8 +18,6 @@ _NAME = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 
 
 class InvitationError(Exception):
-    """A refusal. `code` is for the audit record; a person sees the host's uniform refusal."""
-
     def __init__(self, code: str) -> None:
         super().__init__(code)
         self.code = code
@@ -35,9 +33,6 @@ class Scope:
 
 @dataclass(frozen=True)
 class Person:
-    """Somebody the host has signed in. `user_id` is the platform's stable id for them, which is
-    never given to anybody else; `email` is the address the sign-in vouched for."""
-
     subject: str
     user_id: str
     email: str
@@ -45,8 +40,6 @@ class Person:
 
 @dataclass(frozen=True)
 class RoleRule:
-    """How one declared role may be given by invitation."""
-
     inviters: frozenset[str]
     scope_kinds: frozenset[str]
     shareable: bool = False
@@ -55,8 +48,6 @@ class RoleRule:
 
 @dataclass(frozen=True)
 class Rules:
-    """What the release declares invitable, and the operator's ceilings."""
-
     roles: Mapping[str, RoleRule]
     max_lifetime: timedelta
     max_uses: int
@@ -75,8 +66,6 @@ class Rules:
 
 @dataclass(frozen=True)
 class Request:
-    """What an operation asks for. `email` is required for one use, and absent for several."""
-
     role: str
     scope: Scope
     lifetime: timedelta
@@ -105,22 +94,12 @@ class Invitation:
 
 @dataclass(frozen=True)
 class Created:
-    """A new invitation, and the only copy of its link token."""
-
     invitation: Invitation
     token: str
 
 
 @dataclass(frozen=True)
 class Admission:
-    """One person admitted by one invitation.
-
-    `person_id` is the permanent id the host gave them at their first admission, never reused and
-    never made from their address. It follows the platform's user id: every later admission with
-    the same `user_id` carries it, also under another subject, for example after a change of
-    address. A subject once admitted with one user id is never admitted with another, removed
-    admissions included, so a new holder of an address never gets the old holder's id."""
-
     invitation_id: str
     person_id: str
     subject: str
@@ -133,24 +112,22 @@ class Admission:
 
 
 @dataclass(frozen=True)
-class Join:
-    """A person opening a link. `on_roster` is the host's: such a person already has roles."""
-
-    token: str
-    person: Person
-    at: datetime
-    fields: Mapping[str, str] = field(default_factory=dict)
-    on_roster: bool = False
-
-
-@dataclass(frozen=True)
 class Joined:
     admission: Admission
     new: bool
 
 
+@dataclass(frozen=True)
+class Join:
+    token: str
+    person: Person
+    at: datetime
+    fields: Mapping[str, str] = field(default_factory=dict)
+    on_roster: bool = False
+    recorded: Callable[[Joined], Awaitable[None]] | None = None
+
+
 def mint_person_id() -> str:
-    """A new id for an invited person. Its prefix keeps it apart from any platform's user ids."""
     return INVITED_PERSON + secrets.token_hex(ID_BYTES)
 
 
@@ -248,10 +225,6 @@ def decide(
     known: tuple[Admission, ...],
     uses: int,
 ) -> Joined:
-    """Whether `join` admits the person. `known` are every admission, removed ones included, whose
-    subject or user id is the person's; `uses` counts this invitation's admissions, removed ones
-    included. A store calls this inside the step that records the outcome, so that two joins never
-    both take the last use, and one user id never gets two permanent ids."""
     if invitation is None or not secret_matches(invitation, secret):
         raise InvitationError("invitation_unknown")
     person = join.person

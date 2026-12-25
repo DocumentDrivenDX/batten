@@ -1,6 +1,3 @@
-"""An agent's model call the host cannot record: a refusal keeps its reason, a cancelled call
-stays cancelled, and anything else is `audit_unavailable`."""
-
 from __future__ import annotations
 
 import asyncio
@@ -17,8 +14,6 @@ from tether.client import ModelAttemptDenied, ModelRequest, StreamItem, TextDelt
 
 
 class Losing(Frames):
-    """Records `keep` frames, then fails."""
-
     def __init__(self, keep: int) -> None:
         super().__init__()
         self.keep = keep
@@ -32,8 +27,6 @@ class Losing(Frames):
 
 
 class Port:
-    """Answers, or ends the call with `error`."""
-
     provider = "fabricated"
 
     def __init__(
@@ -89,7 +82,6 @@ async def test_a_lost_record_never_hides_a_cancellation() -> None:
 
 
 async def test_the_response_is_held_until_the_ending_is_recorded() -> None:
-    """Asked for one item only, as a caller that closes the stream early would."""
     stream = model(Port(), 1).stream(request())
     with pytest.raises(ModelAttemptDenied) as refused:
         await anext(stream)

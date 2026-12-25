@@ -1,23 +1,3 @@
-"""A PostgreSQL 18 cluster made to behave like Lakebase for the parts Batten depends on.
-
-- TLS only on TCP, with a throwaway CA and a server certificate for `localhost`, so a
-  `verify-full` client must trust the CA. pgserver's PostgreSQL is built without SSL, so a
-  small proxy answers the protocol's SSL request, terminates TLS and forwards to the cluster
-  on a plain loopback port; a client that does not ask for TLS is dropped.
-- Password login (SCRAM) for the application's role, whose password is replaced by every
-  credential the fake mints. Expiry is enforced at login only: a new password invalidates the
-  previous one for new connections and leaves open connections alone.
-- `fsync` and `full_page_writes` are off, as Lakebase reports them (its storage layer makes
-  writes durable).
-- A non-superuser provisioner that owns the database and has CREATEROLE, as the operator
-  would on Lakebase (no superuser, no `databricks_superuser`).
-- `suspend()` ends every session and makes the next connects fail, which models a compute that
-  scaled to zero and is waking up. It is a model, not evidence about Lakebase timing.
-
-This is a stated exception to AGENTS.md: TLS and password login cannot use a Unix socket, so
-the cluster listens on an ephemeral loopback port (never 5432). The administrator connects over
-the Unix socket."""
-
 from __future__ import annotations
 
 import secrets
@@ -52,9 +32,6 @@ SSL_REQUEST = bytes.fromhex("0000000804d2162f")
 
 
 class TlsProxy:
-    """Terminates TLS in front of the cluster; the next `refuse` connections are closed
-    unanswered."""
-
     def __init__(self, target: int, context: ssl.SSLContext) -> None:
         self.target, self.context, self.refuse, self.accepted = target, context, 0, 0
         self._listener = socket.socket()
@@ -80,7 +57,7 @@ class TlsProxy:
     def _serve(self, client: socket.socket) -> None:
         try:
             if client.recv(8) != SSL_REQUEST:
-                client.close()  # Lakebase requires TLS
+                client.close()
                 return
             client.sendall(b"S")
             secured = self.context.wrap_socket(client, server_side=True)
@@ -103,8 +80,6 @@ class TlsProxy:
         finally:
             for end in (source, sink):
                 try:
-                    # The other direction's thread may be reading `end`. On Linux a close
-                    # alone would then not reach the peer, which would wait for ever.
                     end.shutdown(socket.SHUT_RDWR)
                 except OSError:
                     pass
@@ -134,7 +109,6 @@ class LakebaseFake:
 
     @property
     def admin(self) -> str:
-        """Superuser over the Unix socket: the fake's own control channel."""
         return f"host={self.socket_dir} port={self.port} dbname=postgres user=postgres"
 
     def conninfo(self, database: str, user: str, port: int | None = None) -> str:
@@ -149,8 +123,6 @@ class LakebaseFake:
         )
 
     def mint(self, _endpoint: str, role: str = APP) -> str:
-        """The fake's `generate_database_credential`: a new password for `role`, by default
-        the application's login."""
         self.mints += 1
         password = secrets.token_urlsafe(24)
         with psycopg.connect(self.admin, autocommit=True) as db:
@@ -166,7 +138,6 @@ class LakebaseFake:
 
     @contextmanager
     def provisioner(self) -> Generator[LakebaseCredentials, None, None]:
-        """Minted passwords for the provisioner; its fixed password returns afterwards."""
         try:
             yield LakebaseCredentials(
                 ENDPOINT, generate=lambda endpoint: self.mint(endpoint, PROVISIONER)
@@ -180,8 +151,6 @@ class LakebaseFake:
                 )
 
     def suspend(self, refuse: int = 2) -> None:
-        """End every application session and wait until each is gone; the next `refuse`
-        connection attempts fail."""
         with psycopg.connect(self.admin, autocommit=True) as db:
             db.execute(
                 "SELECT pg_terminate_backend(pid, 10000) FROM pg_stat_activity "
@@ -190,7 +159,6 @@ class LakebaseFake:
         self.proxy.refuse = refuse
 
     def stop_database(self) -> None:
-        """The cluster goes away; connects are refused."""
         subprocess.run(
             [
                 str(POSTGRES_BIN_PATH / "pg_ctl"),
@@ -206,7 +174,6 @@ class LakebaseFake:
 
     @contextmanager
     def database(self) -> Generator[str, None, None]:
-        """A fresh database owned by the provisioner; roles it created are dropped after."""
         name = "app_" + secrets.token_hex(4)
         with psycopg.connect(self.admin, autocommit=True) as db:
             db.execute(
@@ -313,7 +280,6 @@ def start(root: Path) -> LakebaseFake:
 
 @contextmanager
 def cluster() -> Generator[LakebaseFake, None, None]:
-    """One fake for a test session."""
     import tempfile
 
     with tempfile.TemporaryDirectory(prefix="batten-tls-") as directory:

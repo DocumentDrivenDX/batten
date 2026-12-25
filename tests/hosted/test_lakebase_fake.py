@@ -1,6 +1,3 @@
-"""The fake behaves like Lakebase where Batten depends on it, and `HostedConnection` copes
-with its tokens and its cold starts."""
-
 from __future__ import annotations
 
 import threading
@@ -72,8 +69,6 @@ def test_a_cleartext_connection_is_refused_by_the_server(
 
 
 def test_each_call_may_use_a_new_password(lakebase_fake: LakebaseFake) -> None:
-    """Case 10: a new credential invalidates the old one at login; the callable is asked per
-    connect, so both calls succeed."""
     with lakebase_fake.database() as name:
         start = lakebase_fake.mints
         hosted, credentials = connection(lakebase_fake, name)
@@ -97,18 +92,16 @@ def test_an_open_connection_survives_a_password_change(
 def test_a_stale_password_invalidates_once_and_retries(
     lakebase_fake: LakebaseFake,
 ) -> None:
-    """Case 12."""
     with lakebase_fake.database() as name:
         hosted, credentials = connection(lakebase_fake, name)
         assert select_one(hosted) == 1
-        lakebase_fake.mint(ENDPOINT)  # the cached token is now stale
+        lakebase_fake.mint(ENDPOINT)
         before = lakebase_fake.mints
         assert select_one(hosted) == 1
         assert lakebase_fake.mints == before + 1
 
 
 def test_a_suspended_compute_is_ridden_out(lakebase_fake: LakebaseFake) -> None:
-    """Case 11: sessions end and two connects fail; the third attempt succeeds."""
     with lakebase_fake.database() as name:
         hosted, _ = connection(lakebase_fake, name)
         with hosted.session() as db:
@@ -120,7 +113,6 @@ def test_a_suspended_compute_is_ridden_out(lakebase_fake: LakebaseFake) -> None:
 def test_a_query_in_flight_ends_when_the_compute_suspends(
     lakebase_fake: LakebaseFake,
 ) -> None:
-    """The client hears that its connection ended; it does not wait for an answer."""
     with lakebase_fake.database() as name:
         hosted, _ = connection(lakebase_fake, name)
         ended = threading.Event()
@@ -157,4 +149,4 @@ def test_a_cold_start_beyond_the_budget_is_not_connected(
         lakebase_fake.proxy.refuse = 0
 
 
-__all__ = ["lakebase_fake"]  # the fixture, imported from hosted_fixtures
+__all__ = ["lakebase_fake"]

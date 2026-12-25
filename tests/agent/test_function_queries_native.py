@@ -1,5 +1,4 @@
-"""`authorize` and `attributes` read records as the session's person (CONTRACT-033), on the real
-approval desk: PostgreSQL through pgserver, Tether's scripted model and the host's own log."""
+"""`authorize` and `attributes` read records as the session's person (CONTRACT-033), on the real approval desk."""
 
 from __future__ import annotations
 
@@ -17,7 +16,7 @@ from batten.contracts import Actor
 from batten.hosting.local import LocalRuntime
 from batten.tether import AgentBindingConfig, AgentCall, AgentRequest, Attributes
 from test_agent_sessions import call, final
-from test_desk_tools_native import desk as desk  # the fixture
+from test_desk_tools_native import desk as desk
 from test_desk_tools_native import signed_in, submitted
 from tether.client import (
     ClientProtocol,
@@ -41,7 +40,6 @@ async def opened(
     attributes: Attributes | None = None,
     config: AgentBindingConfig | None = None,
 ) -> AsyncGenerator[tuple[ClientProtocol, ScriptedModel]]:
-    """No web request and no token of the person: only the actor the host signed in."""
     model = ScriptedModel(list(script))
     async with agent_runtime(
         local.host,
@@ -70,7 +68,6 @@ def rows(result: Mapping[str, object]) -> list[dict[str, str]]:
 
 
 async def visible(request: AgentRequest) -> bool:
-    """Whether the person can read the record a call names."""
     if request.action != "dispatch":
         return True
     found = await request.query("get", {"id": (request.arguments or {})["id"]})
@@ -86,7 +83,7 @@ async def test_authorize_decides_by_what_the_session_s_person_can_read(
         assert await turn(one[0]) == "final"
         assert row["id"] in one[1].requests[1].messages[-1].content
     read = [f for f in frames(desk, "get") if f["status"] == "succeeded"]
-    assert [f["actor"] for f in read] == ["blake", "blake"]  # the query, then the tool
+    assert [f["actor"] for f in read] == ["blake", "blake"]
 
     async with opened(desk, signed_in(desk, "casey"), script, authorize=visible) as one:
         assert await turn(one[0]) == "final"
@@ -162,7 +159,6 @@ async def test_an_operation_that_changes_data_is_refused_even_when_ignored(
 
 @asynccontextmanager
 async def locked(local: LocalRuntime) -> AsyncGenerator[None]:
-    """Every read of the desk's tables waits until this ends."""
     async with await psycopg.AsyncConnection.connect(
         local.tables.server.get_uri()
     ) as db:
@@ -208,10 +204,9 @@ async def test_a_slow_query_ends_with_the_function_s_own_limit(
         attributes=attributes,
         config=config,
     ) as one:
-        async with locked(desk), asyncio.timeout(15):  # the host's own limit is 60 s
+        async with locked(desk), asyncio.timeout(15):
             await turn(one[0])
     assert set(asked) == {"authorize", "attributes"}
-    # Refused, so the tool never ran as blake.
     assert {f["actor"] for f in frames(desk, "list")} == {"alex"}
     refused = [
         f["status"]
@@ -226,7 +221,6 @@ async def test_a_slow_query_ends_with_the_function_s_own_limit(
 async def test_attributes_asked_for_after_the_request_read_while_the_person_is_admitted(
     desk: LocalRuntime, signed_out: bool
 ) -> None:
-    """The caller that started the turn has its answer, and has left, before the query runs."""
     row = await submitted(desk, "Fabricated lamp")
     asked, ended = asyncio.Event(), asyncio.Event()
     statuses: set[str] = set()
@@ -247,14 +241,13 @@ async def test_attributes_asked_for_after_the_request_read_while_the_person_is_a
         if signed_out:
             desk.identities.logout(blake.session)
         ended.set()
-        if signed_out:  # and the policy no longer lets them read the turn
+        if signed_out:
             with pytest.raises(ExecutionDenied, match="policy_denied"):
                 await handle.result()
         else:
             await handle.result()
     assert statuses == {"denied" if signed_out else "succeeded"}
     if signed_out:
-        # The turn ends at its next gate, before the model is called.
         assert frames(desk, "model:stream:assistant") == []
         turns = frames(desk, f"agent:turn:{AGENT}")
         assert [f["status"].split()[0] for f in turns] == ["turn_started", "turn_ended"]
@@ -269,12 +262,11 @@ async def test_attributes_asked_for_after_the_request_read_while_the_person_is_a
 async def test_a_frame_described_after_its_turn_reads_while_the_person_is_admitted(
     desk: LocalRuntime, signed_out: bool
 ) -> None:
-    """The frame that ends the turn is described in the background, after the turn."""
     row = await submitted(desk, "Fabricated lamp")
     over, model = asyncio.Event(), ScriptedModel([])
 
     async def attributes(call: AgentCall) -> Mapping[str, object]:
-        if not model.requests:  # the turn waits for what is asked before its model call
+        if not model.requests:
             return {"request_state": "unread"}
         await over.wait()
         found = await call.query("get", {"id": row["id"]})

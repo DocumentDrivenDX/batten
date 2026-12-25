@@ -1,5 +1,4 @@
-"""The host's attributes on an agent's frames, on the real approval desk: PostgreSQL through
-pgserver, Tether's scripted model and the local host's own audit log (CONTRACT-001)."""
+"""The host's attributes on an agent's frames, on the real approval desk (CONTRACT-001)."""
 
 from __future__ import annotations
 
@@ -15,7 +14,7 @@ from approval_desk.agent import SETTINGS
 from batten.hosting.local import LocalRuntime
 from batten.tether import AgentBindingConfig, AgentCall, Attributes
 from test_agent_sessions import SECRET, call, denying, final
-from test_desk_tools_native import desk as desk  # the fixture
+from test_desk_tools_native import desk as desk
 from test_desk_tools_native import signed_in, submitted
 from tether.client import Answer, ModelResponse
 from tether.models.testing import ScriptedModel
@@ -47,7 +46,6 @@ async def frames_of(
     guard: Guard | None = None,
     config: AgentBindingConfig | None = None,
 ) -> list[dict[str, Any]]:
-    """One turn of the signed-in reviewer, and the agent's frames from the host's log."""
     async with agent_runtime(
         local.host,
         cast(Frames, local.observations),

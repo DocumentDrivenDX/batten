@@ -1,6 +1,3 @@
-"""An application's own operations in a table-only bundle (SD-012): what the manifest may say,
-and what stops the host. Fakes only; no database is reached."""
-
 from __future__ import annotations
 
 import hashlib
@@ -54,7 +51,7 @@ STORES = {
 
 @pytest.fixture(autouse=True)
 def cohort(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(_deployment, "version", lambda _name: "0.1.0")
+    monkeypatch.setattr(_deployment, "installed", _deployment.locked)
 
 
 def deploy(folder: Path, **more: Any) -> Deployment:
@@ -73,7 +70,6 @@ def manifest(path: Path) -> dict[str, Any]:
 
 
 def declared(path: Path, *entries: object, **more: object) -> bytes:
-    """A bundle whose manifest an application wrote by hand."""
     bundle(path, None)
     with ZipFile(path) as archive:
         files = {name: archive.read(name) for name in archive.namelist()}
@@ -106,10 +102,8 @@ async def test_the_release_declares_exactly_the_applications_operations(
     ana, ben = (Actor(name, session=SUBJECTS[name]) for name in (ANA, BEN))
     assert await people.check(ana, "submit") and await people.check(ben, "decide")
     assert not await people.check(ana, "decide")
-    # Nobody was named for `edit`, and a table command has no grant under its own name.
     for refused in ("edit", "list_requests", "decide_request", "snapshot"):
         assert not await people.check(ben, refused)
-    # The application's code reaches the tables as the person; UMF's row rules decide.
     assert await people.check(ana, "tables.decide_request")
     assert not await people.check(ana, "tables.unknown")
     assert not await people.check(Actor("system"), "tables.list_requests")
@@ -240,7 +234,6 @@ async def test_only_an_operation_declared_as_a_job_runs_as_one(tmp_path: Path) -
     batch = identity.batch_actor()
     assert batch == Actor(SP, session=SP_ID, kind="batch")
     assert await identity.check(batch, "submit")
-    # A job, but for members; no job of this release; a table command; a person's name.
     for name in ("edit", "decide", "list", "tables.submit_request"):
         assert not await identity.check(batch, name)
     assert not await identity.check(Actor(SP, session=SP_ID), "submit")
@@ -251,7 +244,6 @@ async def test_only_an_operation_declared_as_a_job_runs_as_one(tmp_path: Path) -
         deploy(tmp_path / "b", **given, **with_jobs("submit", "list", "get"))
     with pytest.raises(ValueError, match="not an application operation: sweep"):
         deploy(tmp_path / "c", **given, **with_jobs("sweep"))
-    # The name of a job function takes no underscore, though an operation's does.
     named: dict[str, Any] = {
         "operations": (*DECLARED, Operation("close_request", True)),
         "may_call": {**MAY_CALL, "close_request": ["worker"]},
@@ -274,7 +266,6 @@ def start(
     bindings: DatabricksBindings | None,
     verifier: TokenVerifier | None = nobody,
 ) -> None:
-    """Build the host of either kind, which checks the composition."""
     given: dict[str, Any] = {
         "origin": ORIGIN,
         "audit": Path("unused"),
@@ -332,9 +323,7 @@ def test_an_agent_tool_for_a_table_command_stops_the_start(tmp_path: Path) -> No
     with pytest.raises(ValueError, match="helper has a tool for list_requests"):
         start(deploy(tmp_path / "a", stores=dict(settings)), bound)
     tool["operation"] = "list"
-    with pytest.raises(
-        ValueError, match="the operator must bind them"
-    ):  # the next check
+    with pytest.raises(ValueError, match="the operator must bind them"):
         start(deploy(tmp_path / "b", stores=dict(settings)), bound)
 
 
@@ -383,7 +372,6 @@ def test_the_command_line_takes_the_applications_own_tuple(
     assert made["entitlements"] == ENTITLEMENTS
     resources = [o["resource"] for o in made["operations"] if "resource" in o]
     assert resources == [{"kind": "request", "input": "id", "action": "decide"}]
-    # The bundle that was given keeps its digest; the operator is told which one to deploy.
     assert archive.read_bytes() == given
     digest = hashlib.sha256(written.read_bytes()).hexdigest()
     assert f"deploy {written} (sha256 {digest})" in capsys.readouterr().err

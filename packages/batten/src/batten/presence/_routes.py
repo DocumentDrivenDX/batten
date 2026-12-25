@@ -71,9 +71,6 @@ def presence_routes(
     actor_of: Callable[[Request], Actor | None],
     operations: Mapping[str, Operation],
 ) -> tuple[BaseRoute, ...]:
-    """The routes, to mount under `/api/presence/` of a browser ingress. `actor_of` gives
-    the signed-in person of a request. A request with an `Authorization` header is refused:
-    enrollment is for a browser session, never a token."""
 
     async def step_up(actor: Actor, value: dict[str, object]) -> Mapping[str, object]:
         return {"ticket": await presence.start_step_up(actor)}

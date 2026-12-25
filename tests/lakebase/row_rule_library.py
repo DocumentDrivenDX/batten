@@ -1,5 +1,3 @@
-"""The fabricated library of `row_rule_model`, installed and open on either backend."""
-
 from __future__ import annotations
 
 import json
@@ -27,8 +25,6 @@ DETAIL = {"shelf": {"aisle": 3}, "tags": ["blue", "green"]}
 
 
 class Everyone:
-    """Operation authority allows everything, so a refusal can only be the row rule's."""
-
     async def check(self, actor: Actor, operation: str) -> bool:
         return True
 
@@ -36,7 +32,7 @@ class Everyone:
 @dataclass
 class Library:
     tables: LocalTables | HostedTables
-    admin: str  # superuser conninfo, for the batch role and for ground truth
+    admin: str
 
     async def run(
         self, person: str, operation: str, key: str | None = None, **inputs: str
@@ -62,15 +58,12 @@ class Library:
 
 @contextmanager
 def batch(admin: str) -> Generator[psycopg.Connection[Any]]:
-    """The application's batch identity, which alone may write the access record."""
     with psycopg.connect(admin) as db:
         db.execute("SET ROLE library_batch")
         yield db
 
 
 def seed(admin: str) -> None:
-    """Both documents are granted to the editors. Blake is excluded from `plan`, so the
-    batch leaves that row out; casey holds no grant at all."""
     with batch(admin) as db:
         for document in ("plan", "guide"):
             db.execute(
@@ -96,7 +89,6 @@ def seed(admin: str) -> None:
 async def open_library(
     tmp_path: Path, fake: LakebaseFake | None, batch: BatchDeclaration | None = None
 ) -> AsyncGenerator[Library, None]:
-    """`LocalTables`, or `HostedTables` on `fake`, seeded as `seed` says."""
     source = tmp_path / "library.umf.json"
     source.write_text(json.dumps(model()))
     if fake is None:

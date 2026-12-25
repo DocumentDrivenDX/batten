@@ -1,12 +1,5 @@
-"""Every host refuses an action that declares no authorization, before the worker sees it.
-
-One release: `bare` declares nothing, `roled` and `chores` each name a role and `judged` has a
-policy only the worker can evaluate. A hook runs before the worker, so a caller who lacks the
-role must be refused before the hook too."""
-
 from __future__ import annotations
 
-import argparse
 import json
 import logging
 from collections.abc import Generator
@@ -15,6 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from _ungated import cli_args
 from batten.capabilities import Context, Hook, Proceed
 from batten.contracts import OperationCall, OperationOutcome
 from batten.hosting.databricks import __main__ as standalone
@@ -52,7 +46,7 @@ ACTIONS: tuple[dict[str, object], ...] = (
 
 @pytest.fixture(autouse=True)
 def cohort(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(_deployment, "version", lambda _name: "0.1.0")
+    monkeypatch.setattr(_deployment, "installed", _deployment.locked)
 
 
 class Worker:
@@ -71,8 +65,6 @@ class Worker:
 
 
 class Hooks:
-    """One hook for every action, which notes that it ran."""
-
     def __init__(self) -> None:
         self.ran: list[str] = []
 
@@ -86,7 +78,6 @@ class Hooks:
         return {str(action["id"]): self for action in ACTIONS}
 
 
-# `alex` holds `member` and `sam` holds `worker`: each is refused the other's action.
 @pytest.mark.parametrize(
     ("actor", "operation", "status"),
     [
@@ -114,8 +105,8 @@ async def test_the_local_prepared_runner(
         {"id": "sam", "name": "S", "roles": ["worker"]},
     ]
     worker, hooks = Worker(), Hooks()
-    monkeypatch.setattr(_app_cli, "AppWorkerPostgres", lambda *_: worker)
-    args = argparse.Namespace(
+    monkeypatch.setattr(_app_cli, "AppWorkerPostgres", lambda *_, **__: worker)
+    args = cli_args(
         port=8999,
         init=False,
         readmit=False,
@@ -136,7 +127,6 @@ async def test_the_local_prepared_runner(
     assert hooks.ran == worker.ran == ([operation] if status == "succeeded" else [])
 
 
-# The second release declares no grant at all.
 @pytest.mark.parametrize("actions", [ACTIONS, ACTIONS[:1]], ids=["mixed", "none"])
 def test_the_standalone_host(
     tmp_path: Path,
@@ -182,7 +172,6 @@ def test_the_standalone_host(
 
 
 async def test_a_job_function(tmp_path: Path) -> None:
-    """The service principal holds `worker` only, so a member's action is refused."""
     names = ("bare", "roled", "chores", "judged")
     jobs = {
         "prefix": JOBS["prefix"],
