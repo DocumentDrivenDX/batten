@@ -161,7 +161,7 @@ and no signer's prefix is a prefix of another signer's. For the release this rec
 | Signer | Logins | Kinds | Subject prefixes | Group prefixes | Roles |
 | --- | --- | --- | --- | --- | --- |
 | `staff` | the App's password login (SD-035 5.2) | `person`, `batch` | `workspace-user:` | none | the `staff` subset's roles |
-| `outside` | the container host's login | `person` | `invited:` | none | the roles its issuers may hold (SD-039's issuer per role) |
+| `outside` | the container host's service principal's role (3.3) | `person` | `invited:` | none | the roles its issuers may hold (SD-039's issuer per role) |
 
 A compromised container host holds the `outside` key and the `outside` login only. A value it signs for
 a `workspace-user:` subject, with a staff role, or as the batch identity does not verify, so every row rule
@@ -192,11 +192,16 @@ The two prefixes do not overlap only because the staff deployment mints no `invi
   logins, every kind, every prefix batten mints and every role. Nothing in an existing installation
   changes until the operator migrates it to `0.2`.
 
-**The database login of the container host** is whatever SD-038 connects with, provided it passes UMF's
-login checks: no superuser, row-security bypass, role creation or replication, and no path to a key
-reader. If the service principal's Lakebase role passes them, it is used, and no password exists. If not,
-the operator makes a password login as SD-035 5.2 does for the App, and SD-038's host reads that password
-with its secret reader and mints nothing. The workspace run (section 8) finds out which.
+**The database login of the container host** is its service principal's own Lakebase role. The operator
+makes it with the `databricks_create_role` SQL function, which gives it no `REPLICATION` and lets the
+installation's owner administer it. It signs in only with the credential it mints (SD-038), and there is no
+password login. The role API and an App's database resource both give `REPLICATION`, which cannot be removed,
+so neither is used to make it. UMF's login checks (no superuser, row-security bypass, role creation or
+replication, and no path to a key reader) are made on that role at installation and at each start. This was
+seen on the dev workspace: a role made this way had no `REPLICATION` and no memberships, a minted credential
+signed in to it over TLS with `verify-full` and a CA bundle the host trusts, and UMF's check held inside the
+session and afterwards. A principal outside Apps, restarts and longer periods are confirmed by SD-038's
+workspace run.
 
 ### 3.4 The outside signer signs people only
 
@@ -372,9 +377,10 @@ old host instead keeps serving against a model it was not built for.
 
 ### 3.9 Grants, secrets and principals per host
 
-**Stores grants for the outside login.** `stores-migrate` takes the container host's login as
-`--person-only-login`, run with the container host's deployment. It makes the login a member of a second
-runtime role, granted only the components that deployment lists, with these grants:
+**Stores grants for the outside login.** `stores-migrate` takes the container host's role as
+`--person-only-login`, run with the container host's deployment. The operator has made that role with
+`databricks_create_role`; `stores-migrate` makes no login and no password. It makes the role a member of a
+second runtime role, granted only the components that deployment lists, with these grants:
 
 | Component | Outside role's grants | Why |
 | --- | --- | --- |
@@ -397,10 +403,10 @@ Stores grants gain columns (`Grant` with a column list) for `audit_events`, `rea
 | Secret | Databricks host | Container host |
 | --- | --- | --- |
 | Identity key | the `staff` signer's | the `outside` signer's |
-| Database login | the App's password login | its service principal's role, or its own password login (3.3) |
+| Database login | the App's password login | no password: its service principal's role, made with `databricks_create_role`, with the credential it mints (3.3) |
 | `BATTEN_HOST_MATERIAL` (cursor and saved-result secrets) | its own | its own, different value; cursors and saved results are used on the host that issued them |
 | Ledger key (`BATTEN_LEDGER_KEY`) | yes: it writes the ledger | yes, read only: it verifies realtime channel and capability grants (CONTRACT-027). It can compute an event but cannot write one |
-| Service principal credential | the App's own principal (platform) | its own principal's secret |
+| Service principal credential | the App's own principal (platform) | its own principal's secret. It is also its database login: the host mints its database credential with it |
 | Sign-in client secret | none | SD-039's |
 | Notification credentials | its own, if listed | none in the first release |
 | The release's job identity and its batch key | in the job's secret scope | none |
@@ -515,6 +521,10 @@ design above, each item is marked **reading**, **forging** or **denying service*
 - **Secret scopes, other jobs, `CAN_MANAGE`, volumes and the model:** 3.9.
 - **Staff tokens:** they are held in the App's process only (`TokenVault`) and never written to a store.
 - **Outside people's sessions:** they are SD-039's, and add nothing beyond item 1.
+
+**What a leak of the container host's service principal secret gives**, without the host's process: it can
+mint the database credential, so items 2 to 9 of this table, and run `joined`, item 10. Item 1 also needs
+the `outside` identity key. SD-038's owner question cites these rows.
 
 Settings, transfers and notifications are not listed for the outside subset in the first release. If a
 later subset lists one, its rows come back into this table first.
@@ -688,8 +698,8 @@ own subset, signer and login. When it exists, the same tests run with one host o
 
 On the dev workspace, with a scratch Lakebase project deleted afterwards:
 
-- whether the container host's service principal role passes UMF's login checks, or a password login is
-  needed;
+- that a role made with `databricks_create_role` for the container host's service principal passes UMF's
+  login checks, and that the principal signs in with a minted credential;
 - that the platform's event triggers leave the signer columns, the column grant and the second runtime
   role as the checks expect;
 - that the container host's principal holds exactly 3.9's grants: no secret scope, no `CAN_MANAGE`, a run
