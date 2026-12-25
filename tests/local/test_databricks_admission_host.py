@@ -125,7 +125,7 @@ def test_joining_the_group_lets_somebody_in_and_leaving_it_puts_them_out(
     with host.instance() as client:
         assert run(client, ANA).json()["status"] == "succeeded"
         shown = client.get("/api/session", headers=headers(**ANA)).json()["actor"]
-        assert (shown["key"], shown["roles"]) == ("workspace-user:11", ["worker"])
+        assert (shown["roles"], "key" in shown) == (["worker"], False)
         host.join("22", "ben@example.org", OTHER)
         refused = run(client, ben)
         assert (refused.status_code, refused.json()) == (
