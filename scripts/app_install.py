@@ -29,10 +29,12 @@ def declare_wheels(directory: Path) -> list[dict[str, str]]:
     return declared
 
 
-def declare_install(source: Path, wheels: Path | None, folder: Path) -> dict[str, Any]:
+def declare_install(
+    source: Path, wheels: Path | None, folder: Path, profile: str = PROFILE
+) -> dict[str, Any]:
     """Writes the App's `requirements.txt` into `source` and declares it, and the wheels.
     Without wheels, Batten's own distributions are pinned from PyPI at this version."""
-    lock = _lock.load(PROFILE)
+    lock = _lock.load(profile)
     target = source / "requirements.txt"
     if wheels is None:
         published = published_wheels(lock["own"])

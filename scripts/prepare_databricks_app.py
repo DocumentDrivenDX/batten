@@ -14,12 +14,14 @@ from app_install import declare_install, write_operator_install
 from batten.contracts import ArtifactRef, Operation
 from batten.hosting.databricks._channels import profile_of
 from batten.hosting.databricks._deployment import (
+    APPS,
     CAPABILITIES_MODULE,
     CAPABILITY_REQUIREMENTS,
     EMBEDDED,
     IDENTITY,
     JOBS_MODULE,
     JOBS_REQUIREMENTS,
+    LOCK,
     MAX_ARCHIVE,
     MODULE,
     RENDERER,
@@ -241,6 +243,7 @@ def prepare(
     job_operations: Collection[str] = (),
     wheels: Path | None = None,
     source: Path | None = None,
+    profile: str = LOCK,
 ) -> str:
     """`data` selects the app-data provider (the prepared worker by DSN when omitted). An
     `embedded` deployment has no renderer files: the application serves its own pages.
@@ -302,7 +305,7 @@ def prepare(
                 ],
                 "artifacts": artifacts,
                 "hooks": hooks,
-                **declare_install(source or folder.parent, wheels, folder),
+                **declare_install(source or folder.parent, wheels, folder, profile),
             },
         ),
     )
@@ -332,7 +335,7 @@ def prepare(
                 ],
                 "identity": IDENTITY,
                 "limits": {"bytes": 1_048_576, "items": 1000, "depth": 32},
-                "cohort": installed_cohort(),
+                "cohort": installed_cohort(profile),
                 "bindings": [
                     {
                         "consumer": consumer,
@@ -451,6 +454,13 @@ def main() -> None:
         help="also write the operator's install file here, outside the App source: "
         "Batten's own wheels and the databricks-operator lock (ADR-025)",
     )
+    parser.add_argument(
+        "--profile",
+        choices=APPS,
+        default=LOCK,
+        help="the App's lock: databricks-apps, or databricks-apps-mcp for an App that "
+        "serves MCP (ADR-027)",
+    )
     args = parser.parse_args()
     if args.operator_install is not None:
         if args.operator_install.resolve().is_relative_to(
@@ -478,6 +488,7 @@ def main() -> None:
             job_operations=args.job_operation,
             wheels=args.wheels,
             source=args.app_source,
+            profile=args.profile,
         )
     )
     if args.operator_install is not None:

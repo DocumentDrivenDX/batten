@@ -57,6 +57,9 @@ jobs:
       # ADR-024
       - name: Install the databricks-apps profile on Python 3.11 and run the start check
         run: uv run --no-sync python scripts/apps_profile.py
+      # ADR-027
+      - name: Install the databricks-apps-mcp profile on Python 3.11 and serve MCP from it
+        run: uv run --no-sync python scripts/apps_mcp_profile.py
       # ADR-025
       - name: Install the databricks-operator profile on Python 3.11 and install tables from it
         run: uv run --no-sync python scripts/operator_profile.py
