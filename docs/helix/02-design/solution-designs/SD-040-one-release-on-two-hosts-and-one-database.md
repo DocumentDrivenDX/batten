@@ -177,14 +177,25 @@ The two prefixes do not overlap only because the staff deployment mints no `invi
   the host signs a probe for a reserved subject (the signer's first prefix and 32 zeros, which no person is
   ever given) and calls `umf_identity_signer()` (section 5). UMF verifies it, including that
   `session_user` is one of the verifying signer's logins, and returns that signer's name; a different
-  name, or a refusal, refuses the start with one line naming both. The host learns no other signer's
-  logins. The start log names the signer, the key id and the fingerprint.
+  name, or a refusal, refuses the start with one line naming both. No function gives a runtime role the
+  signer list. The start log names the signer, the key id and the fingerprint.
 - UMF checks logins at installation, at a signer change and at inspection, not when a host starts, and a
   deploy runs no inspection. So batten's start check (`signing.observe_head`, one refusal table for both
-  hosts) also reads its own login from the catalog, read-only and without locks: it can log in, has no
-  superuser, row-security bypass, role creation or replication, reaches no key reader, and holds
-  `personRole`, and `batchRole` exactly when its signer has `batch`, with SET only. A failure refuses the
-  start and names the rule. The operator runs inspection after changing roles.
+  hosts) also checks its own login against UMF's login rule (section 5). It reads only the catalog
+  (`pg_roles`, `pg_auth_members` with its options, and privilege functions by role name), and takes no
+  lifecycle or table lock. The host cannot read the signer table, so the kinds it expects come from the
+  deployment: a person-only deployment (3.4) expects `personRole` alone, and the staff deployment expects
+  `personRole` and `batchRole`. The probe above then confirms the signer's name. Each rule has its own
+  refusal in that table, with a test for each:
+
+  | Refusal | When |
+  | --- | --- |
+  | `login-cannot-log-in` | `session_user` cannot log in |
+  | `login-privileged` | it, or a role it reaches, has superuser, row-security bypass, role creation or replication |
+  | `login-reaches-identity-tables` | it, or a role it reaches, is a key reader or may read or change the key or signer table |
+  | `login-wrong-roles` | its memberships are not exactly the expected runtime roles, or any is held with INHERIT or ADMIN, or without SET |
+
+  The operator runs inspection after changing roles.
 - A deployment may admit only subjects its signer may sign. A door whose ids its signer does not cover
   refuses the start. So does an invited door on a deployment whose signer does not list `invited:`, and a
   roster on the container host.
@@ -514,7 +525,7 @@ design above, each item is marked **reading**, **forging** or **denying service*
 
 | # | What it can do | Kind |
 | --- | --- | --- |
-| 1 | Read and change the data of every outside person of every client: it can sign as any outside person, in every resource scope those people's rows reach, and act in its own process with any in-app role. The database stops it at staff subjects and the batch identity. The signer's bound on roles is not counted: no row rule reads roles today | reading and forging (within outside people) |
+| 1 | Read and change the data of every outside person of every client: it can sign as any outside person, in every resource scope those people's rows reach, and act in its own process with any in-app role. Roles in its own process reach no row beyond what its outside subjects' rows reach. The database stops it at staff subjects and the batch identity. The signer's bound on roles is not counted: no row rule reads roles today | reading and forging (within outside people) |
 | 2 | Place any outside identity in a role and scope, and run `joined` for it (3.5). It can write the invitation itself (any outside-invitable role, any scope of an outside-invitable kind), or reuse any staff-written invitation it can read, past that invitation's email check and use limit. It reaches every scope staff have invited anyone to, of any kind, but no staff role and no staff-only scope kind | forging (within outside roles) |
 | 3 | Read every invitation (inviter, invitee address, role and scope; not the secret, which is hashed) and every admission (issuer subjects, roles, scopes and the joiner's field values) | reading |
 | 3a | Revoke any invitation, staff-written ones included, and remove any outside person | denying service |
@@ -523,7 +534,7 @@ design above, each item is marked **reading**, **forging** or **denying service*
 | 5 | Read the permission ledger: every request and decision. It holds the ledger key to verify grants, so the database grant (`SELECT` only) is the only thing between it and a forged approval | reading |
 | 6 | Insert realtime events, to anybody on them, on the channels both subsets serve, which staff screens receive | forging (shared channels only) |
 | 7 | Fill realtime send windows or move a head, so that realtime sends are refused (`backpressure`) | denying service |
-| 8 | See who is connected, and as which subject (`application_name` in `pg_stat_activity`), without the query text | reading |
+| 8 | See who is connected, and as which subject (`application_name` in `pg_stat_activity`), without the query text. It also sees every login name, the staff host's included, in `pg_stat_activity`, `pg_roles` and `pg_auth_members`; a login name gives nothing without its credential | reading |
 | 9 | Use the shared database's compute and connections until staff calls slow down or fail | denying service |
 | 10 | Start `joined` as often as it likes, with admission ids only; the job is idempotent but costs compute | denying service |
 
@@ -531,8 +542,6 @@ design above, each item is marked **reading**, **forging** or **denying service*
 
 - **Staff impersonation through forged admissions:** one admitting door (3.5).
 - **Overlapping prefixes:** UMF's checks at installation, at a signer change and at inspection (section 5).
-- **Learning the staff host's login:** no function lists signers or logins to a runtime role, and the
-  signer table is the owner's alone (section 5).
 - **Signing with the `outside` key from another login:** `wrong-signer-login` (section 5).
 - **Running any job function with any inputs through a run right on `joined`:** the function is pinned in
   the job definition, and `joined` accepts only an admission id (3.5).
@@ -575,8 +584,15 @@ limited to each host's own rows, and the database's statistics hidden. That is a
 - **Platform administrators can read every key.** On Lakebase, members of `databricks_superuser` can read
   both keys and sign as anybody (SD-035 5.1). Nothing here changes that.
 - **The installation's owner can change the signers.** Whoever acts as the owner role can add a login to
-  a signer or widen its prefixes, with no history entry and no head change (section 5). The command's own
-  audit record and inspection are what show it. This is the same reach the owner already has over keys.
+  a signer or widen its prefixes, with no history entry and no head change (section 5). It needs no command:
+  a direct `UPDATE` of the signer rows leaves no command audit record, and an added login that passes the
+  login rule, such as a SET-only role the attacker controls, passes inspection. What detects it is the
+  signer list: inspection prints the signers and a digest of them (section 5), the operator keeps that
+  output with the release, and compares it at every inspection; the operator runbook says so. The
+  `tables-migrate --signer` command also writes an audit row to `audit_events`, which the staff runtime
+  role and the operator can read and the outside role cannot (it has `INSERT` only). The store's owner can
+  delete that row, and is the same actor as the installation's owner. This is the same reach the owner
+  already has over keys.
 - **Realtime messages are hints.** Item 6 means an application should treat a realtime message as a reason
   to read again, never as data to trust.
 
@@ -600,6 +616,10 @@ not part of the retained configuration, not in any digest, and not in the migrat
   **hosts keep serving through a signer change.**
 - Inspection checks the rows for grammar, overlap and the login rule, and checks the table's protection.
   It compares them with nothing, because there is no retained copy, just as for keys.
+- **Inspection prints the signers and their digest.** It prints every signer's name, logins, kinds,
+  subject prefixes and roles, and a digest over them in a fixed canonical order, so that the same rows
+  always give the same digest. The operator records that output and compares it at the next inspection.
+  This is the only way to see a direct write by the owner role that passes every check.
 - **The cost of this form:** a signer change leaves no trace in the migration history. The command that
   makes it writes its own audit record (who, when, what changed), as key changes already must. Nothing
   recomputes the signers from the bundle. An installation's signers are known only from the installation.
@@ -697,7 +717,8 @@ them in a second copy.
   - a removed signer's key;
   - the signer table's protection;
   - the login rule per signer;
-  - a signer change with values signed before it, and a host's head observation unchanged across it.
+  - a signer change with values signed before it, and a host's head observation unchanged across it;
+  - the printed signer digest equal for equal rows in any insertion order, and changed by any one member.
 - The database harness today connects with one login per run, so `session_user` is fixed. The central
   cases need a login per session, and the harness must gain that first.
 
@@ -706,7 +727,8 @@ can use it. It rides an ordinary UMF release once the change is reviewed and mer
 to move batten's pin, and the owner tags it, asked at the time. The UMF-side review sizes it at about 8 to 11
 agent-days in six slices (U0 to U5): design, the pure core, retiring the second copy, the database corpus
 with a login per session, the host layer, and the release notes with the managed-service run. Dropping group
-prefixes and the listing function, as above, brings it to about 7 to 10. The host layer (U4) is written after
+prefixes and the listing function, as above, brings it to about 7 to 10. Printing the signers and
+their digest at inspection adds about a quarter of a day, inside that range. The host layer (U4) is written after
 UMF's prepared-tables slices rewrite the same head and session entry points. So it rides **0.11.1**, or 0.11.0
 if U4 merges before that release; 0.11.0 is not held for it.
 
@@ -772,6 +794,9 @@ Also tested:
 - a roster on the container host refuses the start;
 - audit frames name the signer, and audit rows the login that wrote them;
 - the outside login cannot insert a first admission for a `workspace-user:` subject;
+- each start refusal of 3.3's login check, one case each: a login that cannot log in, one that reaches a
+  privileged role, one that reaches a key reader or the signer table, one with an extra membership, and one
+  holding `personRole` with INHERIT;
 - a `0.1` installation serves one host as before, on the UMF release that brings `0.2`; UMF proves its
   statements unchanged byte for byte (section 5).
 
@@ -873,8 +898,8 @@ policies of 3.9, a fully compromised container host can still:
 
 It cannot act as a staff person or the batch identity, admit anybody to the staff host, run any job but
 `joined`, forge an approval, read the audit, write an audit row as another login, read a staff-only realtime
-channel, learn the staff host's login, use its key from any other login, or reach staff tokens, agent
-sessions or secret scopes.
+channel, use its key from any other login, or reach staff tokens, agent sessions or secret scopes. It
+can see login names, the staff host's included, which give nothing without the credential.
 
 - **Option 1, accept:** the cost is in the slices above.
 - **Option 2, split the stores by host with row rules:** about 3 to 4 more days. It removes the reading of
