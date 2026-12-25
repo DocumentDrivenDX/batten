@@ -18,7 +18,9 @@ ddx:
 
 **Status**: Accepted (owner direction, 2026-12-24). It amends ADR-023: decisions 1 and 3
 there are narrowed by decisions 1 to 5 here, and the approved lock digests are now listed
-here.
+here. Decision 6 is amended by
+[ADR-025](ADR-025-operator-commands-run-in-a-locked-operator-profile.md): operator commands check
+the `databricks-operator` lock, not this one.
 
 ## Problem
 

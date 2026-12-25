@@ -35,7 +35,7 @@ from typing import Any
 
 from packaging.tags import Tag, compatible_tags, cpython_tags, mac_platforms
 from packaging.utils import parse_wheel_filename
-from wheel_records import annotate
+from wheel_records import annotate, released_entry
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCKS = ROOT / "packages/batten-local/src/batten/hosting/locks"
@@ -71,11 +71,30 @@ MARKERS = {
 
 
 @dataclass(frozen=True)
+class Released:
+    name: str
+    version: str
+    url: str
+    sha256: str
+
+
+@dataclass(frozen=True)
 class Profile:
     extras: tuple[str, ...]
     picks: tuple[tuple[str, str], ...]
     targets: dict[str, str]
     seeded: tuple[tuple[str, str], ...] = ()
+    released: tuple[Released, ...] = ()
+    application: bool = True
+
+
+UMF_RUNTIME = Released(
+    "umf-migration-runtime",
+    "0.10.24",
+    "https://github.com/DocumentDrivenDX/umf/releases/download/umf-v0.10.24/"
+    "umf_migration_runtime-0.10.24-py3-none-any.whl",
+    "d308508afa72abcf7aec7ebbcc44f3400a6bf777f4871656c6734e41abead9af",
+)
 
 
 PROFILES = {
@@ -91,6 +110,13 @@ PROFILES = {
                 "sha256:a4facfe5ccfe447eb3d111dfda112da1fde132e712ef9837cd661177b2b9c380",
             ),
         ),
+    ),
+    "databricks-operator": Profile(
+        ("authoring", "lakebase", "serving"),
+        (),
+        {**MACOS, **LINUX},
+        released=(UMF_RUNTIME,),
+        application=False,
     ),
     "local": Profile(("authoring",), (), {**MACOS, **LINUX}),
 }
@@ -301,6 +327,17 @@ def resolve(name: str, profile: Profile, decision: str = DECISION) -> dict[str, 
         }
     lock = merge(name, profile, compiled, development_wheels(), decision)
     annotate(lock, OWN)
+    if profile.released:
+        lock["distributions"] = sorted(
+            [
+                *lock["distributions"],
+                *(
+                    released_entry(lock, item.name, item.version, item.url, item.sha256)
+                    for item in profile.released
+                ),
+            ],
+            key=lambda entry: (entry["name"], entry["version"]),
+        )
     seeded = dict(profile.seeded)
     for entry in lock["distributions"]:
         if entry["name"] in seeded:
@@ -322,9 +359,14 @@ def marker(lock: dict[str, Any], entry: dict[str, Any]) -> str:
 def install_file(
     lock: dict[str, Any], wheels: Path | None = None, published: Sequence[str] = ()
 ) -> str:
-    """`wheels` are installed from files; `published` are lines for wheels on PyPI."""
+    """`wheels` are installed from files; `published` are lines for wheels on PyPI.
+    A profile without an application takes only Batten's own wheels from `wheels`."""
     lines = ["--only-binary :all:", "--require-hashes"]
+    own = {name.replace("-", "_") for name in OWN}
     for path in sorted(wheels.glob("*.whl")) if wheels else ():
+        profile = PROFILES.get(lock["profile"])
+        if profile and not profile.application and path.name.split("-")[0] not in own:
+            continue
         lines.append(
             f"./wheels/{path.name} --hash=sha256:{hashlib.sha256(path.read_bytes()).hexdigest()}"
         )

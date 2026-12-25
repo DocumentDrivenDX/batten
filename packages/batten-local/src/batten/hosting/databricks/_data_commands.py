@@ -455,9 +455,11 @@ def provision_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--create-login-role", metavar="CLIENT_ID")
 
 
-def data_commands(admit: Any) -> dict[str, Any]:
+def data_commands(admit: Admit, operator: Admit) -> dict[str, Any]:
+    """`lakebase-probe` connects as the App and checks the App's profile; the table
+    commands check `operator`, the operator profile (ADR-025)."""
     return {
         "lakebase-probe": lambda argv: probe_command(argv, admit),
-        "tables-prepare": lambda argv: prepare_command(argv, admit),
-        "tables-migrate": lambda argv: tables_command(argv, admit),
+        "tables-prepare": lambda argv: prepare_command(argv, operator),
+        "tables-migrate": lambda argv: tables_command(argv, operator),
     }

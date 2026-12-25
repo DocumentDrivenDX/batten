@@ -24,8 +24,8 @@ COMMAND = PreparedCommand(
 WORKER = """
 import { readFileSync } from "node:fs";
 const out = {};
-try { out.read = readFileSync(process.argv[3], "utf8"); } catch (e) { out.read = e.code; }
-try { await fetch(process.argv[4]); out.fetch = "connected"; } catch (e) { out.fetch = "blocked"; }
+try { out.read = readFileSync(process.argv[2], "utf8"); } catch (e) { out.read = e.code; }
+try { await fetch(process.argv[3]); out.fetch = "connected"; } catch (e) { out.fetch = "blocked"; }
 process.stdout.write(JSON.stringify(out));
 """
 
@@ -95,3 +95,22 @@ def test_a_comma_in_a_path_is_refused(tmp_path: Path) -> None:
     app.source = tmp_path / "a,b.json"
     with pytest.raises(ValueError, match="comma"):
         app._argv()
+
+
+def test_a_bundle_under_a_symlinked_directory_runs(tmp_path: Path) -> None:
+    """Node checks a read against the real path; macOS's temp directory is a symlink."""
+    real = tmp_path / "real"
+    real.mkdir()
+    link = tmp_path / "link"
+    link.symlink_to(real, target_is_directory=True)
+    app = provider(link / "bundle", allow_ungated_network=True)
+    done = subprocess.run(
+        [*app._argv(), str(app.source), "http://127.0.0.1:9/"],
+        capture_output=True,
+        check=False,
+        timeout=20,
+        env={},
+        cwd=app.worker.parent,
+    )
+    assert done.returncode == 0, done.stderr.decode()
+    assert b'"read":"{}"' in done.stdout

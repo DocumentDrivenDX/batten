@@ -37,7 +37,7 @@ class Operator:
 
     def run(self, command: str, *more: str) -> int:
         argv = [str(self.bundle), str(self.release), *more]
-        code: int = data_commands(admit)[command](argv)
+        code: int = data_commands(admit, admit)[command](argv)
         return code
 
     def prepare(self, *more: str) -> int:

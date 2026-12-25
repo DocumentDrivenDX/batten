@@ -75,6 +75,7 @@ def stopped(
     admitted = SimpleNamespace(**{"stores": None, "data": data, **admits})
     for module in (command, _job_command):
         monkeypatch.setattr(module, "admit", lambda *_: admitted)
+    monkeypatch.setattr(command, "admit_operator", lambda *_: admitted)
     monkeypatch.setattr(_data_commands, "stage", stage)
     monkeypatch.setattr(_job_command, "stage", stage)
     monkeypatch.setattr(sys, "argv", ["batten-databricks", *argv])

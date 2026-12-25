@@ -6,9 +6,12 @@ requests, so a lock is annotated without downloading its wheels.
 
 from __future__ import annotations
 
+import email.parser
+import hashlib
 import importlib.metadata
 import io
 import json
+import re
 import urllib.error
 import urllib.request
 import zipfile
@@ -113,6 +116,37 @@ def published_wheels(names: Iterable[str]) -> list[str]:
         ]
         lines.append(f"{name}=={version} --hash=sha256:{digest}")
     return lines
+
+
+def released_entry(
+    lock: dict[str, Any], name: str, version: str, url: str, sha256: str
+) -> dict[str, Any]:
+    """A wheel published only as a release asset, locked on every target by the hash
+    its release lists. Its dependencies must already be in the lock."""
+    with urllib.request.urlopen(url) as response:
+        raw = response.read()
+    if hashlib.sha256(raw).hexdigest() != sha256:
+        raise SystemExit(f"{name} {version}: {url} does not have the locked hash")
+    archive = zipfile.ZipFile(io.BytesIO(raw))
+    info = f"{name.replace('-', '_')}-{version}.dist-info"
+    metadata = email.parser.Parser().parsestr(archive.read(f"{info}/METADATA").decode())
+    locked = {entry["name"] for entry in lock["distributions"]}
+    needed = {
+        re.sub(r"[-_.]+", "-", re.split(r"[\s\[<>=!~;(]", item, maxsplit=1)[0]).lower()
+        for item in metadata.get_all("Requires-Dist") or ()
+        if "extra ==" not in item
+    }
+    if missing := sorted(needed - locked):
+        raise SystemExit(
+            f"{name} {version} needs {missing}, which the lock does not hold"
+        )
+    return {
+        "name": name,
+        "version": version,
+        "targets": list(lock["targets"]),
+        "hashes": [f"sha256:{sha256}"],
+        "records": [record_digest(archive.read(f"{info}/RECORD").decode())],
+    }
 
 
 def annotate(
