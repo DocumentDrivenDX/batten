@@ -139,7 +139,6 @@
     "GraphqlOperation"
   ],
   "batten.hosting.local": [
-    "BuiltNotify",
     "CapabilityProfile",
     "GraphqlExposure",
     "GraphqlOperation",

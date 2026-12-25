@@ -9,7 +9,7 @@ from batten.hosting.local import build_notify
 from batten.network.egress import Transport
 from batten.notify import Limits, SendLedger
 from batten.notify import valid_address as valid_address
-from batten.secrets import SecretsError, SecretSource
+from batten.secrets import SecretSource
 
 SETTINGS = {"channels", "chat_ids"}
 DATABRICKS_LIMITS = Limits(sends=60, window_seconds=60, per_recipient=5, daily=2000)
@@ -37,7 +37,7 @@ def _chat_ids(value: object) -> dict[str, str]:
     return cast("dict[str, str]", dict(found))
 
 
-async def notify_binding(
+def notify_binding(
     settings: Mapping[str, object],
     *,
     ledger: SendLedger,
@@ -50,7 +50,7 @@ async def notify_binding(
     extra = sorted(set(settings) - SETTINGS)
     if extra:
         raise ValueError(f"unknown notify setting {extra[0]}")
-    built = build_notify(
+    return build_notify(
         settings,
         ledger=ledger,
         directory=RosterDirectory(roster, _chat_ids(settings.get("chat_ids", {}))),
@@ -58,11 +58,3 @@ async def notify_binding(
         transport=transport,
         defaults=DATABRICKS_LIMITS,
     )
-    for name, read in built.secrets:
-        try:
-            await read()
-        except SecretsError:
-            raise ValueError(
-                f"notify setting {name} names a secret that cannot be read"
-            ) from None
-    return built.binding

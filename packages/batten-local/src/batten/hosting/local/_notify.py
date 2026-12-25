@@ -24,12 +24,6 @@ SMTP_CREDENTIAL = {"secret_user", "secret_password"}
 Read = Callable[[], Awaitable[str]]
 
 
-@dataclass(frozen=True)
-class BuiltNotify:
-    binding: NotifyBindingConfig
-    secrets: tuple[tuple[str, Read], ...]
-
-
 def _mapping(value: object, name: str) -> Mapping[str, object]:
     if not isinstance(value, Mapping):
         raise ValueError(f"notify setting {name} must be an object")
@@ -77,7 +71,6 @@ class _Credentials:
     channel: str
     source: SecretSource
     key_for: Mapping[str, str] | None
-    needed: list[tuple[str, Read]]
 
     def read(self, section: object, name: str, field: str, purpose: str) -> Read:
         ref = _mapping(section, name).get(field)
@@ -97,7 +90,6 @@ class _Credentials:
         async def read() -> str:
             return (await secrets.resolve(purpose)).reveal()
 
-        self.needed.append((f"{name}.{field}", read))
         return read
 
 
@@ -230,17 +222,16 @@ def build_notify(
     key_for: Mapping[str, str] | None = None,
     defaults: Limits = Limits(),
     context: ssl.SSLContext | None = None,
-) -> BuiltNotify:
+) -> NotifyBindingConfig:
     channels = _mapping(settings.get("channels", {}), "channels")
     built: dict[str, ChannelBinding] = {}
-    needed: list[tuple[str, Read]] = []
     for ident, item in channels.items():
         name = f"channels.{ident}"
         section = _mapping(item, name)
         _only(name, section, CHANNEL)
         spec = _mapping(section.get("backend"), f"{name}.backend")
         kind = spec.get("kind")
-        credentials = _Credentials(ident, secrets, key_for, needed)
+        credentials = _Credentials(ident, secrets, key_for)
         if kind == "https":
             backend: HttpsBackend | SmtpBackend = _https(
                 spec, f"{name}.backend", credentials, transport
@@ -264,4 +255,4 @@ def build_notify(
             None if allowed is None else frozenset(cast("list[str]", allowed)),
             _lease(backend, section, name, section.get("lease_seconds", 120)),
         )
-    return BuiltNotify(NotifyBindingConfig(built, directory, ledger), tuple(needed))
+    return NotifyBindingConfig(built, directory, ledger)

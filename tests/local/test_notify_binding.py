@@ -189,11 +189,11 @@ async def test_the_roster_directory_addresses_people_with_a_valid_email_only():
     assert await directory.address("user:odd@example.test", "chat") is None
 
 
-async def build(settings=None, ledger=None, secrets=None, **changes):
-    return await notify_binding(
+def build(settings=None, ledger=None, **changes):
+    return notify_binding(
         settings or {"channels": {"mail": channel()}},
         ledger=ledger or Durable(),
-        secrets=secrets or Secrets({"mail-key": SECRET_VALUE}),
+        secrets=Secrets({"mail-key": SECRET_VALUE}),
         transport=Transport(),
         roster=ROSTER,
         **changes,
@@ -201,7 +201,7 @@ async def build(settings=None, ledger=None, secrets=None, **changes):
 
 
 async def test_the_databricks_binding_applies_the_tighter_defaults_and_sends():
-    binding = await build()
+    binding = build()
     mail = binding.channels["mail"]
     assert mail.limits == Limits(60, 60, 5, 2000)
     assert isinstance(mail.backend, HttpsBackend)
@@ -211,9 +211,9 @@ async def test_the_databricks_binding_applies_the_tighter_defaults_and_sends():
     )
 
 
-async def test_a_memory_ledger_is_refused_on_databricks():
+def test_a_memory_ledger_is_refused_on_databricks():
     with pytest.raises(ValueError, match="durable"):
-        await build(ledger=MemorySendLedger())
+        build(ledger=MemorySendLedger())
 
 
 @pytest.mark.parametrize(
@@ -229,15 +229,9 @@ async def test_a_memory_ledger_is_refused_on_databricks():
         ({"channels": {"m": channel()}, "chat_ids": {"sam": 1}}, "chat_ids"),
     ],
 )
-async def test_each_bad_setting_is_refused_by_name(settings, named):
+def test_each_bad_setting_is_refused_by_name(settings, named):
     with pytest.raises(ValueError, match=named.replace(".", r"\.")):
-        await build(settings)
-
-
-async def test_an_unreadable_credential_secret_is_refused_at_startup_without_its_value():
-    with pytest.raises(ValueError) as error:
-        await build(secrets=Secrets({}))
-    assert "channels.mail.backend.credential.secret" in str(error.value)
+        build(settings)
 
 
 class Gate:
@@ -268,7 +262,7 @@ async def test_a_send_records_the_credential_read_and_a_refused_send_has_none():
         Gate(),
         capture,
         settings,
-        notify=await build(),
+        notify=build(),
         permissions=PermissionBindingConfig(
             ledger, "app", "r1", await ledger.grants("app", "r1")
         ),

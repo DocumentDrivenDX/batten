@@ -165,7 +165,7 @@ def with_realtime(
     return built
 
 
-async def notifications(
+def notifications(
     deployment: Deployment, bindings: DatabricksBindings, family: StoreFamily | None
 ) -> NotifyBindingConfig | None:
     plan = deployment.stores
@@ -177,7 +177,7 @@ async def notifications(
         )
     if bindings.secrets is None or bindings.egress is None:
         raise ValueError("notification channels need the secrets and egress bindings")
-    return await notify_binding(
+    return notify_binding(
         plan.notify,
         ledger=PostgresSendLedger(family.source, family.scope),
         secrets=bindings.secrets.source,
@@ -270,7 +270,7 @@ async def compose_capabilities(
             ontology=bindings.ontology,
             model=model_binding(deployment, bindings, family),
             realtime=bindings.realtime,
-            notify=await notifications(deployment, bindings, family),
+            notify=notifications(deployment, bindings, family),
             governed=None
             if bindings.governed is None
             else GovernedBindingConfig(bindings.governed, credentials),
