@@ -1,5 +1,4 @@
 from contextlib import asynccontextmanager
-from dataclasses import replace
 from typing import Any
 
 from batten.capabilities import HostCapabilities, with_hooks
@@ -48,7 +47,7 @@ class Record:
         return None
 
     async def invoke(self, call):
-        self.seen.append(call.person)
+        self.seen.append(call.person_id)
         return OperationOutcome("succeeded", "x", {})
 
     async def aclose(self):
@@ -85,16 +84,18 @@ async def test_a_person_call_carries_the_hosts_permanent_id():
 
 async def test_a_value_the_caller_passed_is_overwritten():
     host, record = await build(Permanent())
-    await host.invoke(OperationCall("a", {}, ANA, person="workspace-user:7"))
-    await host.invoke_scoped(OperationCall("a", {}, ANA, person="workspace-user:7"))
-    await host.invoke(OperationCall("a", {}, Actor("ben"), person="workspace-user:7"))
+    await host.invoke(OperationCall("a", {}, ANA, person_id="workspace-user:7"))
+    await host.invoke_scoped(OperationCall("a", {}, ANA, person_id="workspace-user:7"))
+    await host.invoke(
+        OperationCall("a", {}, Actor("ben"), person_id="workspace-user:7")
+    )
     assert record.seen == ["workspace-user:11", "workspace-user:11", None]
     await host.aclose()
 
 
 async def test_batch_and_service_actors_have_none():
     host, record = await build(Permanent())
-    await host.invoke(OperationCall("a", {}, JOB, person="workspace-user:7"))
+    await host.invoke(OperationCall("a", {}, JOB, person_id="workspace-user:7"))
     await host.invoke(OperationCall("a", {}, ROBOT))
     assert record.seen == [None, None]
     await host.aclose()
@@ -102,7 +103,7 @@ async def test_batch_and_service_actors_have_none():
 
 async def test_an_identity_without_permanent_ids_gives_none():
     host, record = await build(Allow())
-    await host.invoke(OperationCall("a", {}, ANA, person="workspace-user:7"))
+    await host.invoke(OperationCall("a", {}, ANA, person_id="workspace-user:7"))
     assert record.seen == [None]
     await host.aclose()
 
@@ -111,12 +112,12 @@ async def test_a_hook_sees_it_and_what_it_proceeds_with_keeps_it():
     seen = []
 
     async def hook(call, context, proceed):
-        seen.append(call.person)
+        seen.append(call.person_id)
         return await proceed({"n": 1})
 
     host, record = await build(Permanent(), {"a": hook})
     scope = await host.open_scope(ANA, "req-1")
-    await host.invoke(OperationCall("a", {}, ANA, scope=scope, person="forged"))
+    await host.invoke(OperationCall("a", {}, ANA, scope=scope, person_id="forged"))
     assert seen == ["workspace-user:11"] and record.seen == ["workspace-user:11"]
-    assert replace(OperationCall("a", {}, ANA), person="p").person == "p"
+    assert replace(OperationCall("a", {}, ANA), person_id="p").person_id == "p"
     await host.aclose()

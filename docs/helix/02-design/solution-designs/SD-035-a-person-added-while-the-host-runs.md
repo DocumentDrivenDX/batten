@@ -197,23 +197,27 @@ transaction, as in 3.4.
 
 ### 3.10 How application code receives the caller's permanent id
 
-An operation's execution and a hook read it as `OperationCall.person`, a `str | None`. The runtime
+An operation's execution and a hook read it as `OperationCall.person_id`, a `str | None`. The runtime
 sets it in one place, where the host invokes an operation (`Host.invoke`, which `invoke_scoped` also
 reaches), from the host's identity service: one public method, `PersonIdentity.permanent_id(actor)`.
 It replaces whatever the caller or a transport passed, so it cannot be forged, and a hook's
 `proceed` keeps it. The signer calls the same method, so the subject signed for a call and
-`call.person` are the same string.
+`call.person_id` are the same string.
 
 - It is `None` for a batch or service actor, on an installation with a database role per person, and
   for an identity service without the method. On a shared installation a person's call that reaches
   application code always has it, because the gate refuses a person who has none (`no_permanent_id`).
-- Each host makes the string in one function: `workspace-user:<digits>` or `invited:<32 hex>` on the
-  Databricks host, `local:<32 hex>` or `invited:<32 hex>` on the local host. Code compares it by
-  equality and never parses it.
+- Each host returns the id from one method, but the string is made in three places, one for each kind
+  of person: `workspace-user:<digits>` in `_admission.permanent` for a person on the Databricks
+  roster, `invited:<32 hex>` in `invitations/_values.py` when an invitation is accepted, and
+  `local:<32 hex>` in `umf_postgres/local/_local_shared.py` for a local development identity. Code
+  compares the id by equality and never parses it.
 - It is not on `Actor`, which is made before admission, and the host's identities object is never
   handed to application code.
 - Open with the owner: whether a client person may be shown a staff person's id, which holds the
-  workspace user number. Until that is decided the id is returned as it is signed.
+  workspace user number. Until that is decided the id is returned as it is signed. Whichever way
+  it is decided, an opaque id for workspace people would have to be made once and stored, so it is
+  more than a change to `_admission.permanent`.
 
 ## 4. What UMF builds
 
