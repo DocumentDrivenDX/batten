@@ -245,8 +245,9 @@ verifies is the one it fetched itself over TLS from the issuer's token endpoint.
 - The cookie is `__Host-batten-session`: 256 random bits, `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/`, no
   `Domain`. The `__Host-` prefix makes browsers refuse it unless it is host-only, `Secure` and at `/`. It has no
   `Max-Age`: it ends with the browser or with the row.
-- The row holds the SHA-256 of the id (never the id), the issuer, the subject, the verified email or none, the
-  creation time, the last-seen time, the idle and absolute expiry, and when and why it ended.
+- The row holds the SHA-256 of the id (never the id), the issuer, the subject, the email or none and whether the
+  token stated it verified (`email_verified` as the JSON boolean `true`), both exactly as the sign-in's token gave
+  them, the creation time, the last-seen time, the idle and absolute expiry, and when and why it ended.
 - `identify` hashes the cookie and reads the row by its key, **in one statement with SD-040's removal read and
   table-model digest read** (SD-040 3.6 and 3.8): one round trip per request, on every instance. A row that has
   ended or expired, or is not there, is `session_ended`, `session_expired` or `no_session`. A cookie that is not 43
@@ -391,8 +392,19 @@ so the platform sends it no traffic (SD-038 3.8).
   standard library's IDNA codec applies the older mapping, which folds the Kelvin sign too, so a Unicode domain and
   its `xn--` form are two addresses here. Forms that a provider delivers to one mailbox but batten sees as two
   (dots or `+tags` in the local part at some providers, a Unicode domain and its ASCII form) therefore never merge.
-  That direction is safe, and the rule is not to be replaced by a normaliser. This rule replaces SD-034 5.2's
-  lower-casing of the whole address on this host.
+  That direction is safe, and the rule is not to be replaced by a normaliser. **This rule replaces SD-034 5.2's
+  lower-casing of the whole address on every host**, because one function serves the invitation match on the
+  Databricks, local and container hosts alike: the builders change `_address` in the shared invitations code
+  (`batten/invitations/_values.py`) itself, to fold `A` to `Z` only when every character is ASCII and otherwise to
+  match exactly, and never to use such an address for a merge lookup. Addresses are stored exactly as given, and
+  both sides are folded by that function at comparison, never in storage; main stores the folded value today, so
+  rows written before the change may hold a full-Unicode fold that cannot be undone, which the change's migration
+  notes (no person outside a workspace has been invited before it). The merge looks up the holder by a fold key
+  computed in Python by the same function and stored beside the address, never by PostgreSQL's `lower()`, whose
+  case mapping is not this rule.
+- **What is not an address.** An email that contains a control character (NUL among them) or is longer than 254
+  characters is treated as no email: the verifier gives `email` none and `email_verified` false, so no join fails
+  at the store instead of refusing.
 - **The email** is read only when the registration's `email` allows (3.2), only into `SignedIn.email`, and only the
   invited door reads it, at joining: to compare with the invitation's address (by the rule above), to store
   with the admission, and to find an earlier person with the same address, for the merge of 3.10. The merge is the
@@ -436,8 +448,9 @@ if the pair is unknown. The operator guide's offboarding runbook for this host i
    ended at least one admission.
 2. Then delete or disable the person at the identity provider.
 3. Nothing more for a person who signed in under several pairs (3.10): `person-end` ends the person, whichever of
-   their pairs it is given. A person ended this way who signs in again, under any pair with the same verified email,
-   is merged back into the same permanent id and holds nothing until they are invited again.
+   their pairs it is given. A person ended this way is never merged into again, so a new holder of their address
+   (a mailbox or domain given to someone else) does not become them. If the same human returns under a new pair,
+   the operator links them with `person-link`, which is audited.
 
 The same question at the same places, so no new path: the agent policy and the stream authenticator ask
 `still_admitted` today, and on this host that asks `still_signed_in` first. A refused stream closes with no error
@@ -488,11 +501,15 @@ audit, the same refusal as anybody else.
 batten has not seen before signs in, and its email is one an earlier person holds, batten merges it into that person.
 
 *When a merge happens.* At the first admitted check or join of a pair that is bound to nobody, the door looks for
-the person holding its email: the address stored with their admissions or recorded with a pair already bound to
-them, compared by the rule of 3.6, so an address with a character outside ASCII is never looked up. It merges only
-when all of these hold:
+the person whose **current address** is its email, compared by the rule of 3.6, so an address with a character
+outside ASCII is never looked up. A person's current address is one value per person: the address of their first
+admission, replaced in the door's transaction at each admitted sign-in of any of their pairs whose email counts as
+verified (3.2). Older addresses stay with the admissions and in the audit and are never looked up, so an address a
+person has left behind, which may lapse and be given to someone else, does not lead to them. The door decides from
+the email and `email_verified` the session row took from this sign-in's token (3.4), and from nothing else. It
+merges only when all of these hold:
 
-- the ID token said `email_verified: true` at this sign-in. An email the issuer did not state it verified does not
+- the ID token said `email_verified` as the JSON boolean `true` at this sign-in (a string `"true"` is not). An email the issuer did not state it verified does not
   merge, even under the registration's `"issuer"` setting (3.2), until the owner answers the question of section 9;
   if a person already holds it, the pair is refused `merge_unverified` and no new person is made for it either;
 - exactly one person holds the address. If more than one does, the pair is refused `merge_ambiguous` and the
@@ -500,10 +517,13 @@ when all of these hold:
 - the pair is bound to nobody. A pair is bound once, to one person, and is never moved by a later email: a person
   whose address changes at the issuer keeps their binding, and a pair cannot be pointed at another person by
   changing its email;
+- the person has not been ended by `person-end` (3.8). A pair whose address is an ended person's is refused
+  `merge_ended`, and no new person is made for it; an operator who knows it is the same human links it with
+  `person-link`;
 - the registration reads the issuer's email (`email` is not `"never"`).
 
-It is done in one transaction under the application's join lock (SD-034 5.11), so two new pairs with one address
-cannot each make a person. `person-link` takes the same lock, so a link and a merge of one address cannot
+It is done in one transaction under the application's join lock (SD-034 5.11), taken before the holder is looked
+up, so two new pairs with one address cannot each make a person. `person-link` takes the same lock, so a link and a merge of one address cannot
 interleave.
 
 *A merge across issuers.* With two issuers registered, the merge joins a pair from either to a person who came
@@ -515,7 +535,9 @@ Google
 ([verifying an ID token](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token)) documents that it is not authoritative for an address outside its own mail service unless the token carries
 `hd`. **The operator guide says, where it describes registering an issuer**: registering a second issuer extends the
 merge to it; register only issuers whose verification you would accept for every person. With one issuer, as in the
-first release, nothing more is needed.
+first release, nothing more is needed. If a second issuer is ever added, restricting the merge to pairs from the
+same issuer is the cheaper guard, since the motivating cases (a recreated account, a changed client registration)
+stay within one issuer; that is the owner's decision then.
 
 *What it writes.* A row in `identity_links` binding the pair, with its verified email, to the earlier permanent id,
 and the required audit row `identity:merged`: the permanent id, the pair's issuer id and subject, and the pair it
@@ -524,9 +546,11 @@ pair never had a permanent id of its own, so no admission, grant, exclusion or a
 it. The grants and exclusions SD-042 5 moves at a link have nothing to move here.
 
 *What each side sees.* The person signs in and is their earlier self at once, with every live admission, grant and
-row they had; their roles are still cut to what the new pair's issuer may hold (3.7). A person who was ended or
-removed comes back as the same id with nothing live, and needs a new invitation. Nothing they held before comes
-back with it, grants included, because `person-end` deletes the person's allow rows in the grant record (3.8). The operator sees the audit row.
+row they had; their roles are still cut to what the new pair's issuer may hold (3.7). A person whose admissions
+were all removed, without `person-end`, is merged as the same id with nothing live, and needs a new invitation. An
+ended person is not merged into (`merge_ended`); a returning human is linked by the operator, and gets back nothing
+they held, grants included, because `person-end` deleted the person's allow rows in the grant record (3.8). The
+operator sees the audit row.
 The permanent id the application holds for the person never changes, so it has nothing to carry over, and the
 `linked` step below is not started at a merge.
 
@@ -660,7 +684,11 @@ Every refusal is a test:
 | A bound pair whose email changes to another person's address | Still the first person; no merge |
 | Two new pairs with one new address joining at once | One person, one merge |
 | A merged pair from an issuer that may not hold a role the person holds | That role is cut (3.7) |
-| A person ended with `person-end`, then signing in under a new pair with the same address | Merged into the same id; admitted to nothing; their earlier allow rows are gone and an exclusion still applies; invited to one scope, they reach only that scope |
+| A person ended with `person-end`, then a new pair with the same address | `merge_ended`; no new person |
+| The same human then linked with `person-link` | The same id, admitted to nothing; their earlier allow rows are gone and an exclusion still applies; invited to one scope, they reach only that scope |
+| A person whose current address changed at a later sign-in; a new pair with the earlier address | Not merged: only the current address is looked up |
+| `email_verified` as the string `"true"`, as `1`, as `null` | Not stated verified |
+| An email with a NUL or another control character; one of 255 characters | No email |
 | `person-link` and a merge of one address at once | One waits for the other's lock; the refusal for a third person's address holds |
 | `person-link` for a never-admitted pair with a new address | Bound to the earlier id; `linked` not started |
 | `person-link` for the pair of a newer admitted id | Signs in as the earlier id; the newer id's admissions dropped on both hosts with an `identity_removals` row per scope; `joined` runs for each inserted admission and the earlier id can read the scope; a capped invitation is not counted used again; a held admission is not duplicated; the newer id's grant rows, allows and exclusions, name the earlier id |
@@ -777,8 +805,9 @@ identity provider; self-registration.
 - A host becomes ready once every issuer has been fetched once; an issuer outage after that refuses new sign-ins
   from it and nothing else.
 - `person-end` ends every session and admission of one person at the next call on every instance.
-- A person who signs in under a new pair with the same verified email is the same person at once, and nothing is
-  merged on an email the issuer did not state it verified.
+- A person who signs in under a new pair with their current verified email is the same person at once; nothing is
+  merged on an email the issuer did not state it verified, on an address the person has left behind, or into an
+  ended person.
 - After `person-link` joins two ids, the newer id is never signed again, its admissions and grant rows are the
   earlier id's, and a declared `linked` step got both ids whether or not it succeeded.
 
@@ -796,7 +825,10 @@ happens, when it is refused, and what it writes.
 What the choice accepts, as it was put: whoever controls a verified address later inherits everything the earlier
 holder of that address was admitted to, with no invitation, so a merge is the main way to take over a person, and
 the refusals of 3.10 are its guard. What it gains: no operator step, and no lost continuity for a person who signs
-in under a new identity with the same verified email.
+in under a new identity with the same verified email. Two ways an address passes to someone else are closed by
+rule within the decision: only a person's current address is looked up, so an address they have left behind does
+not lead to them, and an ended person is never merged into, so an address reissued after offboarding does not
+either (3.10).
 
 **Open to the owner: may an email the operator has marked as trusted for an issuer (`"issuer"`), which the token
 does not state as verified, merge a new sign-in into an earlier person?** The first deployment's issuer is expected
@@ -818,8 +850,9 @@ not help on the first issuer.
   change of client registration locks out everyone from that issuer until each is linked.
 
 **Recommended: yes**, for an issuer marked `"issuer"` after run A, because its addresses already redeem invitations
-on that same trust (3.2, and the SD-034 question 6 row of 3.10), so the merge adds no trust the invitation does not
-already give. Until the owner answers, the record holds the safe reading: no merge on an unstated email. The answer
+on that same trust (3.2, and the SD-034 question 6 row of 3.10), so the merge rests on the same trust that already
+lets those addresses redeem invitations; what differs is the reach: a wrongly issued address then takes over
+everything the earlier person had, not just one invited scope. Until the owner answers, the record holds the safe reading: no merge on an unstated email. The answer
 goes into 3.2, 3.10 and the tests (the `merge_unverified` row under `"issuer"`).
 
 **Decided in this record and accepted with it:**
