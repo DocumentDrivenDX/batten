@@ -4,12 +4,11 @@ import json
 from pathlib import Path
 from zipfile import ZipFile
 
-import prepare_databricks_app
 import pytest
-from batten.hosting.databricks import _deployment
+from batten.hosting.databricks import _deployment, _preparation
 from batten.hosting.databricks._deployment import load, pin
+from batten.hosting.databricks._preparation import prepare
 from batten.hosting.databricks.identity import DatabricksIdentities
-from prepare_databricks_app import prepare
 from starlette.requests import Request
 
 POLICY = {"kind": "policy", "profile": "p", "resources": []}
@@ -19,7 +18,7 @@ POLICY = {"kind": "policy", "profile": "p", "resources": []}
 def release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, str]:
     monkeypatch.setattr(_deployment, "installed", _deployment.locked)
     monkeypatch.setattr(
-        prepare_databricks_app,
+        _preparation,
         "compile_install_statements",
         lambda _command: ["SELECT 1"],
     )

@@ -64,10 +64,6 @@ PLATFORMS = {
     ],
     "darwin-arm64": list(mac_platforms((14, 0), "arm64")),
 }
-MARKERS = {
-    "linux-x86_64": "sys_platform == 'linux' and platform_machine == 'x86_64'",
-    "darwin-arm64": "sys_platform == 'darwin' and platform_machine == 'arm64'",
-}
 
 
 @dataclass(frozen=True)
@@ -349,34 +345,21 @@ def encode(lock: dict[str, Any]) -> bytes:
     return (json.dumps(lock, indent=2) + "\n").encode()
 
 
-def marker(lock: dict[str, Any], entry: dict[str, Any]) -> str:
-    if len(entry["targets"]) == len(lock["targets"]):
-        return ""
-    found = sorted({MARKERS[where.rsplit("-py", 1)[0]] for where in entry["targets"]})
-    return " ; " + " or ".join(f"({item})" for item in found)
-
-
 def install_file(
     lock: dict[str, Any], wheels: Path | None = None, published: Sequence[str] = ()
 ) -> str:
-    """`wheels` are installed from files; `published` are lines for wheels on PyPI.
-    A profile without an application takes only Batten's own wheels from `wheels`."""
-    lines = ["--only-binary :all:", "--require-hashes"]
-    own = {name.replace("-", "_") for name in OWN}
-    for path in sorted(wheels.glob("*.whl")) if wheels else ():
-        profile = PROFILES.get(lock["profile"])
-        if profile and not profile.application and path.name.split("-")[0] not in own:
-            continue
-        lines.append(
-            f"./wheels/{path.name} --hash=sha256:{hashlib.sha256(path.read_bytes()).hexdigest()}"
-        )
-    lines.extend(published)
-    for entry in lock["distributions"]:
-        hashes = "".join(f" \\\n    --hash={item}" for item in entry["hashes"])
-        lines.append(
-            f"{entry['name']}=={entry['version']}{marker(lock, entry)}{hashes}"
-        )
-    return "\n".join(lines) + "\n"
+    source = str(ROOT / OWN["novirhyza-batten-local"] / "src")
+    if source not in sys.path:
+        sys.path.append(source)
+    from batten.hosting.databricks._install_file import install_file as install_text
+
+    profile = PROFILES.get(lock["profile"])
+    return install_text(
+        lock,
+        wheels,
+        published,
+        application=profile is None or profile.application,
+    )
 
 
 def recorded(lock: dict[str, Any], raw: bytes, records: Path = RECORDS) -> bool:

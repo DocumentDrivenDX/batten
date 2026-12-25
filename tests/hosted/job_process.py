@@ -6,12 +6,12 @@ from typing import Any
 import pytest
 from batten.hosting.databricks import _job_command
 from batten.hosting.databricks._documents import digest
+from batten.hosting.databricks._preparation import OWN_BUNDLE
 from batten.permissions import Approver, Ledger, PermissionsError, Policy
 from batten.postgres import ConnectionSource, SourceSettings
 from batten.postgres.permissions import LedgerKeys, PostgresEventStore
 from batten.umf_postgres.hosted_tables import HostedTables
 from job_release import SP_ID
-from prepare_databricks_app import OWN_BUNDLE
 from table_deployment import RESOURCE
 from test_served_tables import KEY, Place, running
 

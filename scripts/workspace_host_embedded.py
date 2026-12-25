@@ -57,8 +57,8 @@ def prepare_job_release(
 ) -> str:
     """The fabricated release prepared for an embedded host: `write` runs as the service
     principal, which holds `admin`, from one job and one five-minute schedule."""
+    from batten.hosting.databricks._preparation import prepare
     from batten.hosting.databricks._relational import data_binding
-    from prepare_databricks_app import prepare
 
     release(folder)
     service = f"service-principal:{principal}"
@@ -124,7 +124,7 @@ def prepare_job_release(
 def operator_environment(root: Path, wheels: Path) -> Path:
     """The operator's locked environment (ADR-025) on this machine: Python 3.11, installed with
     pip from the hash-checked file, Batten's wheels and UMF's released migration runtime."""
-    from app_install import write_operator_install
+    from batten.hosting.databricks._preparation import write_operator_install
 
     venv = root / "operator"
     python = subprocess.run(

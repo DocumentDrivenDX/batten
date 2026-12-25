@@ -246,8 +246,8 @@ def prepared_release(
 ) -> str:
     """The fabricated release prepared against Batten's wheels in `folder / "wheels"`, with
     nothing read from a workspace."""
+    from batten.hosting.databricks._preparation import prepare
     from batten.hosting.databricks._relational import data_binding
-    from prepare_databricks_app import prepare
 
     release(folder)
     (folder / "identities.json").write_text(

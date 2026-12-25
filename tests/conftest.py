@@ -36,7 +36,7 @@ from psycopg.conninfo import conninfo_to_dict
 @pytest.fixture(autouse=True)
 def published_batten(monkeypatch: pytest.MonkeyPatch) -> None:
     """Preparation without wheels pins Batten's own from PyPI; tests use fabricated pins."""
-    module = sys.modules.get("app_install")
+    module = sys.modules.get("batten.hosting.databricks._preparation")
     if module is not None:
         monkeypatch.setattr(
             module,

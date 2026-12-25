@@ -7,11 +7,9 @@ from pathlib import Path
 from unittest.mock import patch
 from zipfile import ZipFile
 
-import app_install
-import prepare_databricks_app
 import pytest
 from batten.contracts import Actor, OperationCall, OperationOutcome
-from batten.hosting.databricks import _deployment
+from batten.hosting.databricks import _deployment, _preparation
 from batten.hosting.databricks.__main__ import definitions_command, job_command, main
 from batten.hosting.databricks._deployment import Deployment, load, pin
 from batten.hosting.databricks._job import (
@@ -20,9 +18,9 @@ from batten.hosting.databricks._job import (
     run_job,
     wheel_task,
 )
+from batten.hosting.databricks._preparation import prepare
 from batten.hosting.databricks.identity import DatabricksIdentities, JobIdentity
 from batten.umf_postgres.hosted import DatabaseUnreachable
-from prepare_databricks_app import prepare
 
 POLICY = {"kind": "policy", "profile": "p", "resources": []}
 
@@ -62,16 +60,12 @@ def published(names: list[str]) -> list[str]:
     return [f"{name}==0.1.0 --hash=sha256:{'0' * 64}" for name in sorted(names)]
 
 
-def build(
+def release_archive(
     tmp_path: Path,
-    jobs: object,
-    people: object,
-    capabilities: object | None = None,
     actions: tuple[dict[str, object], ...] = (
         {"id": "submit", "authorization": POLICY},
     ),
-    mode: str = "standalone",
-) -> tuple[Path, Path, str]:
+) -> Path:
     source = json.dumps({
         "id": "example.app",
         "umf": "0.10.0",
@@ -100,6 +94,20 @@ def build(
         bundle.writestr("worker.mjs", worker)
     for name in ("worker.mjs", "app.js", "app.css"):
         (tmp_path / name).write_bytes(f"hosted {name}".encode())
+    return archive
+
+
+def build(
+    tmp_path: Path,
+    jobs: object,
+    people: object,
+    capabilities: object | None = None,
+    actions: tuple[dict[str, object], ...] = (
+        {"id": "submit", "authorization": POLICY},
+    ),
+    mode: str = "standalone",
+) -> tuple[Path, Path, str]:
+    archive = release_archive(tmp_path, actions)
     people_file = tmp_path / "identities.json"
     people_file.write_text(json.dumps(people))
     jobs_file = None
@@ -112,11 +120,11 @@ def build(
         capabilities_file.write_text(json.dumps(capabilities))
     with (
         patch.object(
-            prepare_databricks_app,
+            _preparation,
             "compile_install_statements",
             return_value=["SELECT 1"],
         ),
-        patch.object(app_install, "published_wheels", published),
+        patch.object(_preparation, "published_wheels", published),
     ):
         approval = prepare(
             archive,

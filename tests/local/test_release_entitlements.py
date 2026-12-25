@@ -13,6 +13,7 @@ from _ungated import cli_args
 from batten.hosting.databricks import __main__ as standalone
 from batten.hosting.databricks import _deployment
 from batten.hosting.databricks._deployment import Deployment, load
+from batten.hosting.databricks._preparation import prepare
 from batten.hosting.databricks._stage import stage
 from batten.hosting.databricks.embedded import EmbeddedHost
 from batten.hosting.databricks.identity import DatabricksIdentities, Verified
@@ -24,7 +25,6 @@ from batten.umf_postgres.local import hosted_worker
 from batten.umf_postgres.local.install_plan import write_install_plan
 from batten.umf_postgres.local.prepared import PreparedCommand
 from pgsupport import LOGIN, PgServer
-from prepare_databricks_app import prepare
 from prepare_postgres_install import compile_install_statements
 from release_fixture import CAPABILITIES, ENTITLEMENTS, EXPECTED, LOCAL_USER, release
 from starlette.testclient import TestClient

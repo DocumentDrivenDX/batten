@@ -1282,5 +1282,19 @@
     "mcp_key",
     "parse_catalog",
     "serve_stdio"
+  ],
+  "batten.testing": [
+    "FakeWorkspace",
+    "Me",
+    "Prepared",
+    "approve",
+    "bindings",
+    "embedded_host",
+    "prepare",
+    "provision",
+    "run_job"
+  ],
+  "batten.testing.workspace": [
+    "main"
   ]
 }

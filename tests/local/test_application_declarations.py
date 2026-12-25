@@ -7,7 +7,7 @@ import host_locks
 import pytest
 import wheel_records
 from batten.hosting.databricks import _declared, _deployment, _environment, _lock
-from prepare_databricks_app import prepare
+from batten.hosting.databricks._preparation import prepare
 from test_databricks_jobs_deployment import build, identities
 from test_host_locks import LOCK
 
@@ -52,7 +52,7 @@ def test_the_preparation_declares_the_wheels_and_only_the_host_start_checks_them
 ) -> None:
     """The preparation writes the App's install file and pins it beside the wheels."""
     monkeypatch.setattr(
-        "prepare_databricks_app.compile_install_statements",
+        "batten.hosting.databricks._preparation.compile_install_statements",
         lambda _command: ["SELECT 1"],
     )
     wheels = tmp_path / "wheels"

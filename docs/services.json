@@ -619,6 +619,27 @@
       ]
     },
     {
+      "id": "testing",
+      "status": "shipped",
+      "kind": "module",
+      "package": "novirhiza-batten-testing",
+      "imports": [
+        "batten.testing"
+      ],
+      "summary": "Test support for an application on the Databricks host: `prepare`, `provision` and `approve` run batten's own preparation, store provisioning and release approval; `embedded_host` and `run_job` start the host over prepared documents, calling `load` and taking no keys or authors; `FakeWorkspace` is a TLS server on a loopback port that answers the person's own read (SCIM `Me`) and a service principal's machine-to-machine sign-in, and points the process at itself while entered.",
+      "contract": null,
+      "guide": null,
+      "tests": [
+        "tests/local/test_batten_testing.py"
+      ],
+      "gaps": [
+        "The fake answers only the person's read and the principal's sign-in: no serving, secret scopes or jobs yet",
+        "The host entries and `approve` read batten's keys from the environment until the secrets binding lands",
+        "The host entries and `provision` need PostgreSQL; there is no in-memory store family",
+        "Installed beside an App or job it fails the start check; it is for development environments only"
+      ]
+    },
+    {
       "id": "vector",
       "status": "shipped",
       "kind": "module",
