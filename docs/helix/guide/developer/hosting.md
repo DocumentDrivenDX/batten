@@ -926,18 +926,17 @@ included. So:
 2. As the provisioning identity, create the login with nothing but `LOGIN`:
    `CREATE ROLE notebook_host LOGIN NOREPLICATION NOSUPERUSER NOCREATEROLE NOCREATEDB NOBYPASSRLS`. Then give
    it a long random password, generated inside a job in the workspace and written straight to a secret;
-   never print it. Send the server a SCRAM verifier made on the client, not the password, so the password
-   is not in the statement that a server log or `pg_stat_statements` may keep. With psycopg:
+   never print it. Lakebase accepts only a plaintext password in `ALTER ROLE` (a SCRAM verifier is refused with
+   `Neon only supports being given plaintext passwords`; local PostgreSQL takes either), so the password is
+   in the statement that a server log or `pg_stat_statements` may keep. Rotate it if either is turned on.
+   With psycopg:
 
    ```python
    password = secrets.token_urlsafe(32)
-   verifier = db.pgconn.encrypt_password(
-       password.encode(), b"notebook_host", b"scram-sha-256"
-   ).decode()
-   db.execute(sql.SQL("ALTER ROLE notebook_host PASSWORD {}").format(sql.Literal(verifier)))
+   db.execute(sql.SQL("ALTER ROLE notebook_host PASSWORD {}").format(sql.Literal(password)))
    ```
 
-   This was checked on local PostgreSQL 18; the workspace run set the password in plain SQL.
+   This ran on the dev workspace on 2026-12-25 (the shared-notes example, below).
 3. Put the whole connection string in that secret: `host`, `port`, `dbname`, `user`, `password`,
    `sslmode=verify-full` and `sslrootcert=/etc/ssl/certs/ca-certificates.crt`.
 4. Bind the data with the DSN binding, `{"connection": "dsn", "identity": "shared"}`, and name the login as
@@ -958,8 +957,12 @@ deploy the App at once; on the dev workspace the calls failed for about 27 secon
 This needs the `umf-migration-runtime` wheel of UMF 0.10.24 or later, which can write the key; it is a
 release asset of the UMF release, not on PyPI, so check it against the release's `SHA256SUMS`. It ran on
 local PostgreSQL 18 with Lakebase imitated, and on the dev workspace on 2026-12-23 with one person, the
-password login above and the key in a Databricks secret (SD-035 5.2). That two people see only their own
-rows is shown by the native tests, not on a workspace. Invitations on a shared installation have not run end to end on the Databricks
+password login above and the key in a Databricks secret (SD-035 5.2). It ran again on 2026-12-25 on the
+[shared-notes example](../../../../examples/shared-notes/README.md), by the steps of the platform runbook, still with one person.
+`--identity-key-secret` writes the secret with `WorkspaceClient()` in the command's own process. A child process
+of a serverless job cannot sign in by itself, and the install stops with `identity_key_store_failed`, leaving
+nothing installed; give the child `DATABRICKS_HOST` and `DATABRICKS_TOKEN` from the job's client for that one
+command. That two people see only their own rows is shown by the native tests, not on a workspace. Invitations on a shared installation have not run end to end on the Databricks
 host: the start allows them, and the door and signing are each tested, but no test has an invited person
 join and then call the tables there.
 

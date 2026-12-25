@@ -1,0 +1,10 @@
+command: [python, -P, -m, batten.hosting.databricks, notes.bab, deployment]
+env:
+  - {name: BATTEN_APP_ORIGIN, value: "fill in: the App's exact https address"}
+  - {name: BATTEN_ENVIRONMENT_SHA256, value: "fill in: the digest the preparation script printed"}
+  - {name: BATTEN_POSTGRES_RESOURCE, value: "postgres:notes"}
+  - {name: BATTEN_IDENTITY_VERIFICATION, value: token}
+  - {name: BATTEN_AUDIT_DIRECTORY, value: /tmp/batten-audit}
+  - {name: BATTEN_HOST_MATERIAL, valueFrom: host-material}
+  - {name: BATTEN_IDENTITY_KEY, valueFrom: identity-key}
+  - {name: BATTEN_DATABASE_URL, valueFrom: database-url}

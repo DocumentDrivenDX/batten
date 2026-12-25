@@ -1,0 +1,299 @@
+{
+  "umf": "0.10.0",
+  "id": "batten.examples.notes",
+  "title": "Notes with one owner each",
+  "vocabularies": {
+    "umf.tables": {
+      "version": "0.1.0"
+    }
+  },
+  "modules": [
+    {
+      "id": "notes",
+      "namespace": "batten.examples.notes",
+      "elements": [
+        {
+          "id": "note_id",
+          "name": "note_id",
+          "kind": "field",
+          "scalarType": "string",
+          "cardinality": "one",
+          "nullability": "required",
+          "extensions": {}
+        },
+        {
+          "id": "note_owner",
+          "name": "note_owner",
+          "kind": "field",
+          "scalarType": "string",
+          "cardinality": "one",
+          "nullability": "required",
+          "extensions": {}
+        },
+        {
+          "id": "note_body",
+          "name": "note_body",
+          "kind": "field",
+          "scalarType": "string",
+          "cardinality": "one",
+          "nullability": "required",
+          "extensions": {}
+        },
+        {
+          "id": "Note",
+          "name": "Note",
+          "kind": "record",
+          "members": [
+            {
+              "module": "notes",
+              "element": "note_id"
+            },
+            {
+              "module": "notes",
+              "element": "note_owner"
+            },
+            {
+              "module": "notes",
+              "element": "note_body"
+            }
+          ],
+          "keys": [
+            {
+              "id": "primary",
+              "name": "primary",
+              "primary": true,
+              "fields": [
+                {
+                  "module": "notes",
+                  "element": "note_id"
+                }
+              ]
+            }
+          ],
+          "extensions": {}
+        }
+      ],
+      "relationships": [],
+      "extensions": {
+        "umf.tables": {
+          "profile": "postgresql18/0.1",
+          "tables": [
+            {
+              "id": "note",
+              "record": {
+                "module": "notes",
+                "element": "Note"
+              },
+              "name": "note",
+              "columns": [
+                {
+                  "field": {
+                    "module": "notes",
+                    "element": "note_id"
+                  },
+                  "name": "note_id",
+                  "nativeType": {
+                    "kind": "text"
+                  }
+                },
+                {
+                  "field": {
+                    "module": "notes",
+                    "element": "note_owner"
+                  },
+                  "name": "note_owner",
+                  "nativeType": {
+                    "kind": "text"
+                  }
+                },
+                {
+                  "field": {
+                    "module": "notes",
+                    "element": "note_body"
+                  },
+                  "name": "note_body",
+                  "nativeType": {
+                    "kind": "text"
+                  }
+                }
+              ],
+              "indexes": [],
+              "checks": [],
+              "foreignKeys": [],
+              "policy": {
+                "mode": "native-rls",
+                "person": {
+                  "select": {
+                    "kind": "owner",
+                    "field": {
+                      "module": "notes",
+                      "element": "note_owner"
+                    }
+                  },
+                  "insert": {
+                    "kind": "owner",
+                    "field": {
+                      "module": "notes",
+                      "element": "note_owner"
+                    }
+                  },
+                  "update": {
+                    "kind": "owner",
+                    "field": {
+                      "module": "notes",
+                      "element": "note_owner"
+                    }
+                  },
+                  "delete": {
+                    "kind": "owner",
+                    "field": {
+                      "module": "notes",
+                      "element": "note_owner"
+                    }
+                  }
+                },
+                "batch": {
+                  "select": {
+                    "kind": "allow"
+                  },
+                  "insert": {
+                    "kind": "allow"
+                  },
+                  "update": {
+                    "kind": "allow"
+                  },
+                  "delete": {
+                    "kind": "allow"
+                  }
+                }
+              }
+            }
+          ],
+          "seedSets": [],
+          "commands": [
+            {
+              "version": "umf.table-operation/0.1",
+              "id": "list_notes",
+              "parameters": [],
+              "consistency": "statement",
+              "replay": "none",
+              "body": {
+                "kind": "read",
+                "table": "note",
+                "fields": [
+                  {
+                    "module": "notes",
+                    "element": "note_id"
+                  },
+                  {
+                    "module": "notes",
+                    "element": "note_owner"
+                  },
+                  {
+                    "module": "notes",
+                    "element": "note_body"
+                  }
+                ],
+                "where": {
+                  "op": "all"
+                },
+                "orderBy": [
+                  {
+                    "field": {
+                      "module": "notes",
+                      "element": "note_id"
+                    },
+                    "direction": "asc"
+                  }
+                ],
+                "result": "page",
+                "cursorKey": "primary",
+                "maxRows": 50
+              }
+            },
+            {
+              "version": "umf.table-operation/0.1",
+              "id": "add_note",
+              "parameters": [
+                {
+                  "id": "note_id",
+                  "field": {
+                    "module": "notes",
+                    "element": "note_id"
+                  }
+                },
+                {
+                  "id": "note_owner",
+                  "field": {
+                    "module": "notes",
+                    "element": "note_owner"
+                  }
+                },
+                {
+                  "id": "note_body",
+                  "field": {
+                    "module": "notes",
+                    "element": "note_body"
+                  }
+                }
+              ],
+              "consistency": "transaction",
+              "replay": "caller-key-required",
+              "body": {
+                "kind": "insert",
+                "table": "note",
+                "values": [
+                  {
+                    "field": {
+                      "module": "notes",
+                      "element": "note_id"
+                    },
+                    "value": {
+                      "kind": "parameter",
+                      "parameter": "note_id"
+                    }
+                  },
+                  {
+                    "field": {
+                      "module": "notes",
+                      "element": "note_owner"
+                    },
+                    "value": {
+                      "kind": "parameter",
+                      "parameter": "note_owner"
+                    }
+                  },
+                  {
+                    "field": {
+                      "module": "notes",
+                      "element": "note_body"
+                    },
+                    "value": {
+                      "kind": "parameter",
+                      "parameter": "note_body"
+                    }
+                  }
+                ],
+                "returning": [
+                  {
+                    "module": "notes",
+                    "element": "note_id"
+                  },
+                  {
+                    "module": "notes",
+                    "element": "note_owner"
+                  },
+                  {
+                    "module": "notes",
+                    "element": "note_body"
+                  }
+                ],
+                "maxRows": 1
+              }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}
