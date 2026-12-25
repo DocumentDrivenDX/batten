@@ -1128,6 +1128,11 @@ earlier migration too, and UMF compares them with the history in the database.
 `tables-prepare` refuses the same things as for an install, and a previous migration that does not end
 at the previous model. This ran on local PostgreSQL 18 only, with two upgrades in a row.
 
+**Take the restore point before an upgrade as a physical one**, such as a Lakebase branch or point-in-time
+recovery, not a `pg_dump`. The installation records the object id of the head view, and a logical
+restore creates the view again under a new id. A database restored that way does not start a host:
+it fails with `head-view-catalog-mismatch`.
+
 ### Serve UMF tables
 
 With the provider `batten.umf_postgres.hosted`, the standalone and the embedded host answer the
