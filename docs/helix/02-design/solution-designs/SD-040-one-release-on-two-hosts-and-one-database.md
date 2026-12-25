@@ -468,9 +468,9 @@ Two more pieces of the identity component are SD-039's, and their grants are set
   person who joined. The outside role inserts it with the admission and may not update it; no role may
   update it. Both roles may read it. `invitation_admissions` also gains `login`, filled from `session_user`,
   and its `joined_at` is filled with the database's `clock_timestamp()` and may not be inserted, so that
-  every admission row says which login wrote it and when. It is part of item 3 of 4.1. A known verified email arriving under a new
-  sign-in identity is merged into the earlier person by a link row (SD-039 3.10, the owner's decision of
-  2026-12-25). Nothing in this record depends on a refusal there.
+  every admission row says which login wrote it and when. It is part of item 3 of 4.1. The automatic merge
+  on a verified email (SD-039 3.10, the owner's decision of 2026-12-25) never reads this column or the
+  address in a link; it reads only a person's current address in `identity_addresses`, below.
 - **Person links.** `identity_links (application, issuer, subject, email, person_id, linked_at,
   linked_by, login)` binds a sign-in pair to a permanent id, one row per pair (the pair is the key). The
   outside role may select from it, to find a person by a bound pair, and insert into it, for the merge at a
@@ -481,8 +481,27 @@ Two more pieces of the identity component are SD-039's, and their grants are set
   pairs (updates `person_id`) at a link. Nobody deletes a link. The staff role has no grant on it. While it
   is taken over, inserting a link gives a container host nothing it did not already have: it can already
   bind a pair it chooses to any `invited:` id through an admission row, which is found by its pair (items 1
-  and 2 of 4.1). What it adds is what outlasts the compromise: a link cannot be ended, only rebound, and an
-  address planted in a link or an admission can draw a later invitee into the attacker's id (item 11 of 4.1).
+  and 2 of 4.1). What it adds is what outlasts the compromise: a link cannot be ended, only rebound (item 11
+  of 4.1).
+- **Current addresses.** `identity_addresses (application, person_id, address, fold_key, login, set_at)`
+  holds each person's current address, which is the only thing the merge looks up (SD-039 3.10). It is
+  append-only: the newest row for an application and person is the current address, and a newest row whose
+  `address` is null means the person has none and is found by nobody. `address` is kept exactly as given;
+  `fold_key` is computed by batten's own fold function (SD-039 3.6), never by PostgreSQL's `lower()`.
+  `login` defaults to `session_user` and `set_at` to the database's `clock_timestamp()`, and neither is in
+  any role's insert column grant. It holds many rows per person, so its key is a surrogate sequence, not
+  (application, person_id). An index on (application, person_id, set_at) finds the newest row, and a
+  non-unique index on (application, fold_key) serves the lookup, so that two holders are both seen and the
+  merge is refused `merge_ambiguous`. The outside role may select from it and insert only `application`,
+  `person_id`, `address` and `fold_key`; its insert policy admits only a `person_id` with the `invited:`
+  prefix that has no `identity_ended` row. It may not update or delete.
+- **The ended mark.** `identity_ended (application, person_id, ended_at, login)`, keyed by (application,
+  person_id) so that it is set once; `ended_at` and `login` are filled by the database. The outside role may
+  only select from it.
+- **The operator's writes.** The operator may insert into both tables: `person-end` inserts a row with no
+  address and the ended mark, and `person-link` inserts a row with no address for the newer id. Nobody
+  updates or deletes a row of either table. The staff role has no grant on either, and the staff host never
+  reads them.
 - **One binding per pair.** A pair is bound once, to one person (SD-039 3.10), and the database keeps that
   true for the outside role: a trigger refuses its insert of a link whose pair has a live admission (no
   `removed_at`) under a different `person_id`, and its insert of an admission whose pair has a link to a
@@ -593,7 +612,7 @@ design above, each item is marked **reading**, **forging** or **denying service*
 | 8 | See who is connected, and as which subject (`application_name` in `pg_stat_activity`), without the query text. It also sees every login name, the staff host's included, in `pg_stat_activity`, `pg_roles` and `pg_auth_members`; a login name gives nothing without its credential | reading |
 | 9 | Use the shared database's compute and connections until staff calls slow down or fail | denying service |
 | 10 | Start `joined` as often as it likes, with admission ids only; the job is idempotent but costs compute | denying service |
-| 11 | Leave forgeries that outlast the compromise. A link it writes keeps sending its pair to the chosen `invited:` id on a rebuilt host, because a link cannot be ended, only rebound by the operator. And through the automatic merge (SD-039 3.10), an address it writes into a link or an admission row bound to an id it controls claims that address in advance: a person later invited at it, who signs in for the first time with that verified email, is merged into the attacker's id, and each sees what the other does under it. If the real person already holds the address, the merge is refused (`merge_ambiguous`) instead. It is bounded as item 2 is: only `invited:` ids, only rows the outside role may insert, never a staff id; the operator's recovery below finds the rows | forging (persists after the compromise) |
+| 11 | Leave forgeries that outlast the compromise. A link it writes keeps sending its pair to the chosen `invited:` id on a rebuilt host, because a link cannot be ended, only rebound by the operator. And through the automatic merge (SD-039 3.10), it can insert a current address in `identity_addresses` for any live, unended `invited:` person, and so claim that person for a later merge: whoever next signs in under a new pair with that address verified is merged into them, the attacker with an address it controls or a later invitee drawn into an id the attacker holds. If another person already holds the address, the merge is refused (`merge_ambiguous`) instead. It is a known limit of the accepted design, bounded as item 2 is: only `invited:` ids with no ended mark, only rows the outside role may insert, never a staff id; the operator's recovery below finds and clears the rows | forging (persists after the compromise) |
 
 **Closed by the design, and how.**
 
@@ -634,10 +653,12 @@ the window; both columns are filled by the database, so the host could not have 
 checked against the `identity:merged` audit rows and the issuer's own records. A link that cannot be
 confirmed is rebound with `person-link` to the id its pair's own confirmed admissions name, and a pair with
 none is rebound to a new id the operator ends with `person-end`, so it signs in as nobody with any access. An
-admission that cannot be confirmed is ended with `removed_at`. What recovery does not remove is the address
-in those rows: the merge still finds a planted address on an ended or rebound row. The cheap close is an
-operator-only mark on links and admissions that the merge ignores; it is a change to SD-039's merge rule,
-not made here.
+admission that cannot be confirmed is ended with `removed_at`. The operator also clears, by inserting a row
+with no address, every current address in `identity_addresses` whose newest row the container host's login
+wrote inside the window. Those people miss one automatic merge and set their address again at their next
+verified sign-in (SD-039 3.10). Addresses left in link and admission rows need nothing, because the merge
+never reads them. No further mechanism is added for a taken-over container host: what it can still do is
+this table's, with this recovery.
 
 Settings, transfers and notifications are not listed for the outside subset in the first release. If a
 later subset lists one, its rows come back into this table first.
@@ -896,7 +917,10 @@ Also tested:
 - the outside login cannot insert a first admission for a `workspace-user:` subject;
 - the outside login cannot insert a link for a pair whose live admission names another id, nor an admission
   for a pair linked to another id; a pair whose link and admission disagree is refused `pair_conflict`;
-- `login`, `linked_at` and `joined_at` on links and admissions cannot be set by the outside login;
+- `login`, `linked_at` and `joined_at` on links and admissions, and `login` and `set_at` on addresses, cannot
+  be set by the outside login;
+- the outside login cannot insert an address for a `workspace-user:` id or an ended person, cannot update or
+  delete an address, and cannot write the ended mark; a second ended mark for one person is refused;
 - each start refusal of 3.3's login check, one case each: a login that cannot log in, one that reaches a
   privileged role, one that reaches a key reader or the signer table, one with an extra membership, and one
   holding `personRole` with INHERIT;
