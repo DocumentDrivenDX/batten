@@ -6,6 +6,7 @@ import os
 from collections.abc import Mapping
 from hashlib import sha256
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import psycopg
@@ -209,12 +210,12 @@ def test_a_shared_installation_opens_only_with_its_key(
 
 
 class Refusal(Exception):
-    def __init__(self, sqlstate: str) -> None:
-        super().__init__(sqlstate)
-        self.sqlstate = sqlstate
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+        self.diag = SimpleNamespace(message_primary=message)
 
 
-def test_only_the_session_functions_refusal_is_called_a_wrong_key(
+def test_a_start_refusal_is_named_by_the_cause_the_database_states(
     lakebase_fake: LakebaseFake,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -226,9 +227,9 @@ def test_only_the_session_functions_refusal_is_called_a_wrong_key(
         operator.install_shared(f"--identity-key-file={key_file}")
         signer, _ = identity_signer(key_file.read_text())
 
-        def opened(sqlstate: str) -> None:
+        def opened(message: str) -> None:
             async def observe(*_: object) -> None:
-                raise SessionError("refused") from Refusal(sqlstate)
+                raise SessionError("refused") from Refusal(message)
 
             monkeypatch.setattr(unified, "observe_table_head_async", observe)
             tables = HostedTables(
@@ -249,10 +250,13 @@ def test_only_the_session_functions_refusal_is_called_a_wrong_key(
             asyncio.run(scenario())
 
         with pytest.raises(ValueError, match="not one of the installation's"):
-            opened("28000")
-        with pytest.raises(SessionError, match="refused") as passed:
-            opened("40001")
-        assert isinstance(passed.value.__cause__, Refusal)
+            opened("umf identity refused: not-signed")
+        with pytest.raises(ValueError, match="clock agrees with the database's"):
+            opened("umf identity refused: expired")
+        for other in ("umf identity refused: wrong-schema", "deadlock detected"):
+            with pytest.raises(SessionError, match="refused") as passed:
+                opened(other)
+            assert isinstance(passed.value.__cause__, Refusal)
 
 
 def test_the_right_key_on_another_login_is_not_called_a_wrong_key(
