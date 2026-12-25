@@ -197,7 +197,6 @@ def app_folder(
         "BATTEN_APP_ORIGIN": ("value", app_info(profile, app)["url"].rstrip("/")),
         "BATTEN_AUDIT_DIRECTORY": ("value", "/tmp/batten-audit"),
         "BATTEN_IDENTITY_VERIFICATION": ("value", mode),
-        "BATTEN_LAKEBASE_CA_FILE": ("value", "/etc/ssl/certs/ca-certificates.crt"),
         # The Apps runtime injects PGHOST, PGDATABASE and PGUSER for a database resource, not this.
         "ENDPOINT_NAME": ("value", names.endpoint),
     }
