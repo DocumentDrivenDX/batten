@@ -123,12 +123,13 @@ class Supervisor:
             self._last.get(schedule.id),
             now,
         ):
-            await self._insert(schedule, at, now)
+            if not await self._insert(schedule, at, now):
+                break
             self._last[schedule.id] = at
 
     async def _insert(
         self, schedule: ScheduleSpec, at: datetime, now: datetime
-    ) -> None:
+    ) -> bool:
         spec = self._for_schedule[schedule.id]
         try:
             await self._store.insert_run(
@@ -143,6 +144,8 @@ class Supervisor:
         except JobsError as error:
             if error.code != "backpressure":
                 raise
+            return False
+        return True
 
     async def _cancel_flagged(self) -> None:
         for run_id in await self._store.cancel_requested():
