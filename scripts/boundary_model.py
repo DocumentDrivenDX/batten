@@ -181,6 +181,7 @@ ROOTS = {
         "nodehook",
         "lintel",
         "tether",
+        "mcp",
         "hosting.invited",
         "invitations",
         "postgres",

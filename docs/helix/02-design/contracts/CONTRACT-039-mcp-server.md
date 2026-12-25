@@ -32,7 +32,8 @@ ddx:
 [CONTRACT-033](CONTRACT-033-agent-sessions.md) (agent declaration),
 [ADR-003](../adr/ADR-003-platform-wheel-distribution.md) (wheels)
 **Status**: Accepted for slice 1, which is built: the catalog, the call path, and both transports
-as library code on the official SDK. No host mounts them yet ([Not built](#not-built)).
+as library code on the official SDK. The local host serves stdio for a bundle; no host mounts
+the HTTP transport yet ([Not built](#not-built)).
 
 ## Purpose
 
@@ -307,7 +308,11 @@ client is tested on every run.
    (`test_http.py`).
 8. `tools/list` offers each person only the tools the host's check allows, and none to a person
    it does not admit or whose check fails (`test_server.py`, `test_http.py`).
-9. A Tether tool's call is marked `via: tether` (`tests/agent/test_operation_tools.py`), and a
+9. The local host serves a bundle's operations over stdio to the official client, and refuses
+   `--mcp-catalog` beside `--operation` (`tests/local/test_local_mcp.py`, the stdio case on
+   PostgreSQL in the nightly job, and `tests/local/test_local_mcp_arguments.py`, the refusal, on
+   every change).
+10. A Tether tool's call is marked `via: tether` (`tests/agent/test_operation_tools.py`), and a
    local frame carries `via`, `client` and `batten.via` on its span
    (`tests/local/test_audit_export.py`).
 
@@ -335,12 +340,14 @@ its tool catalog to coding assistants over stdio in development and over HTTP on
 
 ## Not built
 
-- No host serves MCP: the local host has no command that signs a person in and starts
-  `serve_stdio`, and the Databricks host mounts no `McpHttp`. An application can wire either from
-  its own code today, for example by mounting `McpHttp` in its embedded host's app with the gate's
-  `request.state.actor` as `person`, `EmbeddedHost.invoke` as `invoke` and the App's own host name in
-  `hosts`. Wiring it in the hosts is
-  the next slice.
+- The local host serves MCP over stdio for a bundle: `batten run BUNDLE --mcp-catalog FILE`
+  signs in the fixture person, admits the bundle and starts `serve_stdio`. It needs the `mcp`
+  extra of `novirhyza-batten-local`, which no host lock holds. The server's version is the
+  first 12 characters of the bundle's artifact digest. The Databricks host mounts no
+  `McpHttp`: an application can wire it from its own code today, for example by mounting
+  `McpHttp` in its embedded host's app with the gate's `request.state.actor` as `person`,
+  `EmbeddedHost.invoke` as `invoke` and the App's own host name in `hosts`. The `/mcp` route
+  of the Databricks host is the next slice.
 - One catalog for both surfaces: an agent's tools cannot yet name catalog entries, so an
   application that offers a tool through Tether and MCP declares the entry twice.
 
