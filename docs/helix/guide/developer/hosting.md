@@ -1313,8 +1313,8 @@ local PostgreSQL 18 only.
 Name each operation that may run as a job function with `--job-operation` when you prepare the
 release. The manifest then holds `job: true` for it. A job or schedule with any other function is
 refused at load, by name. The function also needs a role that the jobs' service principal holds, as
-any caller does. A job's `function` may hold only lowercase letters, digits and hyphens, so name such
-an operation that way.
+any caller does. A job's `function` is the operation's id as declared, underscores included
+([SD-045](../../02-design/solution-designs/SD-045-a-job-function-is-a-declared-operation-id.md)).
 
 Start the run from [your own entry point](jobs.md), with the bindings the App gets, `execution`
 included. The function then runs as the application's batch actor, in the same code and with the same

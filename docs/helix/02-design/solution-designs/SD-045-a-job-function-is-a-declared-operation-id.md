@@ -64,7 +64,10 @@ On both hosts, `function` is the id of an operation the application declares.
 1. **`function` follows the operation id.** Its one shape rule is that it holds no whitespace
    (`^\S+$`), because the ledger key above carries it. Nothing downstream needs a length bound or a
    narrower character set, so there is none. The platform's own limits on a job parameter's value
-   still apply on Databricks.
+   still apply on Databricks. It does not reuse the bundle's operation id pattern
+   (`[a-zA-Z][a-zA-Z0-9_.-]{0,63}`): that pattern covers only a release with its own operations, a
+   UMF release's operation ids come from its document, and the load check already pins `function`
+   to an id the application declares, so a second pattern could only refuse a declared operation.
 2. **Both hosts check at load that the function is a declared operation, with the same message**:
    "job function is not an application operation: <names>".
    - The Databricks host already did.
