@@ -469,10 +469,22 @@ permanent id> <issuer id> <subject>`. In one transaction it writes:
 - a row in `identity_links` binding the new pair to the earlier permanent id, so the pair signs in as that id and
   the new id is never signed again;
 - `removed_at` on each live admission of the new id, and a new admission for the earlier id with the same
-  invitation, role and scope;
+  invitation, role and scope. A moved admission does not count as another use of a capped invitation. When the
+  earlier id already holds the same live admission (same invitation, role and scope), no duplicate is inserted, and
+  the new id's admission is still ended;
 - a row in `identity_removals` (SD-040 3.6) for each scope it touches, so both hosts drop the admissions they hold
   at the next call;
 - the required audit row `identity:linked`, with both ids and the number of admissions moved.
+
+**`joined` for each inserted admission.** SD-034 decides entitlements from the allow row that `joined` writes, so
+without it the earlier id would be admitted to the scope and see nothing in it. After the transaction commits,
+`person-link` starts `joined` once for each admission it inserted, with the admission's id as its one parameter, as
+the outside door does after a join (SD-040 3.5). The operator command starts it with the operator's own credential,
+in the operator profile (ADR-025); the container host starts nothing new, so the rule that it starts no job but
+`joined`, and that only for admissions its door has just written, is unchanged. `joined` revalidates the admission
+as for any join, and is idempotent per admission. If a start fails, the command says so and exits non-zero, and
+running it again starts `joined` for the inserted admissions that have no allow row yet; SD-034's retry at the
+person's next call covers the same case from the door.
 
 **Rows the application wrote under the new id become unreachable once the two are linked**: nobody is signed as
 that id again, so whatever the person did under the new account before the link drops out of their view. The record
@@ -539,7 +551,7 @@ Every refusal is a test:
 | A roster in the environment of the container host | Start refused |
 | A `GET` with no session preferring `text/html`; the same preferring JSON | `303` to `/_batten/sign-in/` with the path as `return`; the uniform `403` |
 | The entry with one issuer; with two | `303` to that issuer's start; a page with one link per issuer |
-| A new pair whose verified email an earlier person holds, with its own invitation; then `person-link` | Admitted as a new person, audit row with `known_email`; then signs in as the earlier permanent id, with an `identity_removals` row for each scope touched and the new id's held admissions dropped on both hosts at the next call |
+| A new pair whose verified email an earlier person holds, with its own invitation; then `person-link` | Admitted as a new person, audit row with `known_email`; then signs in as the earlier permanent id, with an `identity_removals` row for each scope touched and the new id's held admissions dropped on both hosts at the next call; `joined` runs for each inserted admission and the earlier id can read the scope; a single-use invitation is not counted used again; an admission the earlier id already held is not duplicated |
 | The entry with two issuers and `return` holding `"><script>` | The page's links carry `return=%2F` (the rule failed); no markup from the request appears in the page |
 | A key set or discovery document 60,000 `[` deep; with duplicate members; with `NaN` | A failed fetch with backoff; the background task keeps running |
 | A failed fetch whose answer body holds a marker string | The audit row has the reason and status only; the marker appears in no audit row or log |
@@ -615,15 +627,15 @@ Working days for one engineer, including tests and review rounds. None starts be
 | 3 | `sign_in_attempts`, `sign_in_sessions` and `sign_in_issuers`: the stores migration, the grants, the store port, an in-memory store, the PostgreSQL store, the set-once rule, the sweep, and a conformance suite | — | 2 |
 | 4 | `OidcSignIn`: the entry route and `sign_in`, the routes with a callback per issuer, PKCE, `state` and `nonce`, the return path rule, the cookies, a new sign-in ending the old row, the code exchange with the secret from CONTRACT-028, `access.signIn` and its start checks (roster refused, `clientId` against the record, and `sign-in-client`), the per-issuer `email` setting with `"issuer"`, `ready`, forged headers ignored; contract text in CONTRACT-001 and CONTRACT-004, and the operator guide's page on registering an issuer, with the warning of 3.6 | 1, 2, 3, SD-038's host | 6 |
 | 5 | Issuer per role, and the invited door over this sign-in (SD-034 slice 5b): `Person` from `SignedIn`, `issuer_role`, the join page across the sign-in | 4 | 3 |
-| 5a | The verified email stored with every admission, `email_unverified` for a shared link, the `known_email` mark at joining and the `person-link` command, as section 9 recommends | 5, SD-040 3.9's grants | 1.5 |
+| 5a | The verified email stored with every admission, `email_unverified` for a shared link, the `known_email` mark at joining and the `person-link` command with `joined` started for each inserted admission, as section 9 recommends | 5, SD-040 3.9's grants | 2 |
 | 6 | Streams and agent turns end at sign-out and expiry; the session read folded with SD-040's removal and digest reads; `person-end` and the offboarding runbook; the tests of 3.8 | 4, SD-040 slice 3 | 2.5 |
 | 7 | The browser test on the local cluster with the test issuer as a process | 4, 5 | 2 |
 | 8 | Run B of section 6, then this record and the guide updated with its findings | 5, SD-038 deployed, the tenant of run A | 1 |
 
 | Total | Days | With 20 percent |
 | --- | --- | --- |
-| Slices 0, A and 2 to 8 | 22.5 | 27 |
-| Of which the invited door (slices 5 and 5a), which is G1 on this issuer | 4.5 | 5.5 |
+| Slices 0, A and 2 to 8 | 23 | 27.5 |
+| Of which the invited door (slices 5 and 5a), which is G1 on this issuer | 5 | 6 |
 
 The `"issuer"` email setting is counted in slice 4 (half a day), since the first deployment's issuer is expected
 to need it.
