@@ -465,14 +465,20 @@ on. `invitations` and `audit_events` gain a `login` column filled from
 Two more pieces of the identity component are SD-039's, and their grants are set here:
 
 - **The verified email of each admission.** `invitation_admissions` gains `email`, the verified email of the
-  person who joined. The outside role inserts it with the admission and may not update it. Both roles may
-  read it. It is part of item 3 of 4.1. A known email arriving under a new sign-in identity is not refused:
-  the new identity is admitted only by its own invitation, as a new person, and the audit row carries
-  `known_email` so that an operator can link the two. Nothing in this record depends on a refusal there.
-- **Person links.** The operator's `person-link` command writes `identity_links (application, issuer,
-  subject, person_id, linked_at, linked_by)`. It runs as the operator, in the operator profile. The outside
-  role may only select from it, to find a person by a linked pair. The staff role has no grant on it. No
-  runtime role may insert, update or delete a link.
+  person who joined. The outside role inserts it with the admission and may not update it; no role may
+  update it. Both roles may read it. It is part of item 3 of 4.1. A known verified email arriving under a new
+  sign-in identity is merged into the earlier person by a link row (SD-039 3.10, the owner's decision of
+  2026-12-25). Nothing in this record depends on a refusal there.
+- **Person links.** `identity_links (application, issuer, subject, email, person_id, linked_at,
+  linked_by, login)` binds a sign-in pair to a permanent id, one row per pair (the pair is the key). The
+  outside role may select from it, to find a person by a bound pair, and insert into it, for the merge at a
+  first sign-in (SD-039 3.10), which writes one row in one transaction under the join lock. Its insert
+  policy admits only a `person_id` with the `invited:` prefix, and `login` is filled from `session_user` as
+  in `audit_events`; it may not update or delete. The operator's `person-link` command, in the operator
+  profile, inserts rows and rebinds pairs (updates `person_id`) at a link. Nobody deletes a link. The staff
+  role has no grant on it. Inserting a link gives a taken-over container host nothing it did not already
+  have: it can already bind a pair it chooses to any `invited:` id through an admission row, which is found
+  by its pair (items 1 and 2 of 4.1).
 
 **Secrets each host holds.** SD-038 3.6 points to this table.
 
@@ -595,7 +601,7 @@ design above, each item is marked **reading**, **forging** or **denying service*
 - **Reading staff-only realtime channels, writing to them, deleting events, keeping events past 30
   seconds:** the channel policy, no `DELETE`, the database's time, and purge on poll (3.7).
 - **Messaging, vector, model, services and platform:** refused for a person-only deployment.
-- **Person links:** written only by the operator's command; the outside role may only read them.
+- **Rebinding or deleting a person link:** the outside role may only insert a link for an `invited:` id, marked with its login (3.9); only the operator's command rebinds, and nobody deletes.
 - **Agent and graph stores:** never granted.
 - **Host material:** one per host.
 - **Secret scopes, other jobs, `CAN_MANAGE`, volumes and the model:** 3.9.
