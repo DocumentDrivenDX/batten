@@ -1,10 +1,6 @@
 from __future__ import annotations
 
-import base64
 import hmac
-import json
-import math
-import re
 from dataclasses import dataclass
 from typing import Any, cast
 
@@ -12,12 +8,13 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
+from ._wire import decode, strict_object
+
 ALGORITHM = "RS256"
 MAX_TOKEN_BYTES = 16 * 1024
 MAX_AGE_SECONDS = 600
 SKEW_SECONDS = 60
 FORBIDDEN_HEADERS = frozenset({"jku", "jwk", "x5u", "x5c", "crit"})
-_BASE64URL = re.compile(r"[A-Za-z0-9_-]*")
 
 
 class Refused(Exception):
@@ -45,34 +42,17 @@ class Parsed:
 
 
 def _decode(part: str) -> bytes:
-    if not _BASE64URL.fullmatch(part) or len(part) % 4 == 1:
-        raise Refused("token_malformed")
-    return base64.urlsafe_b64decode(part + "=" * (-len(part) % 4))
-
-
-def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    result = dict(pairs)
-    if len(result) != len(pairs):
-        raise ValueError("duplicate member")
-    return result
-
-
-def _refuse_constant(name: str) -> Any:
-    raise ValueError(name)
+    try:
+        return decode(part)
+    except ValueError:
+        raise Refused("token_malformed") from None
 
 
 def _object(raw: bytes) -> dict[str, Any]:
     try:
-        value = json.loads(
-            raw.decode("utf-8"),
-            object_pairs_hook=_unique,
-            parse_constant=_refuse_constant,
-        )
-    except (ValueError, RecursionError):
+        return strict_object(raw)
+    except ValueError:
         raise Refused("token_malformed") from None
-    if not isinstance(value, dict):
-        raise Refused("token_malformed")
-    return value
 
 
 def _header(part: str) -> str:
@@ -86,7 +66,7 @@ def _header(part: str) -> str:
 
 
 def parse(token: str) -> Parsed:
-    if len(token) > MAX_TOKEN_BYTES or not token.isascii():
+    if len(token) > MAX_TOKEN_BYTES:
         raise Refused("token_malformed")
     parts = token.split(".")
     if len(parts) != 3:
@@ -99,11 +79,7 @@ def parse(token: str) -> Parsed:
 
 def _number(claims: dict[str, Any], name: str) -> float:
     value = claims.get(name)
-    if (
-        isinstance(value, bool)
-        or not isinstance(value, (int, float))
-        or not math.isfinite(value)
-    ):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise Refused("token_claims")
     return float(value)
 

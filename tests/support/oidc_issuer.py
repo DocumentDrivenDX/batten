@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import functools
 import json
+import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -36,8 +37,28 @@ def unb64(part: str) -> bytes:
 
 
 @functools.cache
-def rsa_key(bits: int = 2048, slot: int = 0) -> rsa.RSAPrivateKey:
-    return rsa.generate_private_key(65537, bits)
+def rsa_key(
+    bits: int = 2048, slot: int = 0, exponent: int = 65537
+) -> rsa.RSAPrivateKey:
+    while True:
+        base = rsa.generate_private_key(65537, bits)
+        numbers = base.private_numbers()
+        p, q = numbers.p, numbers.q
+        phi = (p - 1) * (q - 1)
+        if exponent == 65537 or math.gcd(exponent, phi) != 1:
+            if exponent == 65537:
+                return base
+            continue
+        d = pow(exponent, -1, phi)
+        return rsa.RSAPrivateNumbers(
+            p,
+            q,
+            d,
+            rsa.rsa_crt_dmp1(d, p),
+            rsa.rsa_crt_dmq1(d, q),
+            rsa.rsa_crt_iqmp(p, q),
+            rsa.RSAPublicNumbers(exponent, p * q),
+        ).private_key()
 
 
 @functools.cache
@@ -114,6 +135,8 @@ class StubIssuer:
         self.down = False
         self.status = 200
         self.requests: list[str] = []
+        self.bodies: dict[str, bytes] = {}
+        self.statuses: dict[str, int] = {}
 
     def fetched(self, path: str) -> int:
         return self.requests.count(path)
@@ -171,7 +194,10 @@ class StubIssuer:
     async def __call__(self, scope: Mapping[str, Any], receive: Any, send: Any) -> None:
         self.requests.append(scope["path"])
         status, headers, body = 200, [(b"content-type", b"application/json")], b""
-        if self.down:
+        if scope["path"] in self.bodies:
+            body = self.bodies[scope["path"]]
+            status = self.statuses.get(scope["path"], 200)
+        elif self.down:
             status = 503
         elif self.status != 200:
             status = self.status

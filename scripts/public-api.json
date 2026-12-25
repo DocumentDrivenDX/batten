@@ -1280,6 +1280,7 @@
   "batten.hosting.signin": [
     "Answer",
     "Endpoints",
+    "Failure",
     "IdToken",
     "Issuer",
     "Refused",

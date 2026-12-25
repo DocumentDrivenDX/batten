@@ -1706,7 +1706,7 @@
       "imports": [
         "batten.hosting.signin"
       ],
-      "summary": "Verify an OpenID Connect ID token and keep an issuer's discovery document and signing keys: RS256 only, over `cryptography`, with the standard library for HTTP. Nothing in a host's request path uses it yet; it is the first part of sign-in through registered issuers.",
+      "summary": "Verify an OpenID Connect ID token and keep an issuer's discovery document and signing keys: RS256 only, over `cryptography`, with the standard library for HTTP (TLS against the locked certifi bundle or an operator bundle, no redirects; HTTPS_PROXY and NO_PROXY from the environment are honoured and the proxy only tunnels, so an inspecting proxy needs its root in the operator bundle). Nothing in a host's request path uses it yet; it is the first part of sign-in through registered issuers.",
       "contract": null,
       "guide": null,
       "tests": [

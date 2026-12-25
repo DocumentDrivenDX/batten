@@ -1,21 +1,24 @@
 from __future__ import annotations
 
-import base64
-import re
 from typing import Any
 
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+from ._wire import decode
+
 MIN_MODULUS_BITS = 2048
+MAX_MODULUS_BITS = 8192
 MIN_EXPONENT = 65537
-_BASE64URL = re.compile(r"[A-Za-z0-9_-]+")
+MAX_EXPONENT = 2**32
 
 
 def _integer(value: object) -> int | None:
-    if not isinstance(value, str) or not _BASE64URL.fullmatch(value):
+    if not isinstance(value, str):
         return None
-    raw = base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
-    return int.from_bytes(raw, "big")
+    try:
+        return int.from_bytes(decode(value), "big")
+    except ValueError:
+        return None
 
 
 def _usable(jwk: dict[str, Any]) -> rsa.RSAPublicKey | None:
@@ -29,9 +32,8 @@ def _usable(jwk: dict[str, Any]) -> rsa.RSAPublicKey | None:
     if (
         modulus is None
         or exponent is None
-        or modulus.bit_length() < MIN_MODULUS_BITS
-        or exponent < MIN_EXPONENT
-        or exponent % 2 == 0
+        or not MIN_MODULUS_BITS <= modulus.bit_length() <= MAX_MODULUS_BITS
+        or not MIN_EXPONENT <= exponent <= MAX_EXPONENT
     ):
         return None
     try:
