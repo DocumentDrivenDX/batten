@@ -282,7 +282,8 @@
         "tests/local"
       ],
       "gaps": [
-        "Not an embedded or production host"
+        "Not an embedded or production host",
+        "Keeps no record of how many people use an application. SD-016 proposes usage records, `batten.usage/1`, for this host and then the Databricks host; not built"
       ]
     },
     {
