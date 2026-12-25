@@ -22,6 +22,7 @@ from batten.hosting.databricks._permissions_cli import parser, run
 from batten.hosting.databricks._stores import COMPONENTS, ledger_key
 from batten.postgres import migrate
 from batten.postgres.permissions import LedgerKeys
+from batten.umf_postgres.hosted import root_store
 from databricks.sdk import WorkspaceClient
 from psycopg.conninfo import make_conninfo
 
@@ -47,7 +48,7 @@ def main() -> int:
         dbname=task["database"],
         user=task["user"],
         sslmode="verify-full",
-        sslrootcert="/etc/ssl/certs/ca-certificates.crt",
+        sslrootcert=root_store(None),
     )
     code = 0
     for step in task["steps"]:
