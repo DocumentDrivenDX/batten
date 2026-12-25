@@ -146,8 +146,9 @@ def run_job(profile: str, names: HostNames, steps: list[dict[str, object]]) -> i
         }:
             break
         if time.monotonic() > deadline:
+            databricks(profile, "jobs", "cancel-run", str(run_id), check=False)
             print(
-                f"gave up waiting for run {run_id} after {RUN_SECONDS} s",
+                f"gave up waiting for run {run_id} after {RUN_SECONDS} s and cancelled it",
                 file=sys.stderr,
             )
             return 1

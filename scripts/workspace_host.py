@@ -18,6 +18,11 @@ by a stand-in, plus probe routes (`probes/host_app`). App `c` is the permission 
     uv run python scripts/workspace_host.py --state S call a /probe/ledger
     uv run python scripts/workspace_host.py --state S down
 
+`embedded-job` (after `stage`, with the same `--root`) stages an embedded release with one declared
+job, prints its definitions in the operator's locked environment, provisions its stores and creates
+and runs the job. It needs a `--root` that holds no job release yet, and its job creation is refused
+for an operator without `servicePrincipal.user` on the App's service principal.
+
 `up` creates everything and writes the names to the state file, so `down` can clean up after a
 failed run. `stage` builds the wheels, the release and the source folders under `R` (outside the
 checkout, not existing yet) and syncs them. The job provisions the stores schema; Apps `a` and `b`

@@ -80,8 +80,13 @@ def databricks(profile: str, *args: str, check: bool = True) -> str:
     command = ["databricks", "--profile", check_profile(profile), "-o", "json", *args]
     done = subprocess.run(command, capture_output=True, text=True)
     if check and done.returncode:
+        detail = "\n".join(
+            line
+            for line in done.stderr.splitlines()
+            if not line.startswith(("Profile:", "Host:", "Auth type:"))
+        )
         raise RuntimeError(
-            f"databricks {args[0]} {args[1]} failed: {done.stderr.strip()[:300]}"
+            f"databricks {args[0]} {args[1]} failed: {detail.strip()[:300]}"
         )
     return done.stdout
 

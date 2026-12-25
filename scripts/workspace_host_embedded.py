@@ -7,6 +7,7 @@ schedule, and the operator's locked environment that prints the job definitions.
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -32,6 +33,7 @@ APP_WHEEL = "batten-probe-job"
 APP_ENTRY = f"{APP_WHEEL}:{APP_WHEEL}"
 FOLDER = "job-release"
 EVERY_FIVE_MINUTES = "*/5 * * * *"
+MAX_RUNS = 5000
 
 
 def job_wheel(wheels: Path, scope: str, stamp: str) -> None:
@@ -130,7 +132,7 @@ def operator_environment(root: Path, wheels: Path) -> Path:
     ).stdout.strip()
     subprocess.run([python, "-m", "venv", str(venv)], check=True, capture_output=True)
     work = root / "operator-install"
-    (work / "wheels").mkdir(parents=True)
+    (work / "wheels").mkdir(parents=True, exist_ok=True)
     for built in wheels.glob("novirhyza_batten*.whl"):
         shutil.copy(built, work / "wheels" / built.name)
     with urllib.request.urlopen(UMF_RUNTIME.url) as response:
@@ -187,22 +189,35 @@ def job_ids(profile: str, names: HostNames) -> list[int]:
 
 
 def run_records(profile: str, names: HostNames) -> list[int]:
-    """One-time runs (the operator job) that carry this set's name; their records outlive the run."""
-    listing = json.loads(
-        databricks(
-            profile, "jobs", "list-runs", "--run-type", "SUBMIT_RUN", "--limit", "25"
+    """Every run record of this set, of any run type and whether or not its job still exists:
+    a job's runs stay listed after the job is deleted. Job runs carry the job's name and
+    one-time runs the name they were submitted with, both beginning with the set's name."""
+    found: list[int] = []
+    offset = 0
+    while offset < MAX_RUNS:
+        page = json.loads(
+            databricks(
+                profile, "jobs", "list-runs", "--limit", "25", "--offset", str(offset)
+            )
+            or "[]"
         )
-        or "[]"
-    )
-    return [
-        int(item["run_id"])
-        for item in listing
-        if str(item.get("run_name", "")).startswith(names.folder)
-    ]
+        if isinstance(page, dict):
+            page = page.get("runs", [])
+        if not page:
+            break
+        found += [
+            int(item["run_id"])
+            for item in page
+            if re.match(
+                rf"{re.escape(names.folder)}([-.]|$)", str(item.get("run_name", ""))
+            )
+        ]
+        offset += len(page)
+    return found
 
 
 def delete_jobs(profile: str, names: HostNames) -> None:
-    """A job's runs go with it; the one-time runs are deleted one by one."""
+    """Delete the jobs, then every run record of the set: deleting a job leaves its runs listed."""
     for job_id in job_ids(profile, names):
         databricks(profile, "jobs", "delete", str(job_id), check=False)
     for run_id in run_records(profile, names):
@@ -304,7 +319,8 @@ def start(profile: str, job_id: int, run_key: str) -> int:
         }:
             break
         if time.monotonic() > deadline:
-            print(f"gave up waiting for run {run_id}", file=sys.stderr)
+            databricks(profile, "jobs", "cancel-run", str(run_id), check=False)
+            print(f"gave up waiting for run {run_id} and cancelled it", file=sys.stderr)
             return 1
         time.sleep(15)
     print(

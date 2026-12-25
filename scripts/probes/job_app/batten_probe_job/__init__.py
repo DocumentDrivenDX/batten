@@ -3,7 +3,8 @@
 Its one operation, `write`, is a hook that answers without a worker, so the run leaves the
 host's own audit record as the observable effect. `main` gives `job_main` bindings that read the
 ledger key from the secret scope named in `scope` (written into the wheel when it is built),
-as the job's service principal. The Studio worker is replaced by a stand-in, as in the host probe App."""
+as the job's service principal. The Studio worker is replaced by a stand-in, as in the host
+probe App."""
 
 from __future__ import annotations
 
