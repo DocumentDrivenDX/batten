@@ -30,26 +30,27 @@ ddx:
 
 # SD-040: One release on two hosts and one database
 
-**Status**: Proposed. Nothing in this record is built. It depends on SD-038 (a standalone host for
-container platforms) and SD-039 (an OIDC sign-in verifier), which are designed beside it, and on
+**Status**: Proposed. Nothing in this record is built. It depends on SD-038 (a host for
+container platforms, the container host) and SD-039 (an OIDC sign-in verifier), which are designed beside it, and on
 [SD-034](SD-034-people-admitted-by-invitation.md) and
 [SD-035](SD-035-a-person-added-while-the-host-runs.md). It needs a change in UMF's signed identity
 profile (section 5), carried by an ordinary UMF release once that change is reviewed and merged; the
-owner tags it and is asked then. Batten is read at `24080727`, UMF at `umf-v0.10.24`. The standalone host
+owner tags it and is asked then. Batten is read at `24080727`, UMF at `umf-v0.10.24`. The container host
 signs people only, never the batch identity and never a staff role (3.3, 3.4): that is the design, which
-the owner sees at acceptance. Section 4 lists what a fully compromised standalone host could still do,
-for the owner to accept or remove (section 10). Section 3.6 is the removal rule for SD-038 and SD-039 too.
+the owner sees at acceptance. Section 4 lists what a fully compromised container host could still do,
+for the owner to accept or remove (section 10). Section 3.6 is the removal rule for SD-038 and SD-039 too, and all three call its table the removals
+table.
 
 ## 1. The question
 
 One release serves two kinds of people at the same time, on the same records: staff on the Databricks
-App, and outside people on a standalone host. Both hosts use one PostgreSQL database. What is asked:
+App, and outside people on a container host. Both hosts use one PostgreSQL database. What is asked:
 
 1. **Operation subsets.** Each host serves only the operations and roles declared for it. A call for any
    other operation is refused as not found. A third subset, for a detached entry point that runs the
    release without the outside host, is checked in CI.
 2. **A signed identity per host.** Each host signs SD-035's identity value with its own key. The database
-   accepts a host's signature only for that host's subjects, so a compromised standalone host cannot act
+   accepts a host's signature only for that host's subjects, so a compromised container host cannot act
    as a staff person.
 3. **One ledger and audit.** Both hosts write one audit record and one permission ledger.
 4. **Removal and realtime across hosts.** A removal on either host acts on both at the next call. Realtime
@@ -108,7 +109,7 @@ or list of operations. A host never calls the other. They share the database, th
 volumes, secret scopes, the model endpoint) and some secret values (3.9). The database is the boundary
 between their people. The workspace grants in 3.9 are the boundary between their principals.
 
-The standalone host serves no roster in the first release: a roster entry in its environment refuses the
+The container host serves no roster in the first release: a roster entry in its environment refuses the
 start. Its only door is the invited door, so the `outside` signer's prefix is exactly what that door mints.
 
 ### 3.2 Operation subsets
@@ -143,7 +144,7 @@ that could disagree with the first. A host deciding whether it serves an operati
 that cut registry and nothing else.
 
 **The third subset in CI.** The detached entry point is an ordinary Databricks deployment that picks the
-`detached` subset, with one signer and no standalone host. Batten checks every declared subset when it
+`detached` subset, with one signer and no container host. Batten checks every declared subset when it
 prepares a deployment, whichever subset that deployment picks, so a broken `detached` subset fails the
 staff deployment's preparation too. For the application's own rules (for example, that no operation in
 `detached` reads internal records), a read-only command prints each subset as the loader resolves it:
@@ -160,9 +161,9 @@ and no signer's prefix is a prefix of another signer's. For the release this rec
 | Signer | Logins | Kinds | Subject prefixes | Group prefixes | Roles |
 | --- | --- | --- | --- | --- | --- |
 | `staff` | the App's password login (SD-035 5.2) | `person`, `batch` | `workspace-user:` | none | the `staff` subset's roles |
-| `outside` | the standalone host's login | `person` | `invited:` | none | the roles its issuers may hold (SD-039's issuer per role) |
+| `outside` | the container host's login | `person` | `invited:` | none | the roles its issuers may hold (SD-039's issuer per role) |
 
-A compromised standalone host holds the `outside` key and the `outside` login only. A value it signs for
+A compromised container host holds the `outside` key and the `outside` login only. A value it signs for
 a `workspace-user:` subject, with a staff role, or as the batch identity does not verify, so every row rule
 denies and every UMF call refuses. The `staff` key used on the `outside` login does not verify either.
 
@@ -178,7 +179,7 @@ The two prefixes do not overlap only because the staff deployment mints no `invi
   key id and the fingerprint.
 - A deployment may admit only subjects its signer may sign. A door whose ids its signer does not cover
   refuses the start. So does an invited door on a deployment whose signer does not list `invited:`, and a
-  roster on the standalone host.
+  roster on the container host.
 - Each audit frame of a table call carries `signer` beside `subject`, so a value can be traced to the host
   that signed it.
 - `tables-migrate --install` takes one key target per signer (`--key SIGNER=TARGET`, where a target is a
@@ -191,7 +192,7 @@ The two prefixes do not overlap only because the staff deployment mints no `invi
   logins, every kind, every prefix batten mints and every role. Nothing in an existing installation
   changes until the operator migrates it to `0.2`.
 
-**The database login of the standalone host** is whatever SD-038 connects with, provided it passes UMF's
+**The database login of the container host** is whatever SD-038 connects with, provided it passes UMF's
 login checks: no superuser, row-security bypass, role creation or replication, and no path to a key
 reader. If the service principal's Lakebase role passes them, it is used, and no password exists. If not,
 the operator makes a password login as SD-035 5.2 does for the App, and SD-038's host reads that password
@@ -216,7 +217,7 @@ design, not a choice left open; without it a key per host protects nothing. On a
 **One admitting door per shared installation with more than one signer.** Both hosts may issue
 invitations: their operations call `context.invitations`, and both logins write `invitations` rows. A staff
 person invites an outside person, and an outside person with an inviting role invites others, singly or by
-a shared link. Every invitation is redeemed on the standalone host. The staff deployment's invited door is
+a shared link. Every invitation is redeemed on the container host. The staff deployment's invited door is
 off. When an installation names more than one signer, preparation refuses an invitation
 allowance on any deployment whose signer does not list `invited:`. Only one signer may list it, because
 prefixes do not overlap. So `invited:` belongs to the `outside` signer alone. The staff host admits only
@@ -243,39 +244,51 @@ application needs staff admitted by invitation beside a second host.
 
 **Grants for identity on the outside login:** `SELECT` and `INSERT` on `invitations`, and `UPDATE` of
 `revoked_at` only; `SELECT` and `INSERT` on `invitation_admissions`, and `UPDATE` of `removed_at` only;
-`INSERT` on `people_seen` (the first-admission write uses the row count instead of `RETURNING`, so it needs
-no `SELECT`); `SELECT` and `INSERT` on `identity_removals` (3.6). It has nothing on `identity_pins`, and it
+`INSERT` on `people_seen`, limited by an insert policy to `invited:` subjects (the first-admission write
+uses the row count instead of `RETURNING`, so it needs no `SELECT`); `SELECT` and `INSERT` on the removals table (3.6). It has nothing on `identity_pins`, and it
 cannot change any other column. Outside people may revoke invitations and remove outside people, as the
 application's operations allow; staff do the same from the App.
 
 **Batch work caused by outside input.** One rule, the same in SD-038:
 
 - The `outside` signer never signs the batch identity.
-- The standalone host's service principal holds run rights only on the jobs its subset declares. When the
-  subset declares none, it holds none. In the first release the only such job is `joined`. A job added under
-  3.10's first shape follows the same rule: it takes only declared parameters, revalidates them, and never
-  writes a staff role or a staff-only scope.
-- The outside door triggers `joined` for an admission it has just written. It starts the job as its own
-  service principal, with one parameter: the admission's id. The job runs on Databricks as the release's job
-  identity and signs with the `staff` signer's batch key, which the standalone host cannot read (3.9).
+- The container host starts `joined` and no other job. Its service principal holds a run right on the
+  `joined` job and on nothing else; with invitations off it holds none. Shape-1 work (3.10) is started by a
+  schedule or by a staff action, never by the container host. Any further job the container host would
+  start comes back to the owner as a question, with its parameters listed.
+- **The job's function is pinned in the job definition.** Today each job's task passes `--function
+  {{job.parameters.function}}` and `--inputs {{job.parameters.inputs}}`, and only their defaults are set per
+  job (`hosting/databricks/_job.py`, `jobs/databricks.py`). Whoever may run a job may override both in
+  `run_now`, so a run right on `joined` would be a run right on every job function with any inputs, as the
+  batch identity. The job's task therefore carries its function as a literal, not a parameter. The job entry
+  refuses any `function` other than its own. `joined` accepts exactly one input, the admission id, and
+  refuses any other. The run's starter is read from the run's creator, never from a parameter. This applies
+  to every job of a release, on every host.
+- The outside door triggers `joined` for an admission it has just written, as its own service principal,
+  with the admission's id. The job runs on Databricks as the release's job identity and signs with the
+  `staff` signer's batch key, which the container host cannot read (3.9).
 - `joined` reads the admission by id, and the role, the resource scope and the field names from the
   invitation it names. It refuses an admission whose person id is not an `invited:` id, whose invitation is
   missing or revoked, whose role is not one of the `outside` signer's roles, or whose role and scope kind
   the release does not mark as invitable by an outside role when the invitation was written by the outside
   login. It knows which login wrote the invitation from the row's `login` column, which the database fills
   from `session_user` and no runtime role may set. Field values are the joiner's own input, and the
-  application treats them as such. `joined` is idempotent per admission.
+  application treats them as such. What `joined` writes beyond the admission (access rows, the
+  application's own records) is the application's operation; it may check the inviter's standing there, as
+  the batch identity. `joined` is idempotent per admission.
 
-What outside input can still start: `joined`, for an outside identity, in any outside-invitable role, on
-any scope of an outside-invitable kind. That is inherent in holding the `outside` key: a compromised
-standalone host can place any outside person in any outside scope. It reaches no staff role and no
-staff-only scope kind. This is listed in 4.1.
+What outside input can still start: `joined`, with an admission id, for an outside identity in the role
+and scope of an invitation it names. It may write that invitation itself, in any outside-invitable role on
+any scope of an outside-invitable kind, or reuse any staff-written invitation it can read, past that
+invitation's email check and use limit. That is inherent in holding the `outside` key: a compromised
+container host can place any outside person in any outside scope, and in any scope staff have invited
+anyone to. It reaches no staff role and no staff-only scope kind. This is listed in 4.1.
 
 ### 3.6 Removal acts on both hosts at the next call
 
 This section is the removal rule for SD-038, SD-039 and this record.
 
-The identity store gains an append-only table, `identity_removals (scope, seq, at)`, with `seq` generated
+The identity store gains an append-only table, the removals table `identity_removals (scope, seq, at)`, with `seq` generated
 by the database. Every write that ends or narrows an admission inserts a row in the same transaction: an
 admission removed, an invitation revoked, a role taken away. Those writes come from either host's
 operations and from operator commands. On each admitted call the gate reads the scope's highest `seq` once,
@@ -288,29 +301,35 @@ heartbeat (SD-022 3.5) and ends there.
 This replaces the 60-second hold for invited people. Removal from a workspace group still takes up to 60
 seconds, as the owner decided for SD-035 3.5. Only the Databricks host admits by group.
 
-**The price** is one more read per admitted call. On the Databricks host it is one primary-key read inside
-Apps. On the standalone host it is folded into SD-039's per-request session read, one statement over
-Lakebase's public path, so it adds no round trip there.
+**The price** is one more read per admitted call, on the host that holds invited admissions: the container
+host. There it is folded into SD-039's per-request session read, one statement over Lakebase's public path,
+so it adds no round trip. The Databricks host holds no invited admissions in a two-signer installation, so
+it does not read the removals table; it reads only the model digest of 3.8, one primary-key read inside
+Apps.
 
 ### 3.7 Realtime across hosts
 
 The relay already crosses hosts: both write and poll `realtime_events` under one scope, and each host's
 broker delivers to its own subscribers after its own access check. The delivery itself is a scripted check.
-Four changes go with it:
+Five changes go with it:
 
 - **Channels follow the subset.** A host serves only the channels its subset lists. `"everyone"` in an
   audience means everyone this host admits. A staff channel that is not in the `outside` subset never
   reaches an outside person, whatever its audience. Audiences do not gain roles. A channel that crosses
   hosts is in both subsets, and its audience lists permanent ids of either signer, for example a presenter
-  on the App and the people following on the standalone host. Each host checks the same list for its own
+  on the App and the people following on the container host. Each host checks the same list for its own
   subscribers.
-- **Relayed rows name their writer.** `realtime_events` gains `login`, with a default of `session_user`.
-  Neither runtime role may insert that column. A host delivers a row written by another login only on a
-  channel that is in that login's signer's subset as well as its own. The signer's name is the subset's
-  name, and UMF's installation metadata maps logins to signers. A forged event on a staff-only channel is
-  therefore never delivered.
-- **Only the staff host purges.** The outside role has no `DELETE` on `realtime_events` or
-  `realtime_windows`, so it cannot drop other hosts' events.
+- **The outside role reads and writes only its own channels.** `realtime_events` has a row policy for the
+  outside role: it may select and insert only rows whose channel is in the `outside` subset. `stores-migrate`
+  writes that list when it runs with the container host's deployment. The staff role has no such limit. Staff
+  content on staff-only channels therefore never reaches the outside login, and an event it inserts on a
+  staff-only channel is refused by the database.
+- **The database sets who wrote an event and when.** `realtime_events` gains `login`, with a default of
+  `session_user`, and `at` takes a default of the database's `clock_timestamp()`. Neither runtime role may
+  insert either column.
+- **The 30 seconds is a bound.** Only the staff host purges (the outside role has no `DELETE`), and it purges
+  on every poll as well as on every send. An event older than the retention is gone within one poll interval
+  while the staff host runs, and a writer cannot keep a row alive by giving it a later time.
 - **A person is addressed by permanent id** on a shared installation, on both hosts (below).
 
 **What permanent ids do to an application already on the Databricks host.** Today a subscriber on the
@@ -347,33 +366,35 @@ running host, as today.
 
 **The price.** This changes today's single-host behaviour too. Every table-model migration becomes an
 outage on each host, from the migration's commit until that host's new deployment takes traffic. On Apps
-a deployment took about 30 seconds in SD-035's run. On the standalone host it is SD-038's rollout time. The
+a deployment took about 30 seconds in SD-035's run. On the container host it is SD-038's rollout time. The
 operator deploys both hosts straight after migrating, so expect under a minute to a few minutes. Today the
 old host instead keeps serving against a model it was not built for.
 
 ### 3.9 Grants, secrets and principals per host
 
-**Stores grants for the outside login.** `stores-migrate` takes the standalone host's login as
-`--person-only-login`, run with the standalone host's deployment. It makes the login a member of a second
+**Stores grants for the outside login.** `stores-migrate` takes the container host's login as
+`--person-only-login`, run with the container host's deployment. It makes the login a member of a second
 runtime role, granted only the components that deployment lists, with these grants:
 
 | Component | Outside role's grants | Why |
 | --- | --- | --- |
-| `audit` | `INSERT` on `audit_events` | It appends its own frames and reads none |
+| `audit` | `INSERT` on `audit_events` except `login` | It appends its own frames and reads none. `audit_events` gains `login`, filled from `session_user`, so every row says which login wrote it |
 | `identity` | As in 3.5 | One admitting door; no pins; only the revoke and remove columns may change |
 | `permissions` | `SELECT` on `permission_events` and `permission_heads` | It verifies the grants it relies on and writes none |
-| `realtime` | `SELECT`, `INSERT` on `realtime_events` except `login`; `SELECT`, `INSERT`, `UPDATE` on `realtime_heads` and `realtime_windows` | It publishes and polls; only the staff host purges |
+| `realtime` | `SELECT`, `INSERT` on `realtime_events` except `login` and `at`, for its own channels only (3.7); `SELECT`, `INSERT`, `UPDATE` on `realtime_heads` and `realtime_windows` | It publishes and polls; only the staff host purges |
 | `settings`, `transfers`, `notify` | The first role's grants, only if listed | The first release lists none of them for the outside subset |
 | `messaging`, `vector`, `model`, `services`, `platform` | Refused at load for a person-only deployment | Any of them would let it read or forge staff-side data |
 | agent schema, graph store | Never granted | Staff conversations and graphs are never reachable from it |
 
-Stores grants gain columns (`Grant` with a column list) for `realtime_events`, `invitations` and
-`invitation_admissions`. `invitations` gains a `login` column filled from `session_user`, as
-`realtime_events` does. Both roles get the same column grants on those columns, so nobody can set `login`.
+Stores grants gain columns (`Grant` with a column list) for `audit_events`, `realtime_events`,
+`invitations` and `invitation_admissions`, and stores components gain row policies for the second role
+(`people_seen`, `realtime_events`). `invitations` and `audit_events` gain a `login` column filled from
+`session_user`, as `realtime_events` does. Both roles get the same column grants, so nobody can set
+`login`.
 
 **Secrets each host holds.** SD-038 3.6 points to this table.
 
-| Secret | Databricks host | Standalone host |
+| Secret | Databricks host | Container host |
 | --- | --- | --- |
 | Identity key | the `staff` signer's | the `outside` signer's |
 | Database login | the App's password login | its service principal's role, or its own password login (3.3) |
@@ -384,100 +405,133 @@ Stores grants gain columns (`Grant` with a column list) for `realtime_events`, `
 | Notification credentials | its own, if listed | none in the first release |
 | The release's job identity and its batch key | in the job's secret scope | none |
 
-**The standalone host's service principal** is its own principal, not the App's or the jobs'. It holds:
+**The container host's service principal** is its own principal, not the App's or the jobs'. It holds:
 `CAN_USE` on the Lakebase project and a role on the release's database only, with no `CAN_MANAGE` (that
-would make it `databricks_superuser` and a key reader); run rights on the jobs of 3.5 and no others; and no
+would make it `databricks_superuser` and a key reader); a run right on the `joined` job only, whose function is pinned (3.5); and no
 read on any secret scope, so it cannot reach the staff key, the ledger key's staff copy, the staff host
 material or the job's batch key. It is granted volumes only if its subset uses files, and the model endpoint
 only if its subset uses a model. The first release grants neither. The workspace run checks each grant.
 
-### 3.10 A hook on the standalone host that must read more than its caller may
+### 3.10 A hook on the container host that must read more than its caller may
 
-**Open in part: the application's list of such hooks is expected; the mechanism below does not depend on
-it.** Some operations of an outside subset need a result that the caller's own rows cannot give. Examples
-are an aggregate over many people's answers, or a lookup through an index that people may not read. On
-the Databricks host such hooks use the batch identity. The `outside` signer may not sign it (3.4), and that
-rule stays: with it, a separate key protects nothing. Three shapes are weighed.
+Some operations of an outside subset need a result that the caller's own rows cannot give: an aggregate
+over many people's answers, or a lookup through an index that people may not read. On the Databricks host
+such hooks use the batch identity. The `outside` signer may not sign it (3.4), and that rule stays: with
+it, a separate key protects nothing. Three shapes were weighed.
 
-1. **Computed on the staff side into rows the outside roles may read.** A job, or staff-side batch work,
-   computes the aggregate or the index entries and writes them into tables whose rules let the outside roles
-   read them. The outside host may start such a job only if its subset declares it (3.5). It passes only
-   declared parameters, and the job revalidates them. Batten adds nothing: jobs, `batch_tables` and the rule
-   of 3.5 exist or are designed here. The cost is the application's, and the result is late. A Databricks job
-   takes from about ten seconds to a minute to start, so this fits a view refreshed on change, not a lookup
-   in a sign-in path. **What a compromised standalone host gains:** nothing beyond the computed rows, which
-   outside people may read anyway, and the right to start those jobs.
-2. **A narrow service identity that the outside signer may sign.** The release declares a service, for
-   example `aggregates`. The model's rules name it table by table, as an audience distinct from people and
-   from batch. The `outside` signer lists the services it may sign. UMF would add a third kind, `service`,
-   whose subject is the service's name, a `services` member per signer, a `service(<name>)` audience in row
-   rules, and their conformance. That changes the value's kinds, so it belongs in `0.2` or waits for `0.3`.
-   Batten would add service declarations in the release, `context.service_tables(name)` limited to the hooks
-   that declare it, and audit of each use. The cost is about 3 to 4 UMF days and 2 to 3 batten days.
-   **What a compromised standalone host gains:** everything the service may read, in every scope, at once.
-   For an aggregate hook that is every respondent's raw answers across every client, not the aggregate.
-   That is more than the outside key alone gives.
-3. **Computed in the database.** The model declares an aggregate read that runs with the owner's rights and
-   returns only the aggregate. It is a function the person role may call, with its thresholds in the model.
-   A compromised host then gains only what the function returns. This needs a new UMF construct, declared
-   aggregate reads, about 4 to 6 UMF days. It is the narrowest shape, but it is not in UMF's plans.
+1. **Computed on the staff side into rows the outside roles may read.** A job of the staff deployment, or
+   a staff operation, computes the aggregate or the index entries as the batch identity. It writes them into
+   result tables whose rules let the outside roles read them, usually through access rows that only that job
+   and `joined` write. The work is started by a schedule or by a staff action, never by the container host
+   (3.5). Batten adds nothing: scheduled jobs (CONTRACT-020), `batch_tables` and the rule of 3.5 exist or are
+   designed here. The cost is the application's, and the result is up to one schedule interval late.
+   **What a compromised container host gains:** nothing beyond the result rows, which outside people may read
+   anyway.
+2. **A narrow service identity that the outside signer may sign.** The release would declare a service.
+   The model's rules would name it table by table, as an audience distinct from people and from batch, and
+   the `outside` signer would list the services it may sign. UMF would add a third value kind, `service`, a
+   `services` member per signer, a `service(<name>)` audience in row rules, and their conformance. Batten
+   would add service declarations, `context.service_tables(name)` limited to the hooks that declare it, and
+   audit of each use. That is about 3 to 4 UMF days and 2 to 3 batten days. **What a compromised container
+   host gains:** everything the service may read, in every scope. When every table the service reads is one
+   that outside people may read row by row, that is no more than the outside key already gives. The key can
+   sign as every `invited:` id, and the outside login can read every admission. It is wider only when the
+   service reads rows that no outside person may read.
+3. **Computed in the database.** The model would declare an aggregate read that runs with the owner's rights
+   and returns only the aggregate: a function the person role may call, with its thresholds in the model. A
+   compromised host would then gain only what the function returns. This needs a new UMF construct, declared
+   aggregate reads, about 4 to 6 UMF days.
 
-**Decided:** shape 1 is the mechanism for the first release. It is the only one that gives a compromised
-standalone host nothing beyond what outside people may read, and it needs no new batten or UMF mechanism.
-Shape 2 is not offered: its reach is wider than the case it serves. Shape 3 is the better long-term answer
-for aggregates and goes to UMF as a request. When the application's list arrives, each hook is mapped to
-shape 1, or the record says why it cannot be. A hook that cannot be served by shape 1 is served on the App
-instead, and is not in the outside subset.
+**Decided: shape 1.** Shape 2 is not offered. The reason is not that it is always wider than the outside
+key; as said above, it often is not. The reasons are:
 
-## 4. What it does not cover
+- shape 1 adds nothing to batten or UMF, and keeps one code path;
+- a third value kind would be fixed in the signed contract for good;
+- shape 2 costs about 5 to 7 days for cases that shape 1 serves now and shape 3 would serve better later.
 
-### 4.1 What a fully compromised standalone host can still do
+Shape 3 goes to UMF as a request.
 
-Assume an attacker runs code in the standalone host's process and holds everything it holds (3.9). It never
+**The first application, mapped.** Its planners have listed every operation of its outside subset that
+used the batch identity on the Databricks host, and confirm shape 1 for each:
+
+- **Four aggregate results** are recomputed by one staff-side job, every 5 minutes or on a staff action.
+  It recomputes only the scopes that have changed. It writes each result with its time and count, and writes
+  the access rows that gate who may read it. Pages show the time of the result. The cost is up to 5 minutes
+  of lateness, and one wait of up to 5 minutes for a person whose access depends on finishing something.
+- **Two writes become requests.** Two writes that needed the batch identity become a person's write of a
+  request row, which the same job acts on, or move to the staff subset.
+- **The other reads need no batch identity.** Every other read, the account lookup included, is a person's
+  read under the model's rules.
+- **`joined` is the only batch step the container host causes.** It writes the application's access rows
+  for the invitation's role and scope.
+- **Nothing reopens the service identity.**
+
+It asks batten for a scheduled job every 5 minutes, which CONTRACT-020 already covers, and for `joined`
+as 3.5 defines it.
+
+## 4. What it does not cover## 4. What it does not cover
+
+### 4.1 What a fully compromised container host can still do
+
+Assume an attacker runs code in the container host's process and holds everything it holds (3.9). It never
 holds a staff person's token, the `staff` key, the `staff` login, the batch key or a secret scope. After the
 design above, each item is marked **reading**, **forging** or **denying service**.
 
 | # | What it can do | Kind |
 | --- | --- | --- |
-| 1 | Act in the application tables as any outside person, with any role its issuers may hold, across every resource scope. That is the host's own job; the database stops it at staff subjects, staff roles and the batch identity | forging (within outside people) |
-| 2 | Write invitations and admissions for any outside identity, in any outside-invitable role, on any scope of an outside-invitable kind, past the email check and use limit, and run `joined` for them (3.5). It cannot reach a staff role or a staff-only scope kind | forging (within outside people and scopes) |
-| 3 | Read every invitation: inviter, invitee address, role and scope; not the secret, which is hashed | reading |
+| 1 | Read and change the data of every outside person of every client: it can sign as any outside person, with any role its issuers may hold, in every resource scope. The database stops it at staff subjects, staff roles and the batch identity | reading and forging (within outside people) |
+| 2 | Place any outside identity in a role and scope, and run `joined` for it (3.5). It can write the invitation itself (any outside-invitable role, any scope of an outside-invitable kind), or reuse any staff-written invitation it can read, past that invitation's email check and use limit. It reaches every scope staff have invited anyone to, of any kind, but no staff role and no staff-only scope kind | forging (within outside roles) |
+| 3 | Read every invitation (inviter, invitee address, role and scope; not the secret, which is hashed) and every admission (issuer subjects, roles, scopes and the joiner's field values) | reading |
 | 3a | Revoke any invitation, staff-written ones included, and remove any outside person | denying service |
-| 3b | Insert removal rows so that every host drops its held admissions on every call | denying service |
-| 4 | Insert `people_seen` rows for any subject, staff included. A staff person's first-admission audit row is then not written; access is not affected | forging (audit) |
-| 5 | Append audit rows that name any actor. It cannot read, change or delete audit rows | forging (audit) |
-| 6 | Read the permission ledger: every request and decision | reading |
-| 7 | Read every realtime event for its 30 seconds, staff-only channels included | reading |
-| 8 | Insert realtime events on the channels both subsets serve, to anybody on them, which staff screens receive | forging (shared channels only) |
-| 9 | Fill realtime send windows or move a head, so that realtime sends are refused (`backpressure`) | denying service |
-| 10 | See who is connected, and as which subject (`application_name` in `pg_stat_activity`), without the query text | reading |
-| 11 | Use the shared database's compute and connections until staff calls slow down or fail | denying service |
-| 12 | Start `joined` as often as it likes; the job is idempotent but costs compute | denying service |
+| 3b | Insert removal rows so that the container host drops its held admissions on every call | denying service |
+| 4 | Append audit rows and first-admission rows marked as its own: the database fills `login` on audit rows, and first admissions may name only `invited:` subjects | forging (its own rows only) |
+| 5 | Read the permission ledger: every request and decision. It holds the ledger key to verify grants, so the database grant (`SELECT` only) is the only thing between it and a forged approval | reading |
+| 6 | Insert realtime events, to anybody on them, on the channels both subsets serve, which staff screens receive | forging (shared channels only) |
+| 7 | Fill realtime send windows or move a head, so that realtime sends are refused (`backpressure`) | denying service |
+| 8 | See who is connected, and as which subject (`application_name` in `pg_stat_activity`), without the query text | reading |
+| 9 | Use the shared database's compute and connections until staff calls slow down or fail | denying service |
+| 10 | Start `joined` as often as it likes, with admission ids only; the job is idempotent but costs compute | denying service |
 
-**Closed by the design, and how.** Staff impersonation through forged admissions (one admitting door,
-3.5). Overlapping prefixes (UMF's install check, section 5). Batch work beyond `joined`, and `joined` with a
-role or scope the outside host chose (3.5). Changing an invitation's role, scope or inviter (column grants: only `revoked_at` and `removed_at` change).
-Pins (no grant). Hiding a removal (append-only removal rows). Reading
-the audit (`INSERT` only). The ledger's events and heads (`SELECT` only). Forged events on staff-only
-channels, and deleting events (the writer column, no `DELETE`). Messaging, vector, model, services and
-platform (refused for a person-only deployment). Agent and graph stores (never granted). Host material
-(one per host). Secret scopes, jobs other than `joined`, `CAN_MANAGE`, volumes and the model (3.9). Staff
-tokens: they are held in the App's process only (`TokenVault`) and never written to a store. Outside
-people's sessions are SD-039's and add nothing beyond item 1.
+**Closed by the design, and how.**
+
+- **Staff impersonation through forged admissions:** one admitting door (3.5).
+- **Overlapping prefixes:** UMF's install check (section 5).
+- **Running any job function with any inputs through a run right on `joined`:** the function is pinned in
+  the job definition, and `joined` accepts only an admission id (3.5).
+- **Other batch work, and `joined` with a staff role or staff-only scope:** 3.5.
+- **Changing an invitation's role, scope or inviter:** column grants, so only `revoked_at` and `removed_at`
+  change.
+- **Pins:** no grant.
+- **Hiding a removal:** append-only removal rows.
+- **Reading the audit:** `INSERT` only.
+- **Forging audit rows as another login:** the database-filled `login`.
+- **First admissions for staff subjects:** the insert policy.
+- **Writing the ledger's events and heads:** `SELECT` only.
+- **Reading staff-only realtime channels, writing to them, deleting events, keeping events past 30
+  seconds:** the channel policy, no `DELETE`, the database's time, and purge on poll (3.7).
+- **Messaging, vector, model, services and platform:** refused for a person-only deployment.
+- **Agent and graph stores:** never granted.
+- **Host material:** one per host.
+- **Secret scopes, other jobs, `CAN_MANAGE`, volumes and the model:** 3.9.
+- **Staff tokens:** they are held in the App's process only (`TokenVault`) and never written to a store.
+- **Outside people's sessions:** they are SD-039's, and add nothing beyond item 1.
 
 Settings, transfers and notifications are not listed for the outside subset in the first release. If a
 later subset lists one, its rows come back into this table first.
 
-Removing items 3 to 10 (3a and 3b included) needs row rules on the stores by host: invitations, the audit, `people_seen`, the
-ledger and realtime limited to each host's own rows and channels, and the database's statistics hidden.
-That is the 4 to 6 days in section 10. Items 1, 2, 11 and 12 stay with any split: the first two are the
-standalone host's job, and the last two need limits per login on the database.
+Items 3, 5 and 8 could be removed by row rules on the stores by host: invitations, admissions and the ledger
+limited to each host's own rows, and the database's statistics hidden. That is about 3 to 4 days (section
+10). Items 1, 2, 6, 7, 9 and 10 stay with any split:
+
+- items 1 and 2 are the container host's job;
+- item 6 is what a channel shared by both hosts is for;
+- items 7, 9 and 10 need limits per login on the database.
 
 ### 4.2 Other limits
 
 - **Platform administrators can read every key.** On Lakebase, members of `databricks_superuser` can read
   both keys and sign as anybody (SD-035 5.1). Nothing here changes that.
-- **Realtime messages are hints.** Item 8 means an application should treat a realtime message as a reason
+- **Realtime messages are hints.** Item 6 means an application should treat a realtime message as a reason
   to read again, never as data to trust.
 
 ## 5. What UMF changes: `umf.signed-identity/0.2`
@@ -500,6 +554,20 @@ There are 1 to 8 signers. At most one signer may sign `batch`; a batch-only sign
 so a separate batch login is a signer of its own with `kinds: ["batch"]`. **Install and inspection refuse
 with `identity-signer-overlap`** when any subject prefix of one signer is a prefix of any subject prefix of
 another signer (equal strings included), and the same for group prefixes.
+
+**Where the signers live.** The signer configuration is part of the retained configuration and its digests,
+and is also stored as rows of `umf_identity_signers (name, logins, kinds, subject_prefixes, group_prefixes,
+roles)` in the install schema. The verifying functions read those rows; they are not constants generated
+into the functions, so a change of logins or signers rewrites no function and changes no bundle head. The
+table has the key table's protection: the owner role owns it, every other grant is revoked after it is
+created, nobody but the owner role may read or change it, and installation and inspection prove that, with
+`identity-signers-exposed` as the refusal. Inspection also compares its rows with the retained
+configuration. The verifier reads it once per query, in the same uncorrelated subquery as the key.
+
+**Listing signers.** A new function, `umf_identity_signers()`, executable by `personRole` and `batchRole`,
+returns each signer's name and logins, and nothing else: no keys, prefixes or roles. A host uses it at start,
+to check that its own login belongs to the signer its deployment names before it signs anything, and an
+audit reader uses it to name the host behind a `login`.
 
 **Keys.** `umf_identity_keys` gains `signer`, the signer's name. One or two keys are active per signer. Key
 commands take the signer. Removing a signer's key refuses every value it signed.
@@ -540,7 +608,8 @@ second login to the signer. A third host is a signer added the same way.
 **Profile.** The value's format does not change; the configuration does, so it is `0.2`. A `0.1`
 installation keeps working unchanged until it is migrated.
 
-**Conformance additions:** every new cause through the session and as no access through direct SQL; the
+**Conformance additions:** the signer table's protection and its comparison with the retained
+configuration; `umf_identity_signers()` returning names and logins only; every new cause through the session and as no access through direct SQL; the
 overlap check, including equal prefixes and one prefix inside another; a value signed by one signer's key
 on another signer's login; a `batch` value from a person-only signer; each configuration migration, with
 values signed before it; and the `0.1` to `0.2` migration.
@@ -555,16 +624,16 @@ and the conformance list. It is scheduled with UMF's other work after this recor
 
 - **SD-038** puts `host.platform` in the prepared deployment, and this record adds `subset` and `signer`
   there. Both host kinds load a deployment with one loader and serve it through one gate and one cut
-  registry. The standalone host reads `BATTEN_IDENTITY_KEY` with its secret reader, has its own host
+  registry. The container host reads `BATTEN_IDENTITY_KEY` with its secret reader, has its own host
   material, holds the secrets in 3.9's table, connects with one login for the tables and the stores, and
   never migrates. Its service principal holds only the grants in 3.9, and runs only the jobs in 3.5.
 - **SD-039** gives the host `(issuer, subject)`. The host maps it to an actor through SD-034's admissions,
   whose permanent id is `invited:<32 hex>`, the `outside` signer's one prefix. Each registered issuer lists
   the roles its people may hold, and those roles are the signer's roles. SD-039's session read carries 3.6's
-  epoch read in the same statement. The standalone host holds no person token. Its sessions tables are
+  epoch read in the same statement. The container host holds no person token. Its sessions tables are
   granted to the outside login only.
 - **Removal** is 3.6 for all three records.
-- **Migrations.** Slice 3 here (`identity_removals`) and SD-039's slice 3 both add migrations to the `identity` store component.
+- **Migrations.** Slice 3 here (the removals table) and SD-039's slice 3 both add migrations to the `identity` store component.
   Whichever merges first takes the next number, and the other renumbers on rebase.
 - **Locks.** Slice 4's UMF bump changes every lock profile, including the container profile from SD-038
   slice 2. It comes after that slice and after the lock pull requests in flight (296 and 299).
@@ -588,13 +657,17 @@ signer, key, login and host material:
    two-signer installation is refused at preparation. `joined` started on that row refuses it. An
    invitation the outside login writes for a staff role, or for a scope kind not marked invitable by an
    outside role, is refused when written and again by `joined`.
-4. **Removal on one host acts on the other at the next call.** An outside person removed by a staff
-   operation is refused on the standalone host at their next call, and their open stream ends at the next
+4. **A run right on `joined` is a run of `joined` only.** The container host's principal calls `run_now` on
+   the `joined` job with `function` overridden to another job function, and with extra inputs: each run is
+   refused by the job entry, and the run's starter is the principal, whatever parameter is passed.
+5. **Removal on one host acts on the other at the next call.** An outside person removed by a staff
+   operation is refused on the container host at their next call, and their open stream ends at the next
    heartbeat.
-5. **Realtime crosses hosts** in both directions, on a channel both subsets serve. A message to one person
-   reaches only them. An event the outside login inserts on a staff-only channel is not delivered.
+6. **Realtime crosses hosts** in both directions, on a channel both subsets serve. A message to one person
+   reaches only them. The outside login cannot select or insert an event on a staff-only channel. An event
+   older than the retention is gone within one poll of the staff host, whatever `at` a writer tried to set.
    `"everyone"` on a staff-only channel reaches no outside person.
-6. **Migrations run once.** The operator command migrates, and neither host migrates at start. A host whose
+7. **Migrations run once.** The operator command migrates, and neither host migrates at start. A host whose
    release differs from the installed model refuses to start. A running one answers `503` after the
    migration until it is deployed again.
 
@@ -603,8 +676,9 @@ Also tested:
 - the outside login's grants are exactly those in 3.9;
 - a person-only deployment that lists messaging is refused;
 - an environment with a `user:` audience on a shared installation is refused;
-- a roster on the standalone host refuses the start;
-- audit frames name the signer;
+- a roster on the container host refuses the start;
+- audit frames name the signer, and audit rows the login that wrote them;
+- the outside login cannot insert a first admission for a `workspace-user:` subject;
 - a `0.1` installation serves as before.
 
 Until SD-038's host exists, the second host in these tests is a second Databricks host deployment with its
@@ -614,12 +688,12 @@ own subset, signer and login. When it exists, the same tests run with one host o
 
 On the dev workspace, with a scratch Lakebase project deleted afterwards:
 
-- whether the standalone host's service principal role passes UMF's login checks, or a password login is
+- whether the container host's service principal role passes UMF's login checks, or a password login is
   needed;
 - that the platform's event triggers leave the signer columns, the column grant and the second runtime
   role as the checks expect;
-- that the standalone host's principal holds exactly 3.9's grants: no secret scope, no `CAN_MANAGE`, run
-  rights on `joined` only;
+- that the container host's principal holds exactly 3.9's grants: no secret scope, no `CAN_MANAGE`, a run
+  right on `joined` only, and that `run_now` with `function` overridden is refused there too;
 - removal and realtime between an App and a host outside Apps, on Lakebase's public path, with their real
   latency and the per-call cost;
 - an upgrade: migrate, then each host answering `503` until it is deployed, with the time measured.
@@ -633,20 +707,28 @@ run can use SD-038's host from any machine on the public path, as the host exper
 | --- | --- | --- | --- |
 | 0 | This record | — | 1 |
 | 1 | Subsets with channels: the documents, the loader's cut, refusals, `subsets` command, acceptance 1 | acceptance of this record | 2.5 to 3.5 |
-| 2 | Two-host test harness on one database (two Databricks deployments); relay check; permanent ids, `user:` audience refusal, the writer column and delivery rule (3.7); acceptance 5 | slice 1 | 3 to 3.5 |
-| 3 | Removal and version across hosts (3.6, 3.8): `identity_removals`, the per-call read, `503` on a changed model; acceptance 4 and 6 | slice 2 | 2 to 3 |
+| 2 | Two-host test harness on one database (two Databricks deployments); relay check; permanent ids, `user:` audience refusal; the writer and time columns, the channel policy, purge on poll (3.7); acceptance 6 | slice 1 | 3.5 to 4 |
+| 3 | Removal and version across hosts (3.6, 3.8): `identity_removals`, the per-call read, `503` on a changed model; acceptance 5 and 7 | slice 2 | 2 to 3 |
 | U | UMF `0.2` (section 5), in an ordinary UMF release | this record accepted; the owner's tag | UMF 5 to 7 |
 | 4 | Signers in batten (3.3): UMF bump, start check and probe, `signer` in audit, per-signer keys and `--signers` in `tables-migrate`; acceptance 2 | U; SD-038 slice 2; lock pull requests 296 and 299 | 3 to 4 |
-| 5 | Person-only signer, one admitting door and the outside role (3.4, 3.5, 3.9): entitlement reads as the person, `joined` from the invitation, column grants, `--person-only-login`, host material per host, the outside-invitable mark; acceptance 3 | slice 4 | 4.5 to 5.5 |
+| 5 | Person-only signer, one admitting door and the outside role (3.4, 3.5, 3.9): entitlement reads as the person, `joined` from the invitation, column grants, `--person-only-login`, host material per host, the outside-invitable mark, the job function pin, the audit `login` column and the `people_seen` policy; acceptance 3 and 4 | slice 4 | 5.5 to 6.5 |
 | 6 | The same tests with SD-038's host as the second host | slice 5, SD-038, SD-039 | 1 |
 | 7 | The workspace run (section 8) | slice 6 | 2 |
 
-Batten: 19 to 23.5 days, against 15 to 19 before. The difference is the admissions fix with the
-outside-invitable mark (about 2 days),
-grants per component with column grants (about 1.5), channels in subsets and the writer column (about 1),
-and host material per host (about 0.25). UMF: 5 to 7 days, against 4 to 6, for group prefixes and the
-configuration migrations. Slices 1 to 3 need nothing from UMF, SD-038 or SD-039 and can start once this
-record is accepted. After SD-038 and SD-039 land, slices 6 and 7 remain: about 3 days.
+Batten: 20.5 to 25.5 days. The first draft had 15 to 19. The review rounds added:
+
+- the admissions fix with the outside-invitable mark, about 2 days;
+- grants per component with column grants and policies, about 2;
+- channels in subsets and the realtime bound, about 1.5;
+- the job function pin, about 0.5;
+- host material per host, about 0.25.
+
+UMF: 5 to 7 days, with the signer table and its listing function inside that. Slices 1 to 3 need nothing
+from UMF, SD-038 or SD-039, and can start once this record is accepted. After SD-038 and SD-039 land,
+slices 6 and 7 remain: about 3 days.
+
+**Start refusals.** Every new refusal at start in these slices extends the one table of start refusals in
+`signing.observe_head` (batten pull request 310), which both hosts use. None adds a second mapping.
 
 **Shared ground.** Slice 4 moves UMF's version, which changes every host lock under `hosting/locks/`,
 `scripts/host_locks.py`'s output and the ADR digest tables. It is announced before it starts.
@@ -656,31 +738,33 @@ record is accepted. After SD-038 and SD-039 land, slices 6 and 7 remain: about 3
 **Decided in this record; the owner sees them at acceptance.**
 
 - The outside signer signs people only, never the batch identity, and never a staff role (3.4).
-- Batch work caused by outside input is limited by the rule in 3.5. The standalone host's principal runs
-  only the jobs its subset declares; in the first release that is `joined` alone. `joined` takes role and
+- Batch work caused by outside input is limited by the rule in 3.5. The container host starts `joined`
+  and no other job, and every job's function is pinned in its definition. `joined` takes role and
   scope from the invitation, and refuses staff roles and every role or scope kind the release does not mark
   as invitable by an outside role.
 - One admitting door per installation with more than one signer (3.5).
 
 **The owner's word at release time.** The UMF tag for `0.2`, on an ordinary UMF release (section 5).
 
-**The one question.** Accept the items left in table 4.1 for the first release? With the grants per component
-of 3.9, a fully compromised standalone host can still:
+**The one question.** Accept the items left in table 4.1 for the first release? With the grants and
+policies of 3.9, a fully compromised container host can still:
 
-- read invitations, the permission ledger, 30 seconds of realtime, and who is connected;
-- forge audit rows, first admissions that hide a staff person's first-admission audit row, and realtime
-  messages on channels both hosts serve;
-- place any outside person in any outside-invitable role and scope, which holding the outside key gives
+- read and change the data of every outside person of every client, which holding the outside key gives
   anyway;
+- place any outside person in any outside-invitable role and scope, and in any scope staff have invited
+  anyone to (forging);
+- read every invitation and admission, the permission ledger, and who is connected (reading);
+- insert realtime messages on channels both hosts serve (forging);
 - deny service by revoking invitations, removing outside people, and through realtime windows, removal
   rows, `joined` and the shared database.
 
-It cannot act as a staff person or the batch identity, admit anybody to the staff host, forge an approval,
-read or change the audit, or reach staff tokens, agent sessions, secret scopes or other jobs.
+It cannot act as a staff person or the batch identity, admit anybody to the staff host, run any job but
+`joined`, forge an approval, read the audit, write an audit row as another login, read a staff-only realtime
+channel, or reach staff tokens, agent sessions or secret scopes.
 
 - **Option 1, accept:** the cost is in the slices above.
-- **Option 2, split the stores by host with row rules:** about 4 to 6 more days. It removes items 3 to 10
-  and leaves 1, 2, 11 and 12.
+- **Option 2, split the stores by host with row rules:** about 3 to 4 more days. It removes the reading of
+  invitations, admissions, the ledger and who is connected, and leaves the rest.
 
 Recommendation: accept for the first release, with applications treating realtime messages as hints, and
 split the stores if outside hosts multiply.
