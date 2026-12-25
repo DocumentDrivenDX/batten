@@ -295,6 +295,17 @@ async def test_a_first_admission_that_cannot_be_written_refuses_the_call(
         assert rows(found.server(), "SELECT count(*) FROM notebook_app.note") == [(0,)]
 
 
+async def test_another_installations_key_file_is_called_a_wrong_key(data: Path) -> None:
+    key = data / "identity-key"
+    key.write_text("other." + "A" * 43)
+    local = runtime(data)
+    try:
+        with pytest.raises(ValueError, match="not one of the installation's"):
+            await local.open()
+    finally:
+        await local.aclose()
+
+
 @pytest.mark.parametrize("how", ["owner", "link"])
 async def test_a_key_file_of_another_user_or_behind_a_link_stops_the_start(
     data: Path, how: str, monkeypatch: pytest.MonkeyPatch

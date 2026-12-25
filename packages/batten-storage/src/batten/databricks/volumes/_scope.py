@@ -202,11 +202,11 @@ class Scope:
         attempt = CURRENT.get()
         if attempt is None:
             raise StorageError("io_failure")
-        remaining = attempt.deadline - time.monotonic()
-        if remaining <= 0:
-            raise StorageError("timeout", attempt.effect)
         mutating = method in MUTATING
         async with self.semaphore:
+            remaining = attempt.deadline - time.monotonic()
+            if remaining <= 0:
+                raise StorageError("timeout", attempt.effect)
             if mutating:
                 attempt.effect = "unknown"
             attempt.count("native_requests")

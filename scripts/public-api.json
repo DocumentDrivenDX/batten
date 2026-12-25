@@ -176,6 +176,7 @@
     "encode",
     "fingerprint",
     "identity_signer",
+    "observe_head",
     "permanent_id",
     "person",
     "shared_profile"

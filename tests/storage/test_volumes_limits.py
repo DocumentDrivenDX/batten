@@ -18,11 +18,12 @@ from conftest import ASSUMED, ROOT, Clock, Grant
 
 
 class TimedApi(FakeFilesApi):
-    """Answers an upload action no earlier than its set time."""
+    """Answers a method or upload action no earlier than its set time."""
 
     def __init__(self) -> None:
         super().__init__()
         self.answer_at: dict[str, float] = {}
+        self.calls: list[tuple[str, float, float]] = []
 
     def request(
         self,
@@ -34,7 +35,9 @@ class TimedApi(FakeFilesApi):
         body: bytes | None = None,
         timeout: float,
     ) -> FakeResponse:
-        due = self.answer_at.get((query or {}).get("action", ""), 0.0)
+        name = (query or {}).get("action", method)
+        self.calls.append((name, time.monotonic(), timeout))
+        due = self.answer_at.get(name, 0.0)
         time.sleep(max(0.0, due - time.monotonic()))
         return super().request(
             method, path, query=query, headers=headers, body=body, timeout=timeout
@@ -158,4 +161,39 @@ async def test_a_refused_write_keeps_its_error_when_cleanup_passes_the_timeout(
     assert (refused.value.code, refused.value.effect) == ("precondition_failed", "none")
     assert not fake.uploads
     assert not any(".batten-uploads" in path for path in fake.files)
+    await provider.aclose()
+
+
+async def test_cleanup_waiting_for_a_slot_keeps_its_time_limit(limits: Limits) -> None:
+    fake = TimedApi()
+    limits = replace(limits, operation_timeout_ms=2000, max_active_transfers=1)
+    provider = create_provider(
+        AppSource(fake),
+        ROOT,
+        limits,
+        clock=Clock(),
+        journal=VolumeJournal(ROOT),
+        assume_features=ASSUMED,
+    )
+    await provider.prepare()
+    store = provider.bind(Grant())
+    await store.write("taken", b"first")
+    fake.calls.clear()
+    started = time.monotonic()
+    fake.answer_at = {"complete-upload": started + 0.5, "HEAD": started + 1.1}
+    writing = asyncio.create_task(
+        store.write("taken", bytes(limits.max_part_bytes + 1))
+    )
+    while not any(name == "complete-upload" for name, _, _ in fake.calls):
+        assert not writing.done()
+        await asyncio.sleep(0.005)
+    reading = asyncio.create_task(store.stat("taken"))
+    with pytest.raises(StorageError, match="precondition_failed"):
+        await writing
+    await reading
+    calls = {name: (at, timeout) for name, at, timeout in fake.calls}
+    (read_at, _), (abort_at, timeout) = calls["HEAD"], calls["abort-upload"]
+    assert read_at < abort_at
+    assert abort_at + timeout < read_at + limits.operation_timeout_ms / 1000 + 0.2
+    assert not fake.uploads
     await provider.aclose()
