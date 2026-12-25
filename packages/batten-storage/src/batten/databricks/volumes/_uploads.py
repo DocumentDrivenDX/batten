@@ -431,8 +431,8 @@ class Uploads:
             tag = await native_complete(
                 scope, api, path, upload_id, manifest, condition, key
             )
-        except StorageError as error:
-            if error.effect != "unknown":
+        except BaseException:
+            if attempt.effect != "unknown":
                 await self._abandon(scope, api, path, upload_id, entry.id)
             raise
         info = ObjectInfo(key, total, None, mint(key, tag), "content")
