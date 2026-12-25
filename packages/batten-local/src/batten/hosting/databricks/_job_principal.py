@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 
+from batten.lakebase import workspace_client
+
 from ._deployment import JobsPlan
 from ._documents import SERVICE
 
@@ -16,13 +18,13 @@ class SdkMissing(ValueError):
 
 def workspace_user() -> str:
     try:
-        from databricks.sdk import WorkspaceClient
+        client = workspace_client()
     except ImportError:
         raise SdkMissing(
             "databricks-sdk is needed to check who the job runs as;"
             " install novirhyza-batten-local[lakebase]"
         ) from None
-    return str(WorkspaceClient().current_user.me().user_name or "")
+    return str(client.current_user.me().user_name or "")
 
 
 def application_id(plan: JobsPlan) -> str:

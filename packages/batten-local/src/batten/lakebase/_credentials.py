@@ -6,6 +6,8 @@ import threading
 import time
 from collections.abc import Callable
 
+from ._workspace import workspace_client
+
 LOG = logging.getLogger("batten.lakebase")
 
 
@@ -16,9 +18,7 @@ class LakebaseError(Exception):
 
 
 def workspace_generate(endpoint: str) -> str:
-    from databricks.sdk import WorkspaceClient
-
-    client = WorkspaceClient()
+    client = workspace_client()
     token: object = client.postgres.generate_database_credential(
         endpoint=endpoint
     ).token

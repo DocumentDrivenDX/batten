@@ -243,6 +243,7 @@ class Place:
             workspace=self.workspace,
             database=self.conninfo,
             origin=ORIGIN,
+            platform=APPS_PLATFORM,
             audit=audit,
             bindings=bindings or self.bindings(),
             identity="token" if self.signed_in else "headers",
