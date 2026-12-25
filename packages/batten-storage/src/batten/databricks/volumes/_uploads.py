@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import json
@@ -37,6 +38,7 @@ ENDED = {
     "aborted": "already_aborted",
     "expired": "already_aborted",
 }
+ABANDON_SECONDS = 10.0
 
 
 @dataclass
@@ -476,9 +478,13 @@ class Uploads:
     ) -> None:
         attempt = CURRENT.get()
         saved = attempt.effect if attempt else "none"
+        budget = min(scope.timeout, ABANDON_SECONDS)
+        if attempt is not None:
+            attempt.renew(budget)
         try:
-            if await native_abort(scope, api, path, upload_id):
-                await self.core.journal.forget(self._call(scope, api), entry_id)
+            async with asyncio.timeout(budget):
+                if await native_abort(scope, api, path, upload_id):
+                    await self.core.journal.forget(self._call(scope, api), entry_id)
         except Exception:
             return
         finally:

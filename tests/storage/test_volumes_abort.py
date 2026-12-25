@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import threading
 from collections.abc import AsyncIterator, Mapping
+from dataclasses import replace
 
 import pytest
 from batten.databricks.volumes import (
@@ -16,7 +17,7 @@ from batten.databricks.volumes import (
     create_provider,
 )
 from batten.databricks.volumes.fake import FakeFilesApi, FakeResponse, Switches
-from batten.storage import Any, Limits, StorageError
+from batten.storage import Any, Limits, ObjectInfo, StorageError
 from conftest import ASSUMED, ROOT, Clock, Grant
 
 
@@ -368,6 +369,47 @@ async def test_a_streamed_write_cancelled_before_its_completion_is_abandoned(
     await provider.aclose()
 
 
+async def test_a_streamed_write_timed_out_before_its_completion_is_abandoned(
+    limits: Limits,
+) -> None:
+    fake = FakeFilesApi()
+    held = HeldApi(fake)
+    limits = replace(limits, operation_timeout_ms=1000)
+    provider = make(fake, limits, source=AppSource(held))
+    await provider.prepare()
+    store = provider.bind(Grant())
+    await store.write("warm", b"warm")
+    readers: list[asyncio.Task[ObjectInfo]] = []
+    staged = asyncio.Event()
+
+    async def body() -> AsyncIterator[bytes]:
+        yield bytes(2 * limits.max_part_bytes)
+        readers.extend(
+            asyncio.create_task(store.stat("warm"))
+            for _ in range(limits.max_active_transfers)
+        )
+        staged.set()
+        while len(held.pinned) < limits.max_active_transfers:
+            await asyncio.sleep(0.005)
+
+    writing = asyncio.create_task(store.write("streamed", body(), condition=Any()))
+    try:
+        await asyncio.wait_for(staged.wait(), 10)
+        with pytest.raises(StorageError, match="timeout"):
+            await store.stat("later")
+    finally:
+        held.gate.set()
+    with pytest.raises(StorageError) as expired:
+        await writing
+    await asyncio.gather(*readers, return_exceptions=True)
+    assert (expired.value.code, expired.value.effect) == ("timeout", "none")
+    assert sent(fake, "complete-upload") == 0
+    assert sent(fake, "abort-upload") == 1
+    assert not fake.uploads
+    assert journaled(fake) == 0
+    await provider.aclose()
+
+
 async def test_a_completion_is_refused_while_a_part_is_being_written(
     limits: Limits,
 ) -> None:
@@ -401,20 +443,30 @@ async def test_a_completion_is_refused_while_a_part_is_being_written(
 
 
 async def test_a_part_replaced_while_completion_resolves_makes_its_receipt_stale(
-    limits: Limits,
+    limits: Limits, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake = FakeFilesApi()
     source = SlowSource(fake, 0)
+    resolving, resume = asyncio.Event(), asyncio.Event()
+
+    async def held(subject: str, kind: str) -> FilesApi | None:
+        resolving.set()
+        await resume.wait()
+        return fake
+
     provider = make(fake, limits, source=source)
     await provider.prepare()
     store = provider.bind(Grant())
     session = await store.begin_upload("replaced")
     first = await store.write_part(session.upload, 1, b"first")
-    source._pause = 0.4
-    finishing = asyncio.create_task(store.complete_upload(session.upload, [first]))
-    await asyncio.sleep(0)
-    source._pause = 0
-    second = await store.write_part(session.upload, 1, b"replacement")
+    with monkeypatch.context() as patch:
+        patch.setattr(source, "files_api", held)
+        finishing = asyncio.create_task(store.complete_upload(session.upload, [first]))
+        await asyncio.wait_for(resolving.wait(), 10)
+    try:
+        second = await store.write_part(session.upload, 1, b"replacement")
+    finally:
+        resume.set()
     with pytest.raises(StorageError, match="upload_conflict"):
         await finishing
     assert sent(fake, "complete-upload") == 0
