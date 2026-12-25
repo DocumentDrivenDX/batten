@@ -58,7 +58,8 @@ and `egress/public/<connection>` (external), `secrets/send/<purpose>@<host>`, `e
   is `approval_conflict`.
 - **Envelopes.** `add_envelope(id, pattern, "approve" | "deny", operator)`. `approve` never covers
   credentials; `deny` cannot be overridden.
-- **New revisions.** Identical grants carry forward only with `carry=True`; a widened ask is a new
+- **New revisions.** Identical grants carry forward only with `carry=True`, and not when a grant
+  narrows a field no check enforces; a widened ask is a new
   request and `pending` shows the previous grant. Expiry defaults to 90 days for external,
   credential and standing permissions.
 - **Revocation.** `revoke(grant_id, reason, approver)` ends a grant; every use-time check reads the
@@ -142,6 +143,16 @@ needs two different people, and a decision names the version it saw. `orphans` l
 that hold pending requests or live grants but are not in the list you give; `prune` withdraws their
 pending requests and revokes their grants, by explicit command only, because one ledger can serve
 several applications and hosts.
+
+`list --unenforced` prints only approved grants that narrow a field no check enforces, such as
+`timeout_ms` on an egress host recorded by an earlier version; each row names the fields in
+`unenforced`, as `GET /api/grants` does. Calls are not held to the narrowed value. Nothing changes these grants automatically: revoke one that should not stand, and
+submit a new revision to have it reviewed again.
+
+```sh
+batten-databricks permissions list --unenforced --application <id>
+batten-databricks permissions revoke <grant id> --as user:ana@example.com --reason "narrowing not enforced"
+```
 
 A release that stages messages in an action's transaction asks for two routine permissions per
 declared messaging resource: `messaging/resource/<resource>` and `messaging/stage/<resource>`

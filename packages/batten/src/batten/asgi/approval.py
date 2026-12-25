@@ -116,6 +116,7 @@ def _grant(item: Listed) -> dict[str, object]:
         "key": r.key,
         "risk": r.risk,
         "valid_until": item.valid_until,
+        "unenforced": list(item.unenforced),
     }
 
 

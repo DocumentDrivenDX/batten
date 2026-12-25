@@ -135,7 +135,8 @@ at the **next authorization boundary**, not at the next restart.
 3. **Exactness.** Approval covers the exact params digest and artifact digest. A new artifact
    revision creates new requests. A request identical in key and params to a live grant is
    `carried` only when the application identity and owner are unchanged and policy allows; a
-   widened request is new and is shown as a diff against the existing grant.
+   widened request is new and is shown as a diff against the existing grant. A grant that
+   narrows a field no use-time reader enforces is not carried; its request is reviewed again.
 4. **Optimistic concurrency.** `decide` carries `expected_version`; a stale one is
    `approval_conflict`. A repeated decision with the same `id` returns the original.
 5. **Envelopes.** An operator may record a standing envelope for a class (for example hosts

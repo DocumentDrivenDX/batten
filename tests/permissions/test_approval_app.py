@@ -228,6 +228,7 @@ async def test_revoke_ends_a_grant_and_a_stale_version_conflicts(world) -> None:
     stale = decide(ops, item, "deny")
     assert stale.json()["code"] == "approval_conflict"
     grants = ops.get("/api/grants").json()["grants"]
+    assert [(g["key"], g["unenforced"]) for g in grants] == [(item["key"], [])]
     gone = ops.post(
         f"/api/grants/{grants[0]['grant']}/revoke",
         json={"reason": "no longer needed"},

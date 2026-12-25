@@ -14,6 +14,7 @@ from ._values import (
     Decision,
     Draft,
     Event,
+    Grant,
     PermissionsError,
     Request,
     inert,
@@ -33,12 +34,26 @@ ENFORCED_CONDITIONS: Mapping[str, frozenset[str]] = {
 }
 
 
+def _enforced(key: str) -> frozenset[str]:
+    return next(
+        (v for k, v in ENFORCED_CONDITIONS.items() if key.startswith(k)), frozenset()
+    )
+
+
+def _unenforced(request: Request, grant: Grant) -> tuple[str, ...]:
+    asked, granted = request.params, grant.params
+    changed = {
+        name
+        for name in {*asked, *granted}
+        if name not in asked or name not in granted or asked[name] != granted[name]
+    }
+    return tuple(sorted(changed - _enforced(request.key)))
+
+
 def _check_conditions(
     key: str, current: Mapping[str, object], conditions: Mapping[str, object]
 ) -> frozenset[str]:
-    allowed = next(
-        (v for k, v in ENFORCED_CONDITIONS.items() if key.startswith(k)), frozenset()
-    )
+    allowed = _enforced(key)
     if not set(conditions) <= allowed:
         raise PermissionsError("invalid_request", "condition is not enforced")
     if not narrows(current, conditions):
@@ -184,8 +199,11 @@ class Ledger:
         for old in state.requests.values():
             same = old.application == r.application and old.revision != r.revision
             if same and old.key == r.key and old.params_sha256 == r.params_sha256:
-                if self._status(state, old.id) == "approved":
-                    return state.granted[old.id]
+                if self._status(state, old.id) != "approved":
+                    continue
+                grant = state.grants[state.granted[old.id]]
+                if not _unenforced(old, grant):
+                    return grant.id
         return None
 
     def _policy_decision(
@@ -435,9 +453,11 @@ class Ledger:
             if application is not None and r.application != application:
                 continue
             ident = state.granted.get(r.id)
-            until = state.grants[ident].valid_until if ident else None
-            version = state.versions.get(r.id, 0)
-            found.append(Listed(r, self._status(state, r.id), version, ident, until))
+            grant = state.grants[ident] if ident else None
+            until = grant.valid_until if grant else None
+            unenforced = _unenforced(r, grant) if grant else ()
+            status, version = self._status(state, r.id), state.versions.get(r.id, 0)
+            found.append(Listed(r, status, version, ident, until, unenforced))
         return tuple(sorted(found, key=lambda x: x.request.requested_at))
 
     def _before(self, state: State, r: Request) -> Mapping[str, object] | None:
