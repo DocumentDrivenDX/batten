@@ -427,16 +427,26 @@ def prepared_migration(args: argparse.Namespace, data: DataBinding) -> int:
     )
     with connect_once(provisioning_dsn(data), autocommit=True) as db:
         if args.install:
-            done = install_prepared_tables(
-                db,
-                migration,
-                binding,
-                **pins,
-                people=roles["people"],
-                memberships=roles["memberships"],
-                adopt_roles=args.adopt_roles,
-                identity=key_store(args.identity_key_file, args.identity_key_secret),
-            )
+            try:
+                done = install_prepared_tables(
+                    db,
+                    migration,
+                    binding,
+                    **pins,
+                    people=roles["people"],
+                    memberships=roles["memberships"],
+                    adopt_roles=args.adopt_roles,
+                    identity=key_store(
+                        args.identity_key_file, args.identity_key_secret
+                    ),
+                )
+            except psycopg.errors.DuplicateObject as error:
+                if args.adopt_roles:
+                    raise
+                raise ValueError(
+                    f"{str(error).splitlines()[0]}; if the roles are left from an "
+                    "earlier installation in this cluster, repeat with --adopt-roles"
+                ) from error
         else:
             done = {
                 "head": apply_prepared_upgrade(
