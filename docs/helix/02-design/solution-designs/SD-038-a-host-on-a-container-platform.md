@@ -241,8 +241,10 @@ the refusal with one uniform 403.
     role has `LOGIN`, no `REPLICATION`, no other power and no memberships, and the owner holds `ADMIN` on
     it, an edge in the other direction that UMF's check does not follow. Once the operator grants it `SET`
     on the person role (SD-040's grants), UMF's login check accepts it.
-  - **Never with the role API**, and **never by attaching the database to an App** as a resource. Both
-    give the role `REPLICATION`, which the owner cannot remove, and UMF refuses it.
+  - **Never with the role API, and never by letting an App's database resource make the role**: both
+    give it `REPLICATION`, which the owner cannot remove, and UMF refuses it. A resource attached to a
+    role already made left `REPLICATION` off on 2026-12-25, but a deployment with one attached was not
+    tried, so no resource is attached (SD-040 3.3).
 
   The dev workspace showed this on 2026-12-25 (probe, scratch project, PostgreSQL 18.7): the SQL-made role
   passed UMF's check before and after two sign-ins with two minted credentials over TLS, from inside a
@@ -253,13 +255,16 @@ the refusal with one uniform 403.
   UMF runs its login check at installation, at migration verification and at inspection, not when a host
   starts; at start UMF's session only compares `session_user` with the configured login. So the
   operator's `stores-migrate` and `tables-migrate`, which name this login, refuse it through UMF's check,
-  and a role changed after that is not caught by UMF until the next migration or inspection. The
-  container host therefore checks its own session at start with a read of the catalog that takes no lock,
-  not by calling UMF's check, which runs under the lifecycle locks: its login and every role it reaches
-  have no superuser, `BYPASSRLS`, `CREATEROLE` or `REPLICATION`. It refuses with the
-  likely cause in plain words: "the database login <name> has REPLICATION; on Lakebase that happens when
-  the role was made with the role API or by attaching the database to an App; drop it and make it with
-  databricks_create_role".
+  and a role changed after that is not caught by UMF until the next migration or inspection. That is why
+  a start check is needed, and the container host's is SD-040 3.3's, built in SD-040's slice 4: batten's
+  start check (`signing.observe_head`) reads the catalog facts without a lock, passes them to UMF's one
+  login operation, and maps its answer to the four refusals of SD-040's one table for both hosts
+  (`login-cannot-log-in`, `login-privileged`, `login-reaches-identity-tables`, `login-wrong-roles`). The
+  container host adds no check of its own, and batten holds no SQL copy of the rule. On Lakebase, when
+  the attribute is `REPLICATION`, the text of `login-privileged` gives the likely cause in plain words:
+  "the database login <name> has REPLICATION; on Lakebase that happens when the role was made with the
+  role API or by an App's database resource; drop it and make it with databricks_create_role". The
+  container host serves no real users before SD-040's slice 4 has merged.
 
 ### 3.4 The profile and its lock
 
@@ -604,11 +609,11 @@ Working days for one engineer, including tests and review rounds.
 | 0 | This record | — | 1 |
 | 1 | The identity source interface; the Apps headers and the local fixture people moved behind it; the platform part with `apps` only; both launchers, no default platform and the agreement check (3.11); `platform` in the deployment, written by the preparation; the start lines of the examples, `workspace_host_build.py` and the hosting guide; a test that the pinned SDK offers the credential strategies question 1 and section 5 rely on; the workspace credential read as a variable or a file, and nothing else; the workspace client built one way; `/readyz`. No request-level change; every deployment is prepared again and its environment digest changes, which the consumer is told. SD-039 builds on it | — | 5 |
 | 2 | The `databricks-container` lock with no tooling, resolved with SD-039's `sign-in` extra naming `cryptography` and `certifi` as direct requirements, ADR-026 with its digest, the per-platform check in `check_installed`, the writable-environment check, `container_profile.py` in CI | 1; #296 and #299 merged; SD-039's `sign-in` extra named | 2.5 |
-| 3 | The `container` platform: the start check of the login's attributes with its plain refusal, `Host` check, no person token, the refusals of 3.9, the `directory:` secrets binding, `BATTEN_PORT`, the HTML redirect, readiness from the source and the table model | 1; SD-043 slice 3 | 2.5 |
+| 3 | The `container` platform: `Host` check, no person token, the refusals of 3.9, the `directory:` secrets binding, `BATTEN_PORT`, the HTML redirect, readiness from the source and the table model | 1; SD-043 slice 3 | 2.5 |
 | 4 | The preparation for `container`: the generated `Containerfile` and its hash check; the example built as an image in CI | 2, 3 | 2 |
 | 5 | The workspace run of section 7, with the image and `lakebase-probe` | 4 | 1.5 |
 | 6 | The acceptance test in containers (section 6) | 4, SD-039's slices 2 to 5 | 3.5 |
-| 7 | The run on a real container platform | 6, an account the owner approves | 1.5 |
+| 7 | The run on a real container platform | 6, an account the owner approves; SD-040's slice 4, which gives the container host its start check of the login (3.3) | 1.5 |
 | | **Total** | | **19.5** |
 
 Critical path: slice 1, then 2 and 3 side by side, then 4, then 6 with SD-039, then 7. Slice 5 runs after
@@ -627,6 +632,8 @@ the coordinator says so, because another profile (ADR-027) is being built on tha
 - `_deployment.py`: `LOCK` becomes the platform's profile.
 - `batten-local`'s `pyproject.toml` and `uv.lock` gain SD-039's `sign-in` extra.
 - SD-040's UMF move changes this lock too, so it is ordered against slice 2.
+- SD-040's slice 4 changes the same start path: the start check of the login, in `signing.observe_head`,
+  is built there for both hosts (3.3).
 - SD-043 changes the same host document, `_environment.py` and `embedded.py`. Its slice 3 builds the
   `directory:` secrets binding that slice 3 here uses, on top of slice 1's `platform` field.
 
@@ -667,8 +674,8 @@ the coordinator says so, because another profile (ADR-027) is being built on tha
 
    | Secret | What it gives alone | From where | Until when | How a leak is noticed | Rotation and its cost |
    | --- | --- | --- | --- | --- | --- |
-   | The service principal's client secret | Workspace tokens as the principal, so database credentials, so the database login, without running code on the host: **rows 2 to 10 of SD-040 4.1**, which is the authority and is not restated here. The largest is row 2: it can place any outside identity in a role and scope, writing the invitation itself or reusing any staff-written invitation it can read past that invitation's email check and use limit, and so "reaches every scope staff have invited anyone to, of any kind, but no staff role and no staff-only scope kind". Row 1, acting in the application tables as an outside person, also needs the identity key | Anywhere on the internet: the workspace API and Lakebase's public path. Whether the workspace's IP access list narrows either is unknown and checked in the workspace run (section 7) | Until the secret is deleted, or reaches the lifetime set when it was made (Databricks allows up to two years; recommended 90 days). Tokens and database credentials already minted keep working up to an hour | The workspace's audit log of the principal's token and credential requests from addresses other than the platform's egress; database connections as the principal's role from other addresses | Make a second secret on the principal, replace the mounted file, restart the replicas one by one, delete the old secret. No outage |
-   | The identity key (`BATTEN_IDENTITY_KEY`) | Nothing alone. With the database login above, row 1 of SD-040 4.1 | Wherever a database login is | Until it is changed in the installation (SD-040) | Not by itself | As SD-040 says for a signer's key |
+   | The service principal's client secret | Workspace tokens as the principal, so database credentials, so the database login, without running code on the host: **items 2 to 9 and 11 of SD-040 4.1** through the database credential, and item 10 by running `joined`; SD-040 is the authority and is not restated here. The largest is item 2: it can place any outside identity in a role and scope, writing the invitation itself or reusing any staff-written invitation it can read past that invitation's email check and use limit, and so "reaches every scope staff have invited anyone to, of any kind, but no staff role and no staff-only scope kind". Item 1, acting in the application tables as an outside person, also needs the identity key | Anywhere on the internet: the workspace API and Lakebase's public path. Whether the workspace's IP access list narrows either is unknown and checked in the workspace run (section 7) | Until the secret is deleted, or reaches the lifetime set when it was made (Databricks allows up to two years; recommended 90 days). Tokens and database credentials already minted keep working up to an hour | The workspace's audit log of the principal's token and credential requests from addresses other than the platform's egress; database connections as the principal's role from other addresses | Make a second secret on the principal, replace the mounted file, restart the replicas one by one, delete the old secret. No outage |
+   | The identity key (`BATTEN_IDENTITY_KEY`) | Nothing alone. With the database login above, item 1 of SD-040 4.1 | Wherever a database login is | Until it is changed in the installation (SD-040) | Not by itself | As SD-040 says for a signer's key |
    | The sign-in client secret (SD-039) | Little: exchanging a stolen authorization code still needs the PKCE verifier and the attempt row on this host. The registration allows no client-credentials grant | Anywhere the issuer accepts it | Until the issuer revokes it | The issuer's sign-in and token logs | A second secret at the issuer, then swap the file and restart. No outage |
 
    **Open connections after a leak.** Deleting the secret stops new tokens; it does not close database
