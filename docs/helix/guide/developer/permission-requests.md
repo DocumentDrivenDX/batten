@@ -52,7 +52,7 @@ and `egress/public/<connection>` (external), `secrets/send/<purpose>@<host>`, `e
   identities), also for an application that passes its own `DatabricksBindings`, on the App and on
   a job. Set `DatabricksBindings.authors` instead if you prefer; when both are set they must be
   equal, or the host refuses to start; they are compared as sets after stripping surrounding
-  space from each entry, so order and duplicates do not count and letter case does. An empty list
+  space from each entry, so order and duplicates do not count and letter case does; the host records each author stripped, and an entry that is empty after stripping is not an author. An empty list
   is allowed. The list is fixed when a
   revision's requests are first submitted, so a deployment that submitted with an empty list must
   publish a new release revision to record authors; setting the variable later changes nothing for

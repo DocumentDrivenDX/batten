@@ -110,8 +110,12 @@ class DatabricksBindings:
     execution: Callable[[TablePort, Mapping[str, str]], Execution] | None = None
 
 
+def normalised(authors: Iterable[str]) -> tuple[str, ...]:
+    return tuple(dict.fromkeys(a for a in (item.strip() for item in authors) if a))
+
+
 def identities(authors: Iterable[str]) -> frozenset[str]:
-    return frozenset(item.strip() for item in authors)
+    return frozenset(normalised(authors))
 
 
 def effective_bindings(
@@ -127,18 +131,21 @@ def effective_bindings(
         and plan is not None
         and "permissions" in plan.components
     ):
-        return DatabricksBindings(authors=authors)
-    if bindings is None or not authors:
+        return DatabricksBindings(authors=normalised(authors))
+    if bindings is None:
         return bindings
-    if bindings.authors:
-        if identities(authors) == identities(bindings.authors):
+    own, given = normalised(bindings.authors), normalised(authors)
+    if not given:
+        return bindings
+    if own:
+        if set(own) == set(given):
             return bindings
         raise ValueError(
-            f"BATTEN_MANIFEST_AUTHORS ({', '.join(authors)}) differs from the"
-            f" authors in the bindings ({', '.join(bindings.authors)});"
+            f"BATTEN_MANIFEST_AUTHORS ({', '.join(given)}) differs from the"
+            f" authors in the bindings ({', '.join(own)});"
             " set the authors in one place"
         )
-    built = replace(bindings, authors=authors)
+    built = replace(bindings, authors=given)
     object.__setattr__(built, "host_ledger", bindings.host_ledger)
     object.__setattr__(built, "host_realtime", bindings.host_realtime)
     return built
@@ -276,7 +283,7 @@ async def compose_capabilities(
         hashlib.sha256(revision.encode()).hexdigest(),
         permission_drafts(settings, bound_hosts(bindings.browser)),
         requested_by=REQUESTED_BY,
-        authors=bindings.authors,
+        authors=normalised(bindings.authors),
     )
     configured = identities(bindings.authors)
     for listed in await ledger.listing(application):
