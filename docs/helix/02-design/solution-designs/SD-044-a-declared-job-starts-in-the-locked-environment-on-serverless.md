@@ -35,10 +35,11 @@ carries the text that ADR-018 and the jobs guide would take, to be applied in th
 it.
 
 **What goes to the owner** (section 13):
-- the acceptance question, which reads two accepted sentences anew: ADR-024 decision 6, as amended
-  by ADR-025, and ADR-023 decision 4;
-- three questions of cost: a build at every start, a lost firing, and the user role on the App's
-  principal.
+- question 1, whether a job builds its locked environment at every start. A yes accepts this
+  record and its two readings of accepted sentences: ADR-024 decision 6, as amended by ADR-025, and
+  ADR-023 decision 4;
+- question 2, a lost firing;
+- question 3, the user role on the App's principal.
 
 **One owner decision is written in.** On 2026-12-25 the owner answered that the Linux aarch64
 builds go into both locks ("Yes, both locks (recommended)"). Decision 8 follows from it.
@@ -275,7 +276,7 @@ and the start check is exactly as strict as in the App.
 
 A serverless machine keeps nothing between runs, so the environment is built for each start. That
 costs 35 to 72 s before the job starts (section 3) and depends on the package source (decision 3).
-Whether to pay it is the owner's first question (section 13).
+Whether to pay it is the owner's question 1 (section 13).
 
 ### Decision 2. The launcher is a stdlib file written by preparation, with the one environment builder (coordinator's decision)
 
@@ -696,7 +697,7 @@ Under ADR-018 decision 5 a run is at most once, and only `max_retries: 0` togeth
 - The run is not repeated. Nothing of the application ran: no ledger entry, no audit record, no
   effect.
 - **A scheduled firing so stopped is lost**, and the next comes at its time. It is visible only as a
-  failed run whose output names the reason. Whether the owner accepts that is the second question of
+  failed run whose output names the reason. Whether the owner accepts that is question 2 of
   section 13.
 - A repeat would be safe in this case, because nothing ran. But the platform cannot be told to repeat
   only a stop before the host; its retries also repeat a run that failed after effects.
@@ -762,8 +763,7 @@ lists each sentence that comes near the launcher, with the reading this record t
 **ADR-024**
 - **Decision 1:** "defined only for CPython 3.11 on Linux x86_64 with glibc 2.34 or later … The host
   refuses any other interpreter minor version." Unchanged by this record. The child is 3.11.10 on
-  glibc 2.35. The owner's decision to add the Linux aarch64 builds changes this sentence in the lock
-  change's own record, not here.
+  glibc 2.35. The owner's decision to add the Linux aarch64 builds changes this sentence in the lock change's pull request, not here.
 - **Decision 3:** "pip records that hash … (decision 4; checked with pip 24.0)". Unchanged. The job
   uses the job environment's pip 24.2, and the check passed with declared archive hashes.
 - **Decision 4:** "The App installs exactly the declared install file." It speaks of the App. The
@@ -986,7 +986,15 @@ Add a consequence:
 
 - **Limits.** Replace the two items that begin "The Databricks entry point ran with a stand-in
   worker, before the start check of the whole environment" and "The start check refuses
-  serverless" with what the independent run of slice 4 shows. Add:
+  serverless" with what the local evidence of slice 3 shows, in words close to:
+
+  > **A job starts through batten's launcher, shown on the local stand-in.** On the stand-in of the
+  > workspace, a declared job and a declared schedule start through the launcher and pass the start
+  > check of the whole environment, as the application's service principal. It has not run on a
+  > Databricks workspace since the launcher was built. On 2026-12-25, before the launcher, a job
+  > started from the platform's own interpreter was refused at the start check.
+
+  Add:
 
   > Serverless compute does not promise a CPU architecture. A run on a machine the lock does not
   > list stops before the job starts.
@@ -997,7 +1005,7 @@ Add a consequence:
   > not measured. With one concurrent run and queueing on, runs started together wait for each
   > other, so a firing that starts several runs stretches by that much per run.
 
-**`docs/SERVICES.md`, jobs row.** Only after the independent run of slice 4.
+**`docs/SERVICES.md`, jobs row.** Unchanged until the workspace confirmation of section 11 exists.
 
 **ROADMAP.** "A declared job in the locked environment on serverless", listed as not built, until it
 runs.
@@ -1013,10 +1021,9 @@ runs.
    stock entry.
 5. This record's slice 3, on `scripts/installation_run.py --workspace local` (L5, and L6, which
    moves `workspace_host.py embedded-job` onto it).
-6. This record's slice 4, on the workspace, when workspace work resumes.
 
-Slices 1 to 3 merge on local evidence. Slice 4's workspace run gates only `SERVICES.md` and the
-Limits text.
+Slice 3 is the last slice. Every slice merges on local evidence, and none needs a workspace
+sign-in.
 
 **The slices.**
 1. **The launcher, its pin and the one builder.** About 150 lines of code and 200 of tests.
@@ -1040,11 +1047,14 @@ Limits text.
      the stand-in, grants `CAN_READ` on the folder, and starts them by hand, from the App stand-in,
      by the schedule and from another job;
    - the user-role step is documented;
-   - ADR-018's text and the guide are applied here, except the Limits text.
-4. **An independent run on the workspace** from the pushed head.
-   - Covers the stock and embedded paths, started by hand, by the App, by the schedule and by another
-     job.
-   - Then `SERVICES.md` and the Limits text.
+   - ADR-018's text and the guide are applied here, including the Limits text, which says what the
+     stand-in shows and that the launcher has not run on a workspace (section 10).
+
+**A later confirmation, not a slice.** When a workspace sign-in exists, an independent run from a
+pushed head covers the stock and embedded paths, started by hand, by the App, by the schedule and by
+another job. It gates nothing in this record. If it passes, the `SERVICES.md` jobs row and the
+ROADMAP entry change, and the Limits item drops "not run on a workspace". Section 12 lists what only
+that run shows.
 
 ## 12. What remains unproven
 
@@ -1085,35 +1095,47 @@ Limits text.
 
 ## 13. The owner's questions
 
-**Acceptance.** On serverless job compute, does a declared job start through batten's launcher,
-which builds the locked environment at each start?
-- The launcher is batten's stdlib file, pinned in the deployment.
-- Before each run it builds a venv from the declared install file, from the App's package source,
-  with every hash required.
-- It starts the unchanged host in it with `python -P`, with no credential of its own.
-
-Accepting this record is accepting two readings of accepted sentences:
-- **ADR-024 decision 6, as amended by ADR-025.** The launcher is the job's counterpart of the Apps
-  build. It does not call `admit`; the host it starts does, against the `databricks-apps` lock.
-- **ADR-023 decision 4.** A job installs at start, which that decision named as a cost.
-
 **Decided by the owner, written in.** The Linux aarch64 builds go into both locks (2026-12-25, "Yes,
 both locks (recommended)"). The architecture stop then goes away for every observed serverless
 machine (decision 8). The lock change is its own work.
 
-**Question 1. Does a job build its locked environment at every start?**
+**Question 1. Does a declared job on serverless job compute start through batten's launcher, which
+builds its locked environment at every start?**
+
+What the launcher is:
+- batten's stdlib file, pinned in the deployment;
+- before each run it builds a venv from the declared install file, from the App's package source,
+  with every hash required;
+- it starts the unchanged host in it with `python -P`, with no credential of its own.
+
+**A yes accepts this record, and with it two readings of accepted sentences.** Neither sentence is
+edited.
+- **ADR-024 decision 6, as amended by ADR-025** ("Everything that starts from a deployment calls
+  `admit`"). The reading: the launcher is the job's counterpart of the Apps build. It does not call
+  `admit`; the host it starts does, against the `databricks-apps` lock. *For an operator:* the
+  start check is the App's, unchanged. What changes is who builds the job's environment: batten's
+  `launch.py`, deployed with the source, instead of the platform. The operator gives the job's
+  principal read access to that folder, keeps it as deployed, and finds a failed install as a failed
+  run whose output names the reason, before any of the application ran.
+- **ADR-023 decision 4** ("building a second environment at start would install at start"). The
+  reading: for jobs, batten pays that cost. *For an operator:* every run installs packages before it
+  starts, so each run takes 35 to 72 s longer, and the job's compute must reach the package index or
+  the mirror. On a workspace with restricted outbound access, the operator sets the same allowance on
+  serverless job compute's network policy as for the App.
+
 - **Yes costs:** 35 to 72 s before every run; the package index or a mirror must be reachable from
   serverless job compute, whose network policy is set apart from the App's; a job that starts jobs
   pays one install per started run.
-- **No costs:** a job cannot run in the locked environment on serverless. What is left is a folder
-  of every locked wheel installed with `--no-index`, a second package source of 61 wheels for each
-  of two targets, refreshed with every lock change; or the job only calls the App, which ADR-018
-  rejects.
+- **No costs:** a job cannot run in the locked environment on serverless, and this record is not
+  accepted. What is left is a folder of every locked wheel installed with `--no-index`, a second
+  package source of 61 wheels for each of two targets, refreshed with every lock change; or the job
+  only calls the App, which ADR-018 rejects.
 - **Recommendation: yes.** It keeps one package source and one start check for the App and the job,
   and its cost is time, not correctness. A job that cannot spare a minute should not be a serverless
   job.
 
-**Question 2. Is a scheduled firing that stops before the host starts lost, not repeated?**
+**Question 2. Do you accept that a scheduled firing that stops before the host starts is lost, not
+repeated?**
 - **Yes costs:** such a firing is visible only as a failed run whose output names the reason. Batten
   raises no alert of its own; the operator learns of it from the platform's notifications or the run
   list, and starts the run by hand if it matters.
