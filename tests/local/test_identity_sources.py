@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 from batten.asgi import LocalIdentities
-from batten.hosting.databricks import _deployment, _platforms
+from batten.hosting.databricks import _deployment
 from batten.hosting.databricks._apps_headers import AppsHeaders, apps_token
 from batten.hosting.databricks._deployment import Deployment, load
 from batten.hosting.databricks._platforms import (
@@ -144,7 +144,6 @@ def test_a_secret_comes_from_a_variable_or_a_mounted_file(tmp_path: Path) -> Non
 def test_a_process_names_its_platform_once_and_has_no_default(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(_platforms, "_STARTED", [])
     with pytest.raises(ValueError, match="no launcher"):
         process_platform()
     start_as(APPS_PLATFORM)
@@ -156,7 +155,6 @@ def test_a_process_names_its_platform_once_and_has_no_default(
 def test_the_apps_launcher_runs_a_script_and_a_module_as_main(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(_platforms, "_STARTED", [])
     script = tmp_path / "entry.py"
     script.write_text(
         "import sys\nfrom batten.hosting.databricks._platforms import process_platform\n"
@@ -201,7 +199,6 @@ def test_an_embedded_host_does_not_start_without_a_launcher(
 ) -> None:
     from batten.hosting.databricks.embedded import EmbeddedHost
 
-    monkeypatch.setattr(_platforms, "_STARTED", [])
     with pytest.raises(ValueError, match="no launcher named the host platform"):
         EmbeddedHost.from_environment(
             Path("missing-bundle"), Path("missing-deployment")
