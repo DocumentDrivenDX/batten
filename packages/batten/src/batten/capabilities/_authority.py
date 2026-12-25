@@ -6,7 +6,12 @@ import re
 from collections.abc import Callable, Mapping
 from typing import Any, Protocol, cast
 
-from batten.contracts import Actor, ExecutionScope, running_authority
+from batten.contracts import (
+    Actor,
+    EffectAuthority,
+    ExecutionScope,
+    running_authority,
+)
 from batten.secrets import (
     SecretRequirement,
     Secrets,
@@ -111,19 +116,27 @@ class _ProviderReads:
     def __init__(self, reader: str) -> None:
         self._reader = reader
 
+    def _call(self, purpose: str) -> EffectAuthority:
+        call = running_authority()
+        if call is None:
+            raise SecretsError("audit_unavailable", purpose)
+        return call
+
     async def check(self, purpose: str) -> None:
-        return None
+        self._call(purpose)
 
     async def observe(self, purpose: str, outcome: str) -> None:
-        call = running_authority()
-        if call is not None:
-            await call.observe(f"secret:{purpose}:host:{self._reader}", outcome, False)
+        operation = f"secret:{purpose}:host:{self._reader}"
+        await self._call(purpose).observe(operation, outcome, False)
 
 
 def provider_secrets(
     reader: str, bindings: Mapping[str, str], source: SecretSource
 ) -> Secrets:
-    """Secrets a host provider reads for the capability call it is serving (CONTRACT-028)."""
+    """Secrets a host provider reads for the capability call it is serving (CONTRACT-028).
+
+    A read outside such a call is refused as `audit_unavailable`.
+    """
     requirements = [SecretRequirement(purpose, reader) for purpose in bindings]
     return create_secrets(requirements, bindings, source, _ProviderReads(reader))
 

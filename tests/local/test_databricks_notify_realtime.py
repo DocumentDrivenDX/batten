@@ -80,6 +80,12 @@ class Secrets:
         return "fabricated-secret" if key == "mail-key" else None
 
 
+class Authority:
+    async def check(self, operation: str) -> None: ...
+
+    async def observe(self, operation: str, outcome: str, mutation: bool) -> None: ...
+
+
 class Transport:
     def __init__(self) -> None:
         self.calls: list[tuple[str, str]] = []
@@ -276,6 +282,7 @@ async def test_two_hosts_on_one_database_send_one_notification(
                     MemoryDirectory({(PERSON, "email"): "person@example.org"}),
                     binding.ledger,
                     Actor(PERSON),
+                    Authority(),
                 )
             )
 
