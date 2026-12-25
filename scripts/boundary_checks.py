@@ -195,6 +195,7 @@ WHOLE_ENVIRONMENT = {
     # ADR-025
     ("scripts.operator_profile", "sys.path"),
     ("scripts.operator_profile", "os.environ"),
+    ("scripts.workspace_host", "sys.path"),
 }
 
 

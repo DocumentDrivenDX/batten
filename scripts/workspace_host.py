@@ -31,6 +31,7 @@ from workspace_host_names import SCOPE_KEYS, HostNames, app_info, named, plan
 from workspace_host_run import call, deploy, logs, run_job, sync, watch
 from workspace_stores import (
     PROFILE,
+    ROOT,
     check_name,
     check_profile,
     databricks,
@@ -205,6 +206,7 @@ def main() -> int:
     parser.add_argument("command", choices=commands)
     parser.add_argument("rest", nargs="*")
     args = parser.parse_args()
+    sys.path.append(str(ROOT / "packages/batten-local/src"))
     profile = check_profile(args.profile)
     if args.command in {"plan", "up"}:
         names = HostNames(secrets.token_hex(3))

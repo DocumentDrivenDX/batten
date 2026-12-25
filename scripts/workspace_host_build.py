@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import time
 import zipfile
+from dataclasses import dataclass
 from pathlib import Path
 
 from host_locks import OWN
@@ -50,6 +51,82 @@ def restamp(wheel: Path, stamp: str) -> Path:
     return target
 
 
+NOTE_ID = {"module": "notes", "element": "note_id"}
+PHYSICAL = {
+    "umf": "0.10.0",
+    "id": "example.notes",
+    "title": "Fabricated notes",
+    "vocabularies": {"umf.tables": {"version": "0.1.0"}},
+    "modules": [
+        {
+            "id": "notes",
+            "namespace": "example.notes",
+            "elements": [
+                {
+                    "id": "note_id",
+                    "name": "note_id",
+                    "kind": "field",
+                    "scalarType": "string",
+                    "cardinality": "one",
+                    "nullability": "required",
+                    "extensions": {},
+                },
+                {
+                    "id": "note",
+                    "name": "note",
+                    "kind": "record",
+                    "members": [NOTE_ID],
+                    "keys": [
+                        {
+                            "id": "primary",
+                            "name": "primary",
+                            "primary": True,
+                            "fields": [NOTE_ID],
+                        }
+                    ],
+                    "extensions": {},
+                },
+            ],
+            "extensions": {
+                "umf.tables": {
+                    "profile": "postgresql18/0.1",
+                    "tables": [
+                        {
+                            "id": "notes",
+                            "record": {"module": "notes", "element": "note"},
+                            "name": "notes",
+                            "columns": [
+                                {
+                                    "field": NOTE_ID,
+                                    "name": "id",
+                                    "nativeType": {"kind": "text"},
+                                }
+                            ],
+                            "indexes": [],
+                            "checks": [],
+                            "foreignKeys": [],
+                            "policy": {
+                                "mode": "native-rls",
+                                "person": {
+                                    c: {"kind": "allow" if c == "select" else "deny"}
+                                    for c in ("select", "insert", "update", "delete")
+                                },
+                                "batch": {
+                                    c: {"kind": "deny"}
+                                    for c in ("select", "insert", "update", "delete")
+                                },
+                            },
+                        }
+                    ],
+                    "seedSets": [],
+                    "commands": [],
+                }
+            },
+        }
+    ],
+}
+
+
 def release(folder: Path) -> Path:
     """A fabricated two-operation release: `read` for members, `write` for admins."""
     from batten.hosting.databricks._deployment import pin
@@ -82,6 +159,7 @@ def release(folder: Path) -> Path:
         "format": "umf.app.local-postgres/1",
         "sourceSha256": pin("example.app", source)["sha256"],
         "operations": ["read", "write"],
+        "physical": PHYSICAL,
     }).encode()
     manifest = json.dumps({
         "format": "batten.bundle/2",
@@ -129,25 +207,42 @@ def build_wheels(root: Path) -> tuple[Path, str]:
 
 def pinned_release(profile: str, names: HostNames, folder: Path, resource: str) -> str:
     """Prepare the deployment documents for the fabricated release; returns the environment digest."""
-    from batten.hosting.databricks._relational import data_binding
-    from prepare_databricks_app import prepare
-
     email, scim, workspace_id = workspace(profile)
     endpoint = json.loads(
         databricks(profile, "postgres", "get-endpoint", names.endpoint)
     )
+    person = Person(email, f"{scim}@{workspace_id}")
+    return prepared_release(
+        folder, person, names.endpoint, endpoint["status"]["hosts"]["host"], resource
+    )
+
+
+@dataclass(frozen=True)
+class Person:
+    email: str
+    subject: str
+
+
+def prepared_release(
+    folder: Path, person: Person, endpoint: str, host: str, resource: str
+) -> str:
+    """The fabricated release prepared against Batten's wheels in `folder / "wheels"`, with
+    nothing read from a workspace."""
+    from batten.hosting.databricks._relational import data_binding
+    from prepare_databricks_app import prepare
+
     release(folder)
     (folder / "identities.json").write_text(
         json.dumps({
             "identityBindings": [
                 {
-                    "principal": f"user:{email}",
-                    "subject": f"{scim}@{workspace_id}",
+                    "principal": f"user:{person.email}",
+                    "subject": person.subject,
                     "key": "business-key",
                 }
             ],
             "roles": [
-                {"role": "member", "principals": [f"user:{email}"]},
+                {"role": "member", "principals": [f"user:{person.email}"]},
                 {"role": "admin", "principals": []},
             ],
         })
@@ -155,11 +250,7 @@ def pinned_release(profile: str, names: HostNames, folder: Path, resource: str) 
     (folder / "capabilities.json").write_text(
         json.dumps({"stores": STORES, **CHANNELS})
     )
-    settings = {
-        "endpoint": names.endpoint,
-        "host": endpoint["status"]["hosts"]["host"],
-        "database": "databricks_postgres",
-    }
+    settings = {"endpoint": endpoint, "host": host, "database": "databricks_postgres"}
     return prepare(
         folder / "app.bab",
         folder / "deployment",
