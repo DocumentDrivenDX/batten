@@ -39,7 +39,7 @@ def job_wheel(wheels: Path, scope: str, stamp: str) -> None:
     with tempfile.TemporaryDirectory() as scratch:
         source = Path(scratch) / "job_app"
         shutil.copytree(ROOT / "scripts/probes/job_app", source)
-        (source / "src/batten_probe_job/scope").write_text(scope)
+        (source / "batten_probe_job/scope").write_text(scope)
         subprocess.run(
             ["uv", "build", "--wheel", str(source), "--out-dir", scratch],
             check=True,
@@ -344,7 +344,7 @@ def embedded_job(profile: str, names: HostNames, root: Path) -> int:
     databricks(
         profile, "workspace", "import-dir", str(root / FOLDER), target, "--overwrite"
     )
-    provision = [
+    provision: list[dict[str, object]] = [
         {"do": "provision", "schema": JOB_SCHEMA, "components": JOB_COMPONENTS}
     ]
     if run_job(profile, names, provision):

@@ -58,5 +58,5 @@ def bindings() -> DatabricksBindings:
 
 def main() -> None:
     print(f"machine {platform.machine()} python {sys.version.split()[0]}", flush=True)
-    _job_command.stage = stage  # type: ignore[assignment]
+    setattr(_job_command, "stage", stage)
     job_main(bindings)

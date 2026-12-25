@@ -14,4 +14,4 @@ dependencies = []
 batten-probe-job = "batten_probe_job:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/batten_probe_job"]
+packages = ["batten_probe_job"]
