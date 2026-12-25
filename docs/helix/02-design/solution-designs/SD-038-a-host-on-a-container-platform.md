@@ -28,9 +28,11 @@ ddx:
 
 # SD-038: The container host: the embedded host on a container platform, outside Databricks Apps
 
-**Status**: Proposed. Nothing here is built. Its acceptance depends on the sign-in source designed in
-SD-039, and on the record for one release on two hosts and one database (SD-040), which owns which
-operations each host serves, the signer rules, the removal rule and which secrets each host holds.
+**Status**: Accepted by the owner on 2026-12-25, with the service principal's client secret stored for
+the first release and federation later (question 1). Nothing here is built. It relies on the sign-in
+source designed in SD-039, and on the record for one release on two hosts and one database (SD-040), which
+owns which operations each host serves, the signer rules, the removal rule and which secrets each host
+holds. Batten's own keys are bound as SD-043 (accepted the same day) says.
 Batten is read at `11628fa0`. In this record the **container host** is the embedded host started with
 the platform value `container`; the **Apps host** is the same host with the platform value `apps`.
 
@@ -61,11 +63,11 @@ document (ADR-025 decision 4).
 This is a host **attached to Databricks**: Lakebase, the workspace client, Databricks jobs, Volumes and
 the model endpoint stay as they are. It is not the generic container host, with backends chosen per
 platform, that the owner's study of other platforms describes. A generic host would reuse what this
-record builds: the identity-source seam (3.2), the secret reader (3.6), `/readyz` (3.8), the image and
-its build (3.5), and the check that the host cannot write its environment (3.4). What it would replace
-are the Databricks backends. A sign-in source that verifies a front proxy's signed assertion (Access,
-IAP, a load balancer's OIDC header) would be one more source behind the same seam; it is deferred, not
-ruled out. Unsigned proxy headers stay refused.
+record builds: the identity-source seam (3.2), the bound secret source on a directory (3.6), `/readyz`
+(3.8), the image and its build (3.5), and the check that the host cannot write its environment (3.4).
+What it would replace are the Databricks backends. A sign-in source that verifies a front proxy's signed
+assertion (Access, IAP, a load balancer's OIDC header) would be one more source behind the same seam; it
+is deferred, not ruled out. Unsigned proxy headers stay refused.
 
 ## 2. What exists today
 
@@ -94,8 +96,9 @@ Paths are in `packages/batten-local/src/batten/hosting/databricks/`.
   Apps host's standalone mode and is not used by the container host (3.9).
 - **Realtime polls a table.** `PostgresRealtimeRelay` writes to `realtime_events` and polls it every 0.5 s
   through its connection source, backing off on `StoreUnavailable`. It holds no `LISTEN` connection.
-- `BATTEN_LAKEBASE_CA_FILE` already sets `sslrootcert`; without it the host passes `system`, which the
-  wheel's libpq could not use on macOS (the consumer's public-path probe, 2026-12-23).
+- Since pull request 318 the host checks Lakebase's certificate against the `certifi` bundle batten
+  ships, unless the operator names their own file with `BATTEN_LAKEBASE_CA_FILE`; a certificate that does
+  not verify stops the connection with `database_certificate_unverified`.
 - **`LakebaseEndpoint.from_environment`** already refuses `PGUSER` other than `DATABRICKS_CLIENT_ID`, and
   `PGHOST`, `PGDATABASE` or `ENDPOINT_NAME` other than the deployment's pin.
 - **Readiness** is `GET /api/readiness`, behind the gate, so it needs a signed-in person. Liveness is
@@ -120,11 +123,11 @@ two instances, `apps` and `container`. Each names:
 | A person's workspace token | Read from `X-Forwarded-Access-Token` by the Apps platform part only | None, ever |
 | Lock profile (3.4) | `databricks-apps` | `databricks-container` |
 | Port | `DATABRICKS_APP_PORT` | `BATTEN_PORT` |
-| Default CA for Lakebase | `system`, as today | The locked `certifi` bundle |
 | `identity` in readiness detail | `token` or `headers` | `oidc` |
 
 Everything else is one code path on both: admission, entitlements, the ledger, audit, the stores,
-realtime, transfers, agents, jobs, the workspace client, the secret reader, readiness and drain.
+realtime, transfers, agents, jobs, the workspace client, the secrets binding, the database's CA, readiness
+and drain.
 
 **A Batten launcher names the platform, and there is no default.** The application's code does not
 change between hosts. Every embedded host starts through one of two launchers, which differ only in the
@@ -222,7 +225,7 @@ the refusal with one uniform 403.
   role subset before the registry, gate and entitlements are built. The container host routes a call by
   the same lookup in that cut registry as the Apps host; there is no second check.
 - Each host signs a person for the shared database role (SD-035) with its own key,
-  `BATTEN_IDENTITY_KEY`, read by the secret reader (3.6). What the database accepts from which signer,
+  `BATTEN_IDENTITY_KEY`, read through the bound source (3.6). What the database accepts from which signer,
   and the container host's permanent-id prefix, are SD-040's. The container host's signer never signs
   the batch identity (3.10).
 - The container host never migrates. Tables and stores are migrated by the operator commands, in the
@@ -236,7 +239,8 @@ the refusal with one uniform 403.
   - **Made with the SQL function**, as the project's owner: `CREATE EXTENSION IF NOT EXISTS
     databricks_auth; SELECT databricks_create_role('<application id>', 'service_principal');`. The
     role has `LOGIN`, no `REPLICATION`, no other power and no memberships, and the owner holds `ADMIN` on
-    it. UMF's login check accepts it.
+    it, an edge in the other direction that UMF's check does not follow. Once the operator grants it `SET`
+    on the person role (SD-040's grants), UMF's login check accepts it.
   - **Never with the role API**, and **never by attaching the database to an App** as a resource. Both
     give the role `REPLICATION`, which the owner cannot remove, and UMF refuses it.
 
@@ -246,9 +250,13 @@ the refusal with one uniform 403.
   the other two ways had `REPLICATION`. The test principal was a scratch App's own; a standalone principal,
   restarts and longer periods are left to the workspace run (section 7).
 
-  The operator's `stores-migrate` and `tables-migrate`, which name this login, refuse it through UMF's
-  check. The container host also runs the same conditions on its own session at start (its login and
-  every role it reaches: no superuser, `BYPASSRLS`, `CREATEROLE` or `REPLICATION`), and refuses with the
+  UMF runs its login check at installation, at migration verification and at inspection, not when a host
+  starts; at start UMF's session only compares `session_user` with the configured login. So the
+  operator's `stores-migrate` and `tables-migrate`, which name this login, refuse it through UMF's check,
+  and a role changed after that is not caught by UMF until the next migration or inspection. The
+  container host therefore checks its own session at start with a read of the catalog that takes no lock,
+  not by calling UMF's check, which runs under the lifecycle locks: its login and every role it reaches
+  have no superuser, `BYPASSRLS`, `CREATEROLE` or `REPLICATION`. It refuses with the
   likely cause in plain words: "the database login <name> has REPLICATION; on Lakebase that happens when
   the role was made with the role API or by attaching the database to an App; drop it and make it with
   databricks_create_role".
@@ -336,9 +344,12 @@ overrule it.
 
 ### 3.6 Operator inputs
 
-The secret reader is one function on both platforms: for a secret `NAME` it reads the variable `NAME`,
-or the file at the path in `NAME_FILE` (a mounted secret); both set is refused. It is used for every
-secret below, and for SD-039's client secret. The workspace client is built one way on both platforms:
+Batten's own keys and SD-039's client secret are read through the secrets binding's source, named in
+the approved host document (SD-043); on the container host that source is a folder of mounted secret
+files (`directory:`), and a Databricks secret scope is refused there. The only secret read outside the
+binding is the workspace credential, `DATABRICKS_CLIENT_SECRET` or `DATABRICKS_CLIENT_SECRET_FILE` (a
+mounted file); both set is refused. It is the platform's own credential, which the rest is read after,
+so it cannot come from the binding. The workspace client is built one way on both platforms:
 OAuth machine-to-machine with `DATABRICKS_HOST`, `DATABRICKS_CLIENT_ID` and the secret
 `DATABRICKS_CLIENT_SECRET`, with `auth_type` set, so no other credential the SDK might find is used.
 
@@ -352,12 +363,12 @@ container host holds the ledger key only if SD-040 says it needs it.
 | `DATABRICKS_HOST`, `DATABRICKS_CLIENT_ID`; `DATABRICKS_CLIENT_SECRET` (secret) | operator (Apps injects these on the Apps host) |
 | `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `ENDPOINT_NAME` | operator; checked against the pin and the client id, as today |
 | `BATTEN_LAKEBASE_CA_FILE` | optional; the locked `certifi` bundle when unset |
-| `BATTEN_HOST_MATERIAL`, `BATTEN_IDENTITY_KEY` (secrets, this host's own) | operator, per SD-040 |
-| `BATTEN_LEDGER_KEY` (secret) | only if SD-040 requires it on this host |
+| The host material and the identity key (secrets, this host's own) | the app-data binding names their keys, read through the secrets binding (SD-043); per SD-040 |
+| The ledger key (secret) | the stores binding names its key, read through the secrets binding (SD-043); only if SD-040 requires it on this host |
 | `BATTEN_AUDIT_DIRECTORY` | operator: the one writable directory (3.8) |
-| `BATTEN_DATABASE_CONNECTIONS`, `BATTEN_MANIFEST_AUTHORS` | optional |
+| `BATTEN_DATABASE_CONNECTIONS` | optional |
 | `BATTEN_PORT` | operator |
-| The issuer registration and its client secret | SD-039 |
+| The issuer registration and its client secret | SD-039; the secret read through the secrets binding |
 | `BATTEN_IDENTITY_VERIFICATION`, `BATTEN_PERSON_TOKEN_SECONDS` | refused (3.9) |
 
 ### 3.7 The Lakebase credential and TLS
@@ -373,13 +384,13 @@ example when compute is suspended, is opened again with a current token. The rea
 session of its own: each poll takes a connection from its source, so a poll after a killed connection
 gets a fresh one and a current credential.
 
-**TLS** is `verify-full` on both platforms. On the container host the default root is the `certifi`
-bundle from the lock, a file whose bytes the lock's `RECORD` digest pins, so the trust store changes only
-with a lock change. The operator may name another file with `BATTEN_LAKEBASE_CA_FILE`. The host never
-falls back to `sslmode=require` and never to `system` on this platform. The same variable and the same
-default cover the sign-in source's calls to issuers (SD-039): one CA setting for the host. It keeps its
-name because shipped code reads it today: the Apps host, the job settings passed to serverless jobs and
-the operator guides.
+**TLS** is `verify-full` on both platforms. Since pull request 318 the host checks the certificate
+against the `certifi` bundle batten ships, a file whose bytes the lock's `RECORD` digest pins, so the
+trust store changes only with a lock change, unless the operator names their own file with
+`BATTEN_LAKEBASE_CA_FILE`. The host never falls back to `sslmode=require` or to `system`. The same
+variable and the same default cover the sign-in source's calls to issuers (SD-039): one CA setting for
+the host. It keeps its name because shipped code reads it today: the Apps host, the job settings passed
+to serverless jobs and the operator guides.
 
 ### 3.8 Readiness, liveness, drain, the audit directory, and what answers without a session
 
@@ -432,6 +443,8 @@ At start, on the container host:
 - `BATTEN_IDENTITY_VERIFICATION` and `BATTEN_PERSON_TOKEN_SECONDS`, which only mean something with
   platform headers;
 - `DATABRICKS_TOKEN` or any other workspace credential than the client id and secret;
+- `BATTEN_LEDGER_KEY`, `BATTEN_HOST_MATERIAL` or `BATTEN_IDENTITY_KEY` in the environment, and
+  `BATTEN_MANIFEST_AUTHORS`, as SD-043 refuses them;
 - no issuer registered (SD-039).
 
 On a request: no `X-Forwarded-*` header is read for identity or host name. A request with forged Apps
@@ -522,7 +535,8 @@ with it.
   deployment, are refused; `EmbeddedHost.from_environment` with no launcher is refused; a script and a
   module both run as `__main__` under either launcher.
 - Each refusal in 3.9.
-- The secret reader: variable, file, both, neither.
+- The workspace credential: variable, file, both, neither; batten's keys from the directory, and refused
+  when set in the environment.
 - `/readyz` before open, open, draining, with the source not yet fetched, and after a changed table
   model.
 
@@ -588,9 +602,9 @@ Working days for one engineer, including tests and review rounds.
 | # | Slice | Needs | Days |
 | --- | --- | --- | --- |
 | 0 | This record | — | 1 |
-| 1 | The identity source interface; the Apps headers and the local fixture people moved behind it; the platform part with `apps` only; both launchers, no default platform and the agreement check (3.11); `platform` in the deployment, written by the preparation; the start lines of the examples, `workspace_host_build.py` and the hosting guide; a test that the pinned SDK offers the credential strategies question 1 and section 5 rely on; the secret reader; the workspace client built one way; `/readyz`. No request-level change; every deployment is prepared again and its environment digest changes, which the consumer is told. SD-039 builds on it | — | 5 |
+| 1 | The identity source interface; the Apps headers and the local fixture people moved behind it; the platform part with `apps` only; both launchers, no default platform and the agreement check (3.11); `platform` in the deployment, written by the preparation; the start lines of the examples, `workspace_host_build.py` and the hosting guide; a test that the pinned SDK offers the credential strategies question 1 and section 5 rely on; the workspace credential read as a variable or a file, and nothing else; the workspace client built one way; `/readyz`. No request-level change; every deployment is prepared again and its environment digest changes, which the consumer is told. SD-039 builds on it | — | 5 |
 | 2 | The `databricks-container` lock with no tooling, resolved with SD-039's `sign-in` extra naming `cryptography` and `certifi` as direct requirements, ADR-026 with its digest, the per-platform check in `check_installed`, the writable-environment check, `container_profile.py` in CI | 1; #296 and #299 merged; SD-039's `sign-in` extra named | 2.5 |
-| 3 | The `container` platform: the start check of the login's attributes with its plain refusal, `Host` check, no person token, the refusals of 3.9, the `certifi` default, `BATTEN_PORT`, the HTML redirect, readiness from the source and the table model | 1 | 2.5 |
+| 3 | The `container` platform: the start check of the login's attributes with its plain refusal, `Host` check, no person token, the refusals of 3.9, the `directory:` secrets binding, `BATTEN_PORT`, the HTML redirect, readiness from the source and the table model | 1; SD-043 slice 3 | 2.5 |
 | 4 | The preparation for `container`: the generated `Containerfile` and its hash check; the example built as an image in CI | 2, 3 | 2 |
 | 5 | The workspace run of section 7, with the image and `lakebase-probe` | 4 | 1.5 |
 | 6 | The acceptance test in containers (section 6) | 4, SD-039's slices 2 to 5 | 3.5 |
@@ -613,6 +627,8 @@ the coordinator says so, because another profile (ADR-027) is being built on tha
 - `_deployment.py`: `LOCK` becomes the platform's profile.
 - `batten-local`'s `pyproject.toml` and `uv.lock` gain SD-039's `sign-in` extra.
 - SD-040's UMF move changes this lock too, so it is ordered against slice 2.
+- SD-043 changes the same host document, `_environment.py` and `embedded.py`. Its slice 3 builds the
+  `directory:` secrets binding that slice 3 here uses, on top of slice 1's `platform` field.
 
 ## 10. Where this differs from the request
 
@@ -674,23 +690,22 @@ the coordinator says so, because another profile (ADR-027) is being built on tha
 
    Both need an account administrator, as making the principal does. (a) is not recommended (section 5).
 
-## 12. A follow-up for the owner after the first application: one database login form on both hosts
+## 12. One database login form on both hosts
 
-The route the probe showed would let the Apps host drop its stored database password too: give the App no
-database resource, give the App's own principal a role made with `databricks_create_role`, and log in with
-the credential minted for it, as the container host does. Both hosts would then log in one way, and
-neither would hold a database password.
+On the shared person role, the owner answered on 2026-12-25: switch now, before any lasting installation
+exists. A Databricks App host therefore signs in to its database as the App itself: the App has no
+database resource, the App's own principal has a role made with `databricks_create_role`, and the host
+logs in with the credential minted for that principal, as the container host does (3.3). Neither host
+stores a database password. A host on PostgreSQL that is not Lakebase keeps the password login in its
+connection address.
 
-It is not in this release's slices. It reverses a choice the owner made for the Apps host (a separate
-password login, SD-035 5.2 and the hosting guide), so it goes to the owner as its own decision, after the
-first application runs.
+The switch is its own work, outside this record's slices, and it changes none of them: the container
+host's login was already this form.
 
-- **Cost:** about 1.5 working days: the Apps host's DSN-and-password path for shared installations gives
-  way to the minted path it already has for other bindings (half a day), the hosting guide's steps change
-  (half a day), and one run on the dev workspace with an App's principal (half a day).
-- **What a deployed App changes:** the operator makes the App principal's role with the SQL function,
-  grants it as the password login was granted (`stores-migrate` and `tables-migrate` name it as the host
-  login), removes the `BATTEN_DATABASE_URL` secret resource, sets the Lakebase variables in `app.yaml`
-  (`PGHOST`, `PGDATABASE`, `PGUSER`, `ENDPOINT_NAME`), deploys again, then drops the password login. The
-  App's rotation outage goes away, because no password is rotated. While SD-040's signer allows one login,
-  the change of login is itself one short outage.
+**What changing a login costs later.** A host's login is named in the installation. On a UMF 0.1
+installation the login is part of the retained configuration, and a migration whose configuration
+differs in it is refused (UMF's CONTRACT-087), so the login cannot change in place; the installation is made
+again. Under SD-040's signers, which are installation state like the key table, changing a signer's
+login is a write under the lifecycle lock that adds no history entry and moves no head; if the signer
+allows only one login at a time, there is a short outage between that write and the host's new
+deployment. Replacing an App, which gives it a new principal, is such a change of login.
