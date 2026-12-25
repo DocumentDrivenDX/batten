@@ -91,6 +91,7 @@ ROOTS = {
         "invitations",
         "runtime",
     ),
+    "hosting.signin": (),
     "hosting.databricks": (
         "hosting.invited",
         "contracts",
@@ -309,6 +310,7 @@ VENDORS = {
     },
     "hosting.databricks": {"uvicorn", "starlette", "psycopg", "tether", "databricks"},
     "hosting.invited": {"starlette"},
+    "hosting.signin": {"certifi", "cryptography"},
     "hosting.local": {
         "opentelemetry",
         "grpc",

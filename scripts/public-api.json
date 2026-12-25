@@ -1276,5 +1276,15 @@
     "mcp_key",
     "parse_catalog",
     "serve_stdio"
+  ],
+  "batten.hosting.signin": [
+    "Answer",
+    "Endpoints",
+    "IdToken",
+    "Issuer",
+    "Refused",
+    "Transport",
+    "TransportError",
+    "https_transport"
   ]
 }

@@ -1697,6 +1697,26 @@
         "`batten.lakebase` ran from a serverless job on the dev workspace (2026-12-09, `scripts/workspace_data_plane.py --run`): a credential per connection, one mint shared by five connections, `invalidate` re-mints, `verify-full` against the operating system bundle (TLS 1.3), the response carries an expiry (about an hour), and 40 sequential mints saw no throttling. The job asserts TLS 1.2 or later, an expiry between 25 minutes and 2 hours, no throttling over 40 mints, and Lakebase's rejection of a bad token with no SQLSTATE (\"OAuth: User is not authorized\", \"not a valid JWT encoding\"), which the retry now recognises. Observed but not asserted: `sslrootcert=system` fails in a serverless job, so the bundle path is passed. It also ran in an App under its service principal (`scripts/workspace_host_build.py`), not past one token's lifetime. The approval app and provisioning with minted passwords, and the connection limit, were tested against an imitation of Lakebase only",
         "Needs databricks-sdk (extra batten-local[lakebase]) at run time"
       ]
+    },
+    {
+      "id": "oidc-id-token-verifier",
+      "status": "shipped",
+      "kind": "module",
+      "package": "novirhyza-batten-local",
+      "imports": [
+        "batten.hosting.signin"
+      ],
+      "summary": "Verify an OpenID Connect ID token and keep an issuer's discovery document and signing keys: RS256 only, over `cryptography`, with the standard library for HTTP. Nothing in a host's request path uses it yet; it is the first part of sign-in through registered issuers.",
+      "contract": null,
+      "guide": null,
+      "tests": [
+        "tests/signin"
+      ],
+      "gaps": [
+        "Not wired: no route, cookie, session or gate uses the verifier, and no host runs the issuer's background fetch. Sign-in through an issuer is not supported (ROADMAP.md).",
+        "Tested only against an in-process test issuer; no real issuer has been used.",
+        "`cryptography` and `certifi` reach the container host's lock only through the Databricks Apps lock's closure; neither is a direct requirement of `batten-local` yet."
+      ]
     }
   ]
 }
