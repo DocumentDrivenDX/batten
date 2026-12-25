@@ -425,7 +425,7 @@
         "Where a group admits people, a join needs a read of the person's groups with their own token; whether the workspace answers that read for a guest is not known (SD-034 slice 3a), and a join whose read fails is refused",
         "Never run against a Databricks workspace: whether the link fragment survives a guest's first sign-in is not known (SD-034 slice 3a)",
         "The join page asks for no fields, so a role that declares joinFields cannot be joined from it yet",
-        "Refused with UMF tables until the shared database role with a signed person is built (SD-034 5.9)",
+        "Refused with UMF tables installed per person; allowed on a shared installation (SD-034 5.9)",
         "Reached from Python hooks only",
         "CONTRACT-035 covers inviting to a resource; CONTRACT-001 the invited door on Databricks",
         "No developer guide"

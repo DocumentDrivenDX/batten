@@ -33,7 +33,7 @@ person on 2026-12-21, after pausing it on 2026-12-18, and accepted that the data
 separates people by role. This is option (b) of [SD-031](SD-031-people-added-after-a-table-install.md).
 UMF's side is UMF's own SD-034, ADR-008 and CONTRACT-087; "UMF's SD-034" below always means that
 record, not batten's SD-034, which designs admission by invitation. Its slice 1, the signer and the verifying functions, is merged and released in
-`umf-v0.10.22`; batten pins `umf-v0.10.21`. Batten is read at `501e4d8b`. The owner has answered the
+`umf-v0.10.22`; batten pins `umf-v0.10.24`, which has every UMF slice this design needs. Batten is read at `501e4d8b`. The owner has answered the
 questions in section 8 and those in UMF's SD-034 section 12.
 
 ## 1. The question
