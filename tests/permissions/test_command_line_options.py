@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -83,10 +84,31 @@ def test_the_shared_parser_gives_its_subcommands_the_same_rule() -> None:
 
 
 def test_no_command_builds_its_own_argparse_parser() -> None:
+    commands = [
+        *SOURCES.rglob("*.py"),
+        ROOT / "examples/approval-desk/src/approval_desk/cli.py",
+        ROOT / "scripts/prepare_databricks_app.py",
+    ]
     own = [
         str(path.relative_to(ROOT))
-        for path in SOURCES.rglob("*.py")
-        if "argparse.ArgumentParser(" in path.read_text()
-        and path.name != "_arguments.py"
+        for path in commands
+        if path.name != "_arguments.py"
+        and re.search(
+            r"argparse\.ArgumentParser\(|from argparse import[^\n]*\bArgumentParser\b",
+            path.read_text(),
+        )
     ]
     assert own == []
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "examples/approval-desk/src/approval_desk/cli.py",
+        "scripts/prepare_databricks_app.py",
+    ],
+)
+def test_the_other_commands_people_run_use_the_shared_parser(path: str) -> None:
+    text = (ROOT / path).read_text()
+    assert "batten.hosting.local.artifacts import" in text
+    assert "parser = ArgumentParser(" in text

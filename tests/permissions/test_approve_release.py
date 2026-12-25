@@ -416,45 +416,31 @@ async def test_an_expected_key_the_release_did_not_request_fails_after_approving
 
 
 class Racing(Ledger):
-    def __init__(self, path: Path, races: int) -> None:
+    def __init__(self, path: Path, deny: bool) -> None:
         super().__init__(SqliteEventStore(path), Policy(), lambda: AT)
-        self.races = races
+        self.deny, self.raced = deny, False
 
     async def listing(self, application: str | None = None) -> tuple[Listed, ...]:
         found = await super().listing(application)
-        if self.races > 0:
-            self.races -= 1
-            params = {"methods": ["GET", "POST"], "timeout_ms": self.races + 1}
+        if not self.raced:
+            self.raced = True
+            if self.deny:
+                await self.add_envelope("no-post", HOST.key, "deny", OPERATOR)
             await self.submit(
-                "desk",
-                "r2",
-                SHA,
-                [Draft(HOST.key, params, True, "external")],
-                requested_by="databricks-host",
+                "desk", "r2", SHA, [WIDER], requested_by="databricks-host"
             )
         return found
 
 
-async def test_a_request_changing_between_the_reading_and_the_decision_is_read_again(
-    tmp_path: Path,
+@pytest.mark.parametrize("deny", [False, True], ids=["replaced", "replaced and denied"])
+async def test_a_request_changed_after_the_reading_is_not_approved_and_is_reported(
+    tmp_path: Path, deny: bool
 ) -> None:
-    inner = Racing(tmp_path / "p.db", 1)
+    inner = Racing(tmp_path / "p.db", deny)
     await inner.submit("desk", "r2", SHA, [HOST], requested_by="databricks-host")
     code, lines = await release(inner, expect(tmp_path, HOST.key))
-    assert code == 0
-    assert [(d["key"], d["status"]) for d in lines if "request" in d] == [
-        (HOST.key, "approved")
-    ]
-    (current,) = [i for i in await inner.listing("desk") if i.status == "approved"]
-    assert current.request.params == {"methods": ["GET", "POST"], "timeout_ms": 1}
-
-
-async def test_a_ledger_that_keeps_changing_between_the_readings_is_refused(
-    tmp_path: Path,
-) -> None:
-    inner = Racing(tmp_path / "p.db", 99)
-    await inner.submit("desk", "r2", SHA, [HOST], requested_by="databricks-host")
-    with pytest.raises(PermissionsError) as refused:
-        await release(inner, expect(tmp_path, HOST.key))
-    assert refused.value.code == "approval_conflict"
+    assert code == 1
+    assert by_key(lines) == {("desk", HOST.key): ("failed", "approval_conflict")}
+    assert (lines[-1]["failed"], lines[-1]["approved"]) == (1, 0)
+    assert lines[-1]["complete"] is False
     assert "approved" not in (await statuses(inner)).values()

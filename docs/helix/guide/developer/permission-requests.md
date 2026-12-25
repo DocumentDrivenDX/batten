@@ -179,7 +179,7 @@ python -P -m batten.hosting.databricks permissions approve-release BUNDLE DEPLOY
 - **Expected keys not pending.** An expected key whose request is denied, revoked, expired or
   withdrawn has a line with that status and the reason `ended`. An expected key the release did not
   request has a `not_requested` line, and the run exits 1: a release that asks for less than the list
-  you reviewed is not that release. The pending, expected requests are still approved before the exit.
+  you reviewed leaves the run incomplete. The pending, expected requests are still approved before the exit.
 - **The summary line** comes last. It counts the expected requests that were already approved, the expected keys
   that were not requested (`not_requested`), and the pending requests of other applications and revisions (`other_pending`). Those requests are not
   listed and never touched.
@@ -205,7 +205,7 @@ python -P -m batten.hosting.databricks permissions approve-release BUNDLE DEPLOY
   ledger is read, because every row's integrity value is checked. Two installations that share a
   ledger key are not protected this way.
 
-Option names are written in full: `--a` for `--as` is refused, on this command and on every other `batten` and `batten-databricks` command.
+Option names are written in full: `--a` for `--as` is refused, on this command and on every other `batten`, `batten-databricks` and `batten-approval` command and in `scripts/prepare_databricks_app.py`.
 
 `--as` is taken as given, as for `approve`: nothing ties it to whoever runs the command, and the
 ledger refuses it only when it is the requester or one of the release's `authors`.

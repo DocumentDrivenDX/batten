@@ -12,7 +12,6 @@ from batten.asgi.approval import decision_id
 from batten.hosting.local.artifacts import ArgumentParser
 from batten.permissions import (
     Approver,
-    GrantSet,
     Ledger,
     Listed,
     PermissionsError,
@@ -28,7 +27,6 @@ from ._stores import ledger_key
 Release = tuple[str, str]
 Sink = Callable[[dict[str, object]], None]
 PAGE = 500
-READINGS = 3
 
 
 def parser() -> argparse.ArgumentParser:
@@ -224,12 +222,16 @@ def forecast(
 
 
 def beyond_pending(
-    ours: Sequence[Listed], expected: set[str], held: GrantSet
+    ours: Sequence[Listed], expected: set[str]
 ) -> list[dict[str, object] | None]:
     by_key: dict[str, list[Listed]] = {}
     for item in ours:
         by_key.setdefault(item.request.key, []).append(item)
-    read = {i.key: i for i in held.items}
+    read = {
+        key: [i for i in found if i.status != "withdrawn"][-1]
+        for key, found in by_key.items()
+        if any(i.status != "withdrawn" for i in found)
+    }
     found: list[dict[str, object] | None] = []
     for key in sorted(expected):
         if key not in by_key:
@@ -240,20 +242,8 @@ def beyond_pending(
         elif read[key].status == "approved":
             found.append(None)
         elif read[key].status != "pending":
-            (item,) = (i for i in by_key[key] if i.request.id == read[key].request)
-            found.append(line(item, read[key].status, "ended"))
+            found.append(line(read[key], read[key].status, "ended"))
     return found
-
-
-async def one_reading(
-    ledger: Ledger, release: Release
-) -> tuple[Sequence[Listed], GrantSet]:
-    for _ in range(READINGS):
-        before = await ledger.grants(*release)
-        items = await ledger.listing()
-        if (await ledger.grants(*release)).version == before.version:
-            return items, before
-    raise PermissionsError("approval_conflict")
 
 
 def ignore(found: dict[str, object]) -> None:
@@ -276,7 +266,7 @@ async def approve_release(
         done.append(found)
         emit(found)
 
-    items, held = await one_reading(ledger, release)
+    items = await ledger.listing()
     ours = [i for i in items if (i.request.application, i.request.revision) == release]
     others = sum(i.status == "pending" for i in items) - sum(
         i.status == "pending" for i in ours
@@ -301,7 +291,7 @@ async def approve_release(
         out(line(item, status, reason))
         stopped = status == "failed"
     ended, absent, already = 0, 0, 0
-    for found in beyond_pending(ours, expected, held):
+    for found in beyond_pending(ours, expected):
         if found is None:
             already += 1
             continue
