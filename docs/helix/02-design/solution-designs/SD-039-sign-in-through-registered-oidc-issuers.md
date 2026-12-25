@@ -440,17 +440,19 @@ nobody. That the database accepts a host's signature only for its own issuers' s
 **Ending one person.** One audited operator command, `person-end <issuer id> <subject>`, run as the other operator
 commands are (ADR-025): in one transaction it ends every live session of every pair bound to the person that pair
 resolves to (`ended_reason = 'operator'`), sets `removed_at` on every live admission of that person, deletes the person's allow rows in the grant record
-(SD-042) and keeps their exclusions, inserts a row in `identity_removals` (SD-040
-3.6), and writes the required audit row `identity:ended` with the counts. It prints the counts and changes nothing
+(SD-042) and keeps their exclusions, clears the person's current address (3.10) by inserting a row with no
+address, sets the person's ended mark (3.10), inserts a row in `identity_removals` (SD-040 3.6), and writes the required audit row `identity:ended` with the counts. It prints the counts and changes nothing
 if the pair is unknown. The operator guide's offboarding runbook for this host is:
 
 1. Run `person-end` for the person's issuer and subject (shown in the audit of their admission), and check that it
    ended at least one admission.
 2. Then delete or disable the person at the identity provider.
 3. Nothing more for a person who signed in under several pairs (3.10): `person-end` ends the person, whichever of
-   their pairs it is given. A person ended this way is never merged into again, so a new holder of their address
-   (a mailbox or domain given to someone else) does not become them. If the same human returns under a new pair,
-   the operator links them with `person-link`, which is audited.
+   their pairs it is given. A person ended this way holds no current address and is never merged into again, so a
+   new holder of their address (a mailbox or domain given to someone else) does not become them: invited, that
+   holder is a new person. If the same human returns under a new pair, the operator may link them with
+   `person-link`, which is audited, and only on what the audit (the earlier id's `identity:admitted` and
+   `identity:merged` rows) and the issuer's records show, never on the person's word about the address.
 
 The same question at the same places, so no new path: the agent policy and the stream authenticator ask
 `still_admitted` today, and on this host that asks `still_signed_in` first. A refused stream closes with no error
@@ -502,24 +504,37 @@ batten has not seen before signs in, and its email is one an earlier person hold
 
 *When a merge happens.* At the first admitted check or join of a pair that is bound to nobody, the door looks for
 the person whose **current address** is its email, compared by the rule of 3.6, so an address with a character
-outside ASCII is never looked up. A person's current address is one value per person: the address of their first
-admission, replaced in the door's transaction at each admitted sign-in of any of their pairs whose email counts as
-verified (3.2). Older addresses stay with the admissions and in the audit and are never looked up, so an address a
-person has left behind, which may lapse and be given to someone else, does not lead to them. The door decides from
+outside ASCII is never looked up. A person's current address lives in one table, `identity_addresses` (SD-040
+3.9), which is append-only: the newest row for an application and person is the current address, and a newest row
+with no address means the person has none and is found by nobody. Every row carries the login that wrote it and the
+time, both filled by the database and not insertable. The outside role may only insert, and only for an `invited:`
+id that has no ended mark; nobody updates or deletes; the operator's commands write by inserting too. The door
+inserts a row with the person's first admission, and again in its transaction at each admitted sign-in of any of
+their pairs:
+
+- whose email counts as verified (3.2) and differs from the current address: a row with the new address;
+- whose email differs from the current address but does not count as verified: **the old address stays current**.
+  A new email the issuer has not verified never replaces or clears it.
+
+Older addresses stay with the admissions, in the table's older rows and in the audit, and are never looked up, so
+an address a person has left behind, which may lapse and be given to someone else, does not lead to them. **The
+merge reads only `identity_addresses`, never the addresses in link or admission rows**; so the operator-only mark on
+those rows that SD-040 proposed is not needed, since marking them changes nothing about the merge.
+
+**The ended mark** is the operator's alone: `person-end` sets it, under the operator's login, once for a person, and
+the outside role can read it but neither write nor clear it. An ended person holds no current address (`person-end`
+clears it), the outside role cannot give them one, and the lookup skips them. The door decides from
 the email and `email_verified` the session row took from this sign-in's token (3.4), and from nothing else. It
 merges only when all of these hold:
 
 - the ID token said `email_verified` as the JSON boolean `true` at this sign-in (a string `"true"` is not). An email the issuer did not state it verified does not
   merge, even under the registration's `"issuer"` setting (3.2), until the owner answers the question of section 9;
   if a person already holds it, the pair is refused `merge_unverified` and no new person is made for it either;
-- exactly one person holds the address. If more than one does, the pair is refused `merge_ambiguous` and the
-  operator settles it;
+- exactly one person holds the address. If more than one does, the pair is refused `merge_ambiguous`, and the
+  operator settles it with `person-end` of the holder who should not have it or with `person-link`;
 - the pair is bound to nobody. A pair is bound once, to one person, and is never moved by a later email: a person
   whose address changes at the issuer keeps their binding, and a pair cannot be pointed at another person by
   changing its email;
-- the person has not been ended by `person-end` (3.8). A pair whose address is an ended person's is refused
-  `merge_ended`, and no new person is made for it; an operator who knows it is the same human links it with
-  `person-link`;
 - the registration reads the issuer's email (`email` is not `"never"`).
 
 It is done in one transaction under the application's join lock (SD-034 5.11), taken before the holder is looked
@@ -548,9 +563,11 @@ it. The grants and exclusions SD-042 5 moves at a link have nothing to move here
 *What each side sees.* The person signs in and is their earlier self at once, with every live admission, grant and
 row they had; their roles are still cut to what the new pair's issuer may hold (3.7). A person whose admissions
 were all removed, without `person-end`, is merged as the same id with nothing live, and needs a new invitation. An
-ended person is not merged into (`merge_ended`); a returning human is linked by the operator, and gets back nothing
-they held, grants included, because `person-end` deleted the person's allow rows in the grant record (3.8). The
-operator sees the audit row.
+ended person is never merged into, because they hold no current address: a new pair with their old address is a new
+person on its own invitation, as any first join is. If it is the same human, the operator may link them back (3.8),
+and they get back nothing they held, grants included, because `person-end` deleted the person's allow rows in the
+grant record. A person linked back keeps their ended mark, so they are never found by email again; they sign in
+under their bound pairs and are admitted by new invitations. The operator sees the audit row.
 The permanent id the application holds for the person never changes, so it has nothing to carry over, and the
 `linked` step below is not started at a merge.
 
@@ -560,7 +577,8 @@ signed in under a pair for each, or back after losing their address with a new p
 the operator runs the audited command `person-link <earlier permanent id> <issuer id> <subject>`, naming the pair
 of the newer account. That pair is in the `identity:admitted` audit row of the newer account, or, for a pair never
 admitted, in the `not_invited` audit row of its refused calls; both carry the issuer id and subject, never the
-address. In one transaction it writes:
+address. The operator links only on what the audit and the issuer's records show about the earlier id, never on
+the person's word. In one transaction it writes:
 
 - a row in `identity_links` binding the pair, with its verified email, to the earlier id. If the pair already holds
   a permanent id of its own (the newer id), every pair bound to the newer id is bound to the earlier id, so nobody
@@ -572,6 +590,8 @@ address. In one transaction it writes:
   5, with the owner's answer there that grants move as well as exclusions);
 - a row in `identity_removals` (SD-040 3.6) for each scope touched, so both hosts drop the newer id's admissions at
   the next call;
+- a row in `identity_addresses` with no address for the newer id, which no longer leads to anyone; the earlier id's
+  current address is left as it is;
 - the required audit row `identity:linked`, with both ids and the counts of admissions and grant rows moved.
 
 It is refused for an earlier id that is unknown or the same as the newer one, and for a pair whose verified email
@@ -615,8 +635,15 @@ so no sign-in ever waits on an application's handler or on the staff host. An ap
 `linked` is not told of a link, and its rows under the newer id are left behind; the operator guide says so.
 
 Neither the merge nor the link is undone by the host's login. The grants for `identity_links` (the outside role
-inserts bindings at a merge; the operator writes and rebinds them at a link; nobody deletes them) and for the admissions'
-`email` column are SD-040 3.9's.
+inserts bindings at a merge; the operator writes and rebinds them at a link; nobody deletes them), for
+`identity_addresses` and the ended mark, and for the admissions' `email` column are SD-040 3.9's.
+
+**A container host that has been taken over** can, until it is rebuilt, insert a current address for any live
+`invited:` person, and so claim that person for a later merge by an address the attacker has verified. That is a
+known limit, recorded in SD-040 4.1 with its recovery step: the operator clears, by inserting a row with no address,
+every current address whose newest row the container host's login wrote inside the window. Those people miss one
+automatic merge and set their address again at their next verified sign-in. No further mechanism is added for that
+attacker.
 
 **SD-034's owner questions in this form:**
 
@@ -684,8 +711,12 @@ Every refusal is a test:
 | A bound pair whose email changes to another person's address | Still the first person; no merge |
 | Two new pairs with one new address joining at once | One person, one merge |
 | A merged pair from an issuer that may not hold a role the person holds | That role is cut (3.7) |
-| A person ended with `person-end`, then a new pair with the same address | `merge_ended`; no new person |
-| The same human then linked with `person-link` | The same id, admitted to nothing; their earlier allow rows are gone and an exclusion still applies; invited to one scope, they reach only that scope |
+| A person ended with `person-end`, then a new pair with the same address and its own invitation; with no invitation | A new person with a new id; `not_invited` |
+| An ended person, then an insert into `identity_addresses` for them by the outside role; a write of the ended mark by the outside role; a second `person-end` | Refused; refused; the mark is unchanged |
+| A person whose new email does not count as verified at a later sign-in | The old address stays current |
+| An update or delete of an `identity_addresses` row by any role; an insert naming `login` or `set_at` | Refused |
+| `person-link` of a newer id | The newer id's current address is cleared; the earlier id's is unchanged |
+| The same human then linked to the ended id with `person-link` | The same id, admitted to nothing, never merged into; their earlier allow rows are gone and an exclusion still applies; invited to one scope, they reach only that scope |
 | A person whose current address changed at a later sign-in; a new pair with the earlier address | Not merged: only the current address is looked up |
 | `email_verified` as the string `"true"`, as `1`, as `null` | Not stated verified |
 | An email with a NUL or another control character; one of 255 characters | No email |
@@ -827,8 +858,9 @@ holder of that address was admitted to, with no invitation, so a merge is the ma
 the refusals of 3.10 are its guard. What it gains: no operator step, and no lost continuity for a person who signs
 in under a new identity with the same verified email. Two ways an address passes to someone else are closed by
 rule within the decision: only a person's current address is looked up, so an address they have left behind does
-not lead to them, and an ended person is never merged into, so an address reissued after offboarding does not
-either (3.10).
+not lead to them, and `person-end` clears the person's current address, so an address reissued after offboarding
+finds nobody and its new holder is a new person (3.10). What a taken-over container host can still do is a known
+limit with its recovery step (3.10, SD-040 4.1).
 
 **Open to the owner: may an email the operator has marked as trusted for an issuer (`"issuer"`), which the token
 does not state as verified, merge a new sign-in into an earlier person?** The first deployment's issuer is expected
