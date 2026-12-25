@@ -229,8 +229,9 @@ batten.serve(app)
   in front of the whole application. If you run the server yourself, give it `batten.front(app)`
   and not `app`: the host does not open when its lifespan did not pass through the front layer.
   Answers are counted in one audit row a minute (`ingress:options`, with `answered`), never one
-  row per request. The operator may let a browser on another
-  origin read: set `BATTEN_CORS_ORIGINS` to a comma-separated list of exact `https` origins. The
+  row per request. The default is no cross-origin policy. The operator may let a
+  browser on another origin read: set `BATTEN_CORS_ORIGINS` (in the App's `app.yaml` environment) to a comma-separated list of exact `https` origins, for example
+  `https://reader.example.org`; a wildcard, `http`, `null` or a path stops the host at start. The
   host then answers that origin's preflight for `GET` or `HEAD` itself, still without calling your
   code. It never allows cookies or other credentials, so the call arrives without a signed-in
   person. It has not been run on a workspace.
