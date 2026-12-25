@@ -366,3 +366,58 @@ async def test_a_streamed_write_cancelled_before_its_completion_is_abandoned(
     assert not fake.uploads
     assert journaled(fake) == 0
     await provider.aclose()
+
+
+async def test_a_completion_is_refused_while_a_part_is_being_written(
+    limits: Limits,
+) -> None:
+    """CONTRACT-006: during completion no part may change."""
+    fake = FakeFilesApi()
+    provider = make(fake, limits)
+    await provider.prepare()
+    store = provider.bind(Grant())
+    session = await store.begin_upload("rewritten")
+    first = await store.write_part(session.upload, 1, b"first")
+    reading, resume = asyncio.Event(), asyncio.Event()
+
+    async def body() -> AsyncIterator[bytes]:
+        reading.set()
+        await resume.wait()
+        yield b"replacement"
+
+    writing = asyncio.create_task(store.write_part(session.upload, 1, body()))
+    try:
+        await asyncio.wait_for(reading.wait(), 10)
+        with pytest.raises(StorageError, match="upload_conflict"):
+            await store.complete_upload(session.upload, [first])
+        assert sent(fake, "complete-upload") == 0
+        assert (await store.upload_status(session.upload)).state == "open"
+    finally:
+        resume.set()
+    second = await writing
+    done = await store.complete_upload(session.upload, [second])
+    assert done.info.size_bytes == len(b"replacement")
+    await provider.aclose()
+
+
+async def test_a_part_replaced_while_completion_resolves_makes_its_receipt_stale(
+    limits: Limits,
+) -> None:
+    fake = FakeFilesApi()
+    source = SlowSource(fake, 0)
+    provider = make(fake, limits, source=source)
+    await provider.prepare()
+    store = provider.bind(Grant())
+    session = await store.begin_upload("replaced")
+    first = await store.write_part(session.upload, 1, b"first")
+    source._pause = 0.4
+    finishing = asyncio.create_task(store.complete_upload(session.upload, [first]))
+    await asyncio.sleep(0)
+    source._pause = 0
+    second = await store.write_part(session.upload, 1, b"replacement")
+    with pytest.raises(StorageError, match="upload_conflict"):
+        await finishing
+    assert sent(fake, "complete-upload") == 0
+    done = await store.complete_upload(session.upload, [second])
+    assert done.info.size_bytes == len(b"replacement")
+    await provider.aclose()

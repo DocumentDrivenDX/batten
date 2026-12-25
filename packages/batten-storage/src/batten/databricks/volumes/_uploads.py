@@ -350,6 +350,9 @@ class Uploads:
             return session.receipt
         api = await scope.resolve()
         await self.usable(scope, api, session)
+        if session.busy:
+            raise StorageError("upload_conflict")
+        manifest = self._manifest(session, parts)
         sizes = [session.parts[n].size for n, _ in manifest]
         total = sum(sizes)
         bounds = self.core.source.bounds
