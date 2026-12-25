@@ -90,8 +90,9 @@ The local host turns it on from a profile layer (`load_profile`), using an absol
 {"permissions": {"mode": "default-allow", "ledger": "/home/me/.batten/ledger.sqlite3"}}
 ```
 
-`bind_permissions(profile, artifact, settings)` then runs `default_allow` for the artifact and
-returns the `PermissionBindingConfig` to pass as `LocalApplication.permissions`, logging one
+`bind_permissions(profile, artifact, settings, browser_hosts)` then runs `default_allow` for the
+artifact (`browser_hosts` maps each bound browser source to its hosts, and may be left out when no
+source is bound) and returns the `PermissionBindingConfig` to pass as `LocalApplication.permissions`, logging one
 warning that requests were approved without review. A profile without a `permissions` section
 binds no ledger, as before. `default-allow` is the only mode a profile accepts; a reviewed ledger
 is bound in code. The Databricks host does not read profiles.
@@ -109,6 +110,12 @@ the local supervisor asks the same question before each schedule firing, so a re
 the schedule. A graph's reads check `graph/resource/<graph>` and `graph:apply` checks
 `graph/write/<graph>`; ontology reads and invocations check their module or action; `services:use`
 checks the declared consumer. Each is a separate request, so revoking one leaves the others.
+
+At start, every host in a browser source's binding, with any path prefix, must be in the `hosts` of
+the approved `browser/source/<id>` grant; otherwise the host refuses with `permission_denied`. A
+grant may list more hosts than the binding. Submit the drafts with
+`permission_drafts(settings, browser_hosts)`. A host list that is changed and then changed back
+within one revision may need a new revision, because a terminal request is not reopened.
 
 ## Approving on a deployed host
 

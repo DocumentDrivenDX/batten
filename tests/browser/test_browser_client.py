@@ -30,7 +30,14 @@ from batten.capabilities import (
 )
 from batten.contracts import Actor, ArtifactRef, ExecutionScope
 from batten.network.egress import Caps, RawResponse
-from batten.permissions import Approver, Ledger, Policy
+from batten.permissions import (
+    LOCAL_POLICY,
+    Approver,
+    Ledger,
+    PermissionsError,
+    Policy,
+    default_allow,
+)
 from batten.permissions.sqlite import SqliteEventStore
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 20
@@ -391,6 +398,36 @@ def test_the_host_refuses_an_unbound_source_and_serves_a_bound_one():
             browser=config,
         )
     assert secret.value.code == "unknown_source"
+
+
+@pytest.mark.parametrize(
+    ("granted", "admitted"),
+    [
+        (("brand.example.com",), False),
+        (("brand.example.com", "docs.example.com/public", "www.example.com"), True),
+    ],
+)
+async def test_the_grant_must_list_every_bound_host(granted, admitted, tmp_path: Path):
+    ledger = Ledger(SqliteEventStore(tmp_path / "p.db"), LOCAL_POLICY)
+    drafts = permission_drafts(SETTINGS, {"brand": granted})
+    grants = await default_allow(ledger, "review-queue", "r1", SHA, drafts)
+
+    def start():
+        return HostCapabilities(
+            Gate(),
+            Capture(),
+            SETTINGS,
+            browser=BrowserBindingConfig({"brand": binding(Sandbox())}),
+            permissions=PermissionBindingConfig(ledger, "review-queue", "r1", grants),
+        )
+
+    if admitted:
+        assert start().context(scope()).browser().source("brand")
+        return
+    with pytest.raises(PermissionsError) as refused:
+        start()
+    assert refused.value.code == "permission_denied"
+    assert refused.value.detail == "hosts of brand"
 
 
 async def test_render_is_a_permission_and_revocation_stops_the_next_render(

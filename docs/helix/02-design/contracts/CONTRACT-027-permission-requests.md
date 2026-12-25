@@ -167,7 +167,9 @@ addresses, other applications or who else uses a resource.
 
 Granted permissions are turned into the bindings (`Caps.approved_hosts`, `Caps.secret_hosts`,
 model aliases, the browser's host list) by the host from the operator's catalog, so the bindings
-are derived from grants and never edited by an application.
+are derived from grants and never edited by an application. The host refuses to start with
+`permission_denied` unless the approved `browser/source/<id>` grant lists every host of that
+source's binding, compared as exact strings.
 
 ### Use
 
