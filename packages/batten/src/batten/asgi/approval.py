@@ -15,7 +15,14 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping
 from typing import Protocol, cast
 
 from batten.contracts import Actor, Observations
-from batten.permissions import Approver, Ledger, Listed, Pending, PermissionsError
+from batten.permissions import (
+    Approver,
+    Ledger,
+    Listed,
+    Pending,
+    PermissionsError,
+    fold,
+)
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, Response
@@ -48,10 +55,13 @@ class RoleSource(Protocol):
 
 class StaticRoles:
     def __init__(self, table: Mapping[str, Iterable[str]]) -> None:
-        self._table = {subject: frozenset(roles) for subject, roles in table.items()}
+        self._table: dict[str, frozenset[str]] = {}
+        for subject, roles in table.items():
+            key = fold(subject)
+            self._table[key] = self._table.get(key, frozenset()) | frozenset(roles)
 
     async def roles(self, subject: str) -> frozenset[str] | None:
-        return self._table.get(subject)
+        return self._table.get(fold(subject))
 
 
 def decision_id(request: str, version: int, subject: str, outcome: str) -> str:

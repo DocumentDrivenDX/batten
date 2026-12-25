@@ -66,7 +66,9 @@ def authors_from_environment() -> tuple[str, ...]:
         raw = os.environ["BATTEN_MANIFEST_AUTHORS"]
     except KeyError:
         return ()
-    return tuple(item.strip() for item in raw.split(",") if item.strip())
+    if not raw.strip():
+        return ()
+    return tuple(item.strip() for item in raw.split(","))
 
 
 def verifier_from_environment() -> TokenVerifier | None:

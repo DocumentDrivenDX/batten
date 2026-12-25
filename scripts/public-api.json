@@ -943,9 +943,11 @@
     "canonical",
     "default_allow",
     "digest",
+    "fold",
     "holds",
     "make_request",
     "narrows",
+    "principal_problem",
     "status_of"
   ],
   "batten.permissions.sqlite": [

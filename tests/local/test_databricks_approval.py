@@ -156,3 +156,36 @@ def test_a_malformed_endpoint_in_the_approvers_file_is_refused(
 ) -> None:
     with pytest.raises(ValueError):
         load_approvers(*written(tmp_path, {**TABLE, "lakebase": pin}))
+
+
+async def test_the_table_is_matched_without_letter_case_and_the_subject_stays_as_sent(
+    tmp_path: Path,
+) -> None:
+    approvers = load_approvers(*written(tmp_path))
+    identify = forwarded_identify(approvers, HOST)
+    sent = {
+        "x_forwarded_email": "Ana@Example.COM",
+        "x_forwarded_user": "11@22",
+        "x_forwarded_host": HOST,
+    }
+    assert await identify(request(**sent)) == "user:Ana@Example.COM"
+    assert await approvers.roles.roles("user:Ana@Example.COM") == {"operator"}
+
+
+def test_one_person_listed_in_two_spellings_is_refused(tmp_path: Path) -> None:
+    twice = {
+        "approvers": {
+            "user:ana@example.com": {"id": "11@22", "roles": ["operator"]},
+            "user:Ana@example.com": {"id": "33@22", "roles": ["operator"]},
+        }
+    }
+    with pytest.raises(ValueError, match="listed twice"):
+        load_approvers(*written(tmp_path, twice))
+
+
+def test_an_approver_key_that_is_not_a_well_formed_principal_is_refused(
+    tmp_path: Path,
+) -> None:
+    bad = {"approvers": {"User:ana@example.com": {"id": "1@2", "roles": ["operator"]}}}
+    with pytest.raises(ValueError, match="invalid entry"):
+        load_approvers(*written(tmp_path, bad))

@@ -17,6 +17,7 @@ from batten.hosting.databricks._capabilities import (
 )
 from batten.hosting.databricks._composition import hosted_execution
 from batten.hosting.databricks._deployment import Deployment
+from batten.hosting.databricks._environment import authors_from_environment
 from batten.hosting.databricks._job import JobRequest
 from batten.hosting.databricks._job_command import execute_job
 from batten.hosting.databricks._serving import Limits, Serving
@@ -152,17 +153,76 @@ def test_the_same_authors_in_another_order_or_with_space_are_equal(
 ) -> None:
     deployment = deploy(tmp_path)
     given, _ = bindings(Api())
-    both = replace(given, authors=("b", "a", "a"))
-    assert effective_bindings(deployment, both, (" a", "b ")) is both
+    both = replace(given, authors=("user:b@x.invalid", "user:a@x.invalid") * 2)
+    assert (
+        effective_bindings(deployment, both, (" user:a@x.invalid", "user:b@x.invalid "))
+        is both
+    )
 
 
-def test_a_difference_in_letter_case_is_refused_and_both_lists_are_shown(
-    tmp_path: Path,
+def test_a_difference_in_letter_case_is_the_same_author(tmp_path: Path) -> None:
+    deployment = deploy(tmp_path)
+    given, _ = bindings(Api())
+    both = replace(given, authors=("user:dana@example.invalid",))
+    assert effective_bindings(deployment, both, ("user:Dana@Example.invalid",)) is both
+    shouted = ("user:DANA@example.invalid",)
+    assert effective_bindings(deployment, both, shouted) is both
+
+
+def test_authors_that_differ_by_more_than_case_show_both_lists(tmp_path: Path) -> None:
+    deployment = deploy(tmp_path)
+    given, _ = bindings(Api())
+    with pytest.raises(
+        ValueError, match=r"\(user:Dana@x.invalid\).*\(user:ben@x.invalid\)"
+    ):
+        effective_bindings(
+            deployment,
+            replace(given, authors=("user:ben@x.invalid",)),
+            ("user:Dana@x.invalid",),
+        )
+
+
+MALFORMED = [
+    ("dana@example.invalid", "must start with `user:`"),
+    ("User:dana@example.invalid", "must start with `user:`"),
+    ("user:dana @example.invalid", "white space"),
+    ("user:", "names nobody"),
+    ("service-principal:12345678", "must start with `user:`"),
+]
+
+
+@pytest.mark.parametrize(("entry", "why"), MALFORMED)
+def test_a_malformed_author_refuses_the_start_from_either_source(
+    tmp_path: Path, entry: str, why: str
 ) -> None:
     deployment = deploy(tmp_path)
     given, _ = bindings(Api())
-    with pytest.raises(ValueError, match=r"\(Dana\).*\(dana\)"):
-        effective_bindings(deployment, replace(given, authors=("dana",)), ("Dana",))
+    with pytest.raises(ValueError, match=rf"BATTEN_MANIFEST_AUTHORS.*{entry!r}.*{why}"):
+        effective_bindings(deployment, given, (AUTHORS[0], entry))
+    with pytest.raises(ValueError, match=rf"bindings.*{entry!r}.*{why}"):
+        effective_bindings(deployment, replace(given, authors=(entry,)), ())
+
+
+def test_an_empty_entry_between_commas_refuses_the_start(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("BATTEN_MANIFEST_AUTHORS", f"{AUTHORS[0]},,user:b@x.invalid")
+    assert authors_from_environment() == (AUTHORS[0], "", "user:b@x.invalid")
+    monkeypatch.setenv("BATTEN_MANIFEST_AUTHORS", "  ")
+    assert authors_from_environment() == ()
+    monkeypatch.delenv("BATTEN_MANIFEST_AUTHORS")
+    assert authors_from_environment() == ()
+
+
+def test_an_empty_entry_is_refused_by_name(tmp_path: Path) -> None:
+    deployment = deploy(tmp_path)
+    given, _ = bindings(Api())
+    with pytest.raises(ValueError, match=r"BATTEN_MANIFEST_AUTHORS.*''.*empty"):
+        effective_bindings(deployment, given, (AUTHORS[0], ""))
+
+
+def test_the_bindings_constructor_still_passes_a_bare_form_through() -> None:
+    assert DatabricksBindings(authors=("ops",)).authors == ("ops",)
 
 
 async def test_a_revision_recorded_without_authors_warns_at_start(
@@ -212,18 +272,6 @@ async def test_a_spaced_author_in_bindings_alone_is_recorded_stripped(
     spaced = replace(given, authors=(f" {AUTHORS[0]} ",))
     assert await authors_on_the_request(deployment, spaced, ()) == AUTHORS
     await refuse_as_approver(deployment, store, AUTHORS[0])
-
-
-async def test_an_entry_that_is_empty_after_stripping_is_not_an_author(
-    tmp_path: Path,
-) -> None:
-    deployment = deploy(tmp_path)
-    given, _ = bindings(Api())
-    blank = replace(given, authors=("  ", AUTHORS[0], ""))
-    assert await authors_on_the_request(deployment, blank, (" ",)) == AUTHORS
-    only_blank = replace(given, authors=(" ",))
-    chosen = effective_bindings(deployment, only_blank, AUTHORS)
-    assert chosen is not None and chosen.authors == AUTHORS
 
 
 async def test_a_revision_recorded_with_a_spaced_author_warns_once(
