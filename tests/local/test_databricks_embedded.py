@@ -194,6 +194,7 @@ def test_readiness_says_whether_a_call_can_be_recorded(place: Place) -> None:
             "ready": True,
             "host": "running",
             "audit": "ready",
+            "tables": "none",
             "agent_store": "none",
             "identity": "headers",
         }

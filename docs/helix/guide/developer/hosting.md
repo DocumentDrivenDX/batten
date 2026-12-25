@@ -234,7 +234,9 @@ batten.serve(app)
 - **Health.** `/healthz` answers without a person and says only `ok`. Only something inside the
   App can ask it: the Databricks Apps proxy answers that path itself, 200 with no body, whatever
   state the host is in. From outside, use `readiness`. It tells a signed-in person whether the
-  host can record the next call, and answers 503 when it cannot.
+  host can record the next call, and answers 503 when it cannot. With UMF tables it also answers 503,
+  with `tables` set to `changed`, when the installed tables are no longer the ones the host started
+  with, as after an [upgrade](#upgrade-umf-tables): restart the App then.
 - **Prepare** the deployment with `scripts/prepare_databricks_app.py --embedded`. It needs no
   renderer files. The stores binding must list `audit`, or the host refuses the deployment.
 - **Provision** with the standalone host's `--provision` command before you deploy. The embedded
