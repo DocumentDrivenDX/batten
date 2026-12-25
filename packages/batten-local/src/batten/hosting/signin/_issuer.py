@@ -21,7 +21,7 @@ KEYS_MAX_SECONDS = 24 * 3600.0
 DISCOVERY_SECONDS = 24 * 3600.0
 FETCH_INTERVAL_SECONDS = 300.0
 BACKOFF_START_SECONDS = 1.0
-REFRESH_FRACTION = 0.8
+BACKOFF_MAX_SECONDS = 60.0
 _MAX_AGE = re.compile(r"(?:^|,)\s*max-age\s*=\s*(\d{1,10})\s*(?:,|$)", re.IGNORECASE)
 
 
@@ -35,6 +35,7 @@ class Endpoints:
     token: str
     jwks: str
     end_session: str | None
+    iss_parameter: bool
 
 
 def _https(url: object, *, root: bool = False) -> str:
@@ -94,8 +95,7 @@ class Issuer:
         self._attempted: float | None = None
         self._endpoints: Endpoints | None = None
         self._endpoints_until = 0.0
-        self._keys: dict[str, rsa.RSAPublicKey | None] = {}
-        self._keys_until = 0.0
+        self._keys: dict[str, rsa.RSAPublicKey] = {}
         self._fetched = False
 
     @property
@@ -134,14 +134,12 @@ class Issuer:
 
     async def _key(self, kid: str) -> rsa.RSAPublicKey:
         async with self._lock:
+            if not self._fetched:
+                raise Refused("issuer_keys")
             now = self._clock()
-            if now >= self._keys_until:
-                raise Refused("keys_unavailable")
             if kid not in self._keys and self._may_fetch(now):
                 await self._refresh(now)
-            if kid not in self._keys or self._clock() >= self._keys_until:
-                raise Refused("token_key")
-            key = self._keys[kid]
+            key = self._keys.get(kid)
             if key is None:
                 raise Refused("token_signature")
             return key
@@ -157,13 +155,11 @@ class Issuer:
                 self._endpoints_until = now + DISCOVERY_SECONDS
             answer = await self._transport(self._endpoints.jwks)
             self._keys = key_set(_body(answer))
-            lifetime = _lifetime(answer)
         except (TransportError, _Invalid, ValueError):
-            self._backoff = min(self._backoff * 2, self._interval)
+            self._backoff = min(self._backoff * 2, BACKOFF_MAX_SECONDS)
             self._due = now + self._backoff
             return
-        self._keys_until = now + lifetime
-        self._due = min(now + lifetime * REFRESH_FRACTION, self._endpoints_until)
+        self._due = min(now + _lifetime(answer), self._endpoints_until)
         self._backoff = BACKOFF_START_SECONDS / 2
         self._fetched = True
 
@@ -185,4 +181,6 @@ class Issuer:
             token=_https(document.get("token_endpoint")),
             jwks=_https(document.get("jwks_uri")),
             end_session=None if end_session is None else _https(end_session),
+            iss_parameter=document.get("authorization_response_iss_parameter_supported")
+            is True,
         )
