@@ -186,6 +186,9 @@ no file outside a `RECORD`, and `-P` held. But uv wrote no hash into `direct_url
 | `databricks-apps` | `sha256:89c4330baecbe331e97909e271e9e8754d3285cf21537af8d64bb0ad187274ba` |
 | `local` | `sha256:fa9bf304c6ecc9cfc7b8743948064d519b5b6105df6785782be74eb8ffea03fc` |
 
+The `databricks-apps` digest is the one that adds `umf-codegen` 0.10.24 and `umf-weft` 0.4.59, which
+the owner accepted on 2026-12-24 (ADR-025).
+
 ## Consequences
 
 - Every App installs Tether and its closure, whether or not it runs agents, as it already
