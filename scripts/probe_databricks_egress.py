@@ -157,9 +157,8 @@ def main() -> None:
             )
             url = wait_for_url(profile)
             token = json.loads(cli("auth", "token", profile=profile))["access_token"]
-            request = urllib.request.Request(
-                url, headers={"Authorization": f"Bearer {token}"}
-            )
+            request = urllib.request.Request(url)
+            request.add_unredirected_header("Authorization", f"Bearer {token}")
             with urllib.request.urlopen(request, timeout=60) as reply:
                 report = json.load(reply)
             print(json.dumps(report, indent=2))
