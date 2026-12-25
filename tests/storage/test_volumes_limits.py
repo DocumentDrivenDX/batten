@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
+import time
+from collections.abc import AsyncIterator, Mapping
 from dataclasses import replace
 
 import pytest
@@ -11,9 +12,33 @@ from batten.databricks.volumes import (
     VolumeJournal,
     create_provider,
 )
-from batten.databricks.volumes.fake import FakeFilesApi, Switches
+from batten.databricks.volumes.fake import FakeFilesApi, FakeResponse, Switches
 from batten.storage import Any, Limits, PartReceipt, StorageError
 from conftest import ASSUMED, ROOT, Clock, Grant
+
+
+class TimedApi(FakeFilesApi):
+    """Answers an upload action no earlier than its set time."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.answer_at: dict[str, float] = {}
+
+    def request(
+        self,
+        method: str,
+        path: str,
+        *,
+        query: Mapping[str, str] | None = None,
+        headers: Mapping[str, str] | None = None,
+        body: bytes | None = None,
+        timeout: float,
+    ) -> FakeResponse:
+        due = self.answer_at.get((query or {}).get("action", ""), 0.0)
+        time.sleep(max(0.0, due - time.monotonic()))
+        return super().request(
+            method, path, query=query, headers=headers, body=body, timeout=timeout
+        )
 
 
 @pytest.mark.parametrize("chunked", [False, True])
@@ -107,4 +132,30 @@ async def test_a_colon_in_a_key_is_refused_before_any_request(limits: Limits) ->
         await store.list(prefix="notes:", limit=1)
     assert listed.value.code == "invalid_key"
     assert not fake.requests
+    await provider.aclose()
+
+
+async def test_a_refused_write_keeps_its_error_when_cleanup_passes_the_timeout(
+    limits: Limits,
+) -> None:
+    fake = TimedApi()
+    limits = replace(limits, operation_timeout_ms=1000)
+    provider = create_provider(
+        AppSource(fake),
+        ROOT,
+        limits,
+        clock=Clock(),
+        journal=VolumeJournal(ROOT),
+        assume_features=ASSUMED,
+    )
+    await provider.prepare()
+    store = provider.bind(Grant())
+    await store.write("taken", b"first")
+    started = time.monotonic()
+    fake.answer_at = {"complete-upload": started + 0.5, "abort-upload": started + 1.2}
+    with pytest.raises(StorageError) as refused:
+        await store.write("taken", bytes(limits.max_part_bytes + 1))
+    assert (refused.value.code, refused.value.effect) == ("precondition_failed", "none")
+    assert not fake.uploads
+    assert not any(".batten-uploads" in path for path in fake.files)
     await provider.aclose()

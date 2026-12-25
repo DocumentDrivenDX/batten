@@ -481,6 +481,8 @@ class Uploads:
         budget = min(scope.timeout, ABANDON_SECONDS)
         if attempt is not None:
             attempt.renew(budget)
+            if attempt.limit is not None and not attempt.limit.expired():
+                attempt.limit.reschedule(None)
         try:
             async with asyncio.timeout(budget):
                 if await native_abort(scope, api, path, upload_id):

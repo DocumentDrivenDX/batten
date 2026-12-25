@@ -44,8 +44,8 @@ outside people as guests of the account's identity provider. So:
   verify sign-ins from identity providers the operator registers; that host and its sign-in are separate requests.
 
 Everything that does not depend on the way of hosting is designed once (section 5). Batten is read at
-`501e4d8b`. The part about UMF tables waits for the shared database role with a signed person, designed in SD-035
-([#232](https://github.com/DocumentDrivenDX/batten/pull/232)).
+`501e4d8b`. The part about UMF tables rests on the shared database role with a signed person, SD-035
+([#232](https://github.com/DocumentDrivenDX/batten/pull/232)), which is built and released in UMF 0.10.24.
 
 ## 1. The question
 
@@ -355,9 +355,9 @@ the operator marks for this, which is a separate request.
 ### 5.9 UMF tables
 
 An invited person needs to read and write UMF rows on their first call. The per-person database roles cannot give
-them that without the operator (SD-033), which keys on workspace user ids. So until the shared role with a signed
-person (SD-035) is built, the host refuses to start with `access.invitations` and UMF tables. After it, the signed
-person is the invited person's permanent id, and nothing here changes.
+them that without the operator (SD-033), which keys on workspace user ids. So the host refuses to start with
+`access.invitations` and UMF tables installed per person. On a shared installation (SD-035) the signed person is the
+invited person's permanent id, and the host allows it.
 
 ### 5.10 The local host
 
@@ -450,7 +450,7 @@ Column (b) is the fallback, recorded so that the common part stays valid for it.
 
 | On | For | State |
 | --- | --- | --- |
-| The shared database role with a signed person, SD-035 ([#232](https://github.com/DocumentDrivenDX/batten/pull/232)), and UMF's slices behind it | Invited people with UMF tables (5.9) | Being designed; UMF slice 1 merged, UMF slices 2 to 5 and 7 and a UMF release to come |
+| The shared database role with a signed person, SD-035 ([#232](https://github.com/DocumentDrivenDX/batten/pull/232)), and UMF's slices behind it | Invited people with UMF tables (5.9) | Built: UMF 0.10.24 has the shared role and batten serves it on both hosts (SD-035 slices 0 to 6) |
 | The account's identity provider and `CAN USE` | Outside people on a Databricks App | Outside batten; the owner chose guests (section 10) |
 | Fallback only: a standalone host and a verifier for registered issuers | Outside people on a host outside Apps | Separate requests, not estimated here |
 | A model alias for people with no token | Agents started by invited people | A separate request |
@@ -483,7 +483,7 @@ Working days for one engineer, including tests and review rounds.
 | Way (b) adds 5b | 3 | 4 |
 
 So about **35 days for the design, (a)**. The fallback (b) instead of (a) would be 30, or 39 if both were built.
-**Not included:** the shared role (SD-035) that slice 8 and any use with UMF tables wait for; and, for the fallback,
+**Not included:** the shared role (SD-035), now built; and, for the fallback,
 the host outside Apps and its sign-in verifier, which are separate requests and larger than this design. Slice 5b is
 built only if the fallback is taken. Slices 2 and 3 need no owner answer.
 
@@ -502,7 +502,7 @@ CONTRACT-024 (`no_platform_token`) and CONTRACT-035 (action `invite`).
 - An invited person who later comes onto the roster keeps their `invited:` id, and an email that arrives with a new
   user id is refused until the operator links it.
 - One person invited to two resources holds both, with one permanent id.
-- A host with `access.invitations` and UMF tables does not start, until slice 8.
+- A host with `access.invitations` and UMF tables installed per person does not start. One on a shared installation does.
 
 ## 10. Questions for the owner
 

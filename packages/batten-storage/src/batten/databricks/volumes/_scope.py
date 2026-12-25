@@ -25,6 +25,7 @@ class Attempt:
     features: frozenset[str] = frozenset()
     started: float = field(default_factory=time.monotonic)
     deadline: float = 0.0
+    limit: asyncio.Timeout | None = None
     metrics: dict[str, int | float | None] = field(
         default_factory=lambda: {
             "bytes_read": 0,
@@ -125,7 +126,7 @@ class Scope:
             self.tasks.add(task)
         try:
             try:
-                async with asyncio.timeout(self.timeout):
+                async with asyncio.timeout(self.timeout) as attempt.limit:
                     await self.authorize(operation, key)
                     await self.capture(operation, "started", "none", incident)
                     result = await action(attempt)

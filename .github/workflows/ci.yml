@@ -193,8 +193,9 @@ jobs:
         run: |
           mkdir -p .cache/umf-runtime
           gh release download umf-v0.10.24 --repo DocumentDrivenDX/umf --dir .cache/umf-runtime \
-            --pattern 'umf_migration_runtime-0.10.24-*.whl' --pattern SHA256SUMS
-          (cd .cache/umf-runtime && grep ' umf_migration_runtime-0.10.24-' SHA256SUMS | sha256sum -c -)
+            --pattern 'umf_migration_runtime-0.10.24-*.whl'
+          echo 'd308508afa72abcf7aec7ebbcc44f3400a6bf777f4871656c6734e41abead9af  umf_migration_runtime-0.10.24-py3-none-any.whl' > .cache/umf-runtime/pinned.sha256
+          (cd .cache/umf-runtime && sha256sum -c pinned.sha256)
           uv pip install --no-deps .cache/umf-runtime/umf_migration_runtime-0.10.24-*.whl
           uv run --no-sync pytest tests/hosted/test_tables_install.py -m integration
       - name: Truss graph integration tests
