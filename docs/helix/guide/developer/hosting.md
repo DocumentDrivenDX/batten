@@ -766,7 +766,7 @@ Lakebase deployment includes `databricks-sdk` (`pip install novirhyza-batten-loc
 The App and the operator's commands check different locks ([ADR-025](../../02-design/adr/ADR-025-operator-commands-run-in-a-locked-operator-profile.md)).
 The App, an embedding application, `job` and `lakebase-probe` check `databricks-apps`.
 `tables-prepare`, `tables-migrate`, `stores-migrate`, `job-definitions`, `platform`,
-`receipts-prune`, `person-release` and `--provision` check `databricks-operator`: the App's set
+`receipts-prune`, `person-release`, `permissions approve-release` and `--provision` check `databricks-operator`: the App's set
 plus the `umf-migration-runtime` release wheel (the App's set already carries `umf-codegen` and
 `umf-weft`, which serving tables imports), on Linux x86_64 or
 macOS arm64 with Python 3.11. Neither environment passes the other's check, and the application's
