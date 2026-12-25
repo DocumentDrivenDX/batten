@@ -13,7 +13,7 @@ from typing import Any, cast
 import pytest
 from batten.capabilities import Context, Person, Proceed, StorageBindingConfig
 from batten.contracts import Actor, OperationCall, OperationOutcome
-from batten.hosting.databricks import _job_command
+from batten.hosting.databricks import _deployment, _job_command
 from batten.hosting.databricks.__main__ import definitions_command, job_command
 from batten.hosting.databricks._deployment import load
 from batten.hosting.databricks._egress import egress_binding
@@ -322,6 +322,9 @@ def test_the_definitions_call_the_applications_entry_point(
 ) -> None:
     monkeypatch.setenv("BATTEN_ENVIRONMENT_SHA256", place.approval)
     monkeypatch.setenv("BATTEN_POSTGRES_RESOURCE", "postgres:example/app")
+    monkeypatch.setattr(
+        _deployment, "installed", lambda: _deployment.locked(_deployment.OPERATOR)
+    )
     template = place.path / "task.json"
     template.write_text('{"environment_key": "default"}')
     argv = [str(place.archive), str(place.directory), f"--task-template={template}"]

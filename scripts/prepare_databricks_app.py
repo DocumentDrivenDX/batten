@@ -10,7 +10,7 @@ from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from app_install import declare_install
+from app_install import declare_install, write_operator_install
 from batten.contracts import ArtifactRef, Operation
 from batten.hosting.databricks._channels import profile_of
 from batten.hosting.databricks._deployment import (
@@ -444,7 +444,19 @@ def main() -> None:
         help="the App source directory, where requirements.txt is written and declared "
         "(default: the deployment folder's parent; ADR-024)",
     )
+    parser.add_argument(
+        "--operator-install",
+        type=Path,
+        metavar="FILE",
+        help="also write the operator's install file here, outside the App source: "
+        "Batten's own wheels and the databricks-operator lock (ADR-025)",
+    )
     args = parser.parse_args()
+    if args.operator_install is not None:
+        if args.operator_install.resolve().is_relative_to(
+            (args.app_source or args.directory.parent).resolve()
+        ):
+            parser.error("--operator-install must be outside the App source directory")
     chosen = None
     if args.data_binding is not None:
         value = parse_json(bounded(args.data_binding).decode())
@@ -468,6 +480,8 @@ def main() -> None:
             source=args.app_source,
         )
     )
+    if args.operator_install is not None:
+        write_operator_install(args.operator_install, args.wheels)
 
 
 if __name__ == "__main__":

@@ -35,7 +35,8 @@ def run(monkeypatch: pytest.MonkeyPatch, *flags: str) -> list[str]:
     ) -> Generator[tuple[Provider, None]]:
         yield Provider(calls), None
 
-    monkeypatch.setattr(entry, "admit", lambda bundle, deployment: admitted)
+    monkeypatch.setattr(entry, "admit", lambda bundle, deployment: None)
+    monkeypatch.setattr(entry, "admit_operator", lambda bundle, deployment: admitted)
     monkeypatch.setattr(data_commands, "stage", fake_stage)
     monkeypatch.setattr(
         data_commands, "provisioning_connection", lambda _binding: HostedConnection(DSN)

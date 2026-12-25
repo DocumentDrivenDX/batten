@@ -742,8 +742,7 @@ Lakebase deployment includes `databricks-sdk` (`pip install novirhyza-batten-loc
 - **Tables (`HostedTables`).** `tables-prepare` builds a migration and its matching table binding;
   [Install UMF tables](#install-umf-tables) and [Upgrade UMF tables](#upgrade-umf-tables) have the
   whole sequences.
-  Install the pinned `umf-migration-runtime` wheel in the
-  operator environment. Pass `--prepared-migration FILE --artifact-sha256 A --binding FILE
+  Run it in the [operator environment](#the-operator-environment). Pass `--prepared-migration FILE --artifact-sha256 A --binding FILE
   --binding-sha256 B --approve-digest D` to `tables-migrate BUNDLE DEPLOYMENT --login ROLE`.
   For initial installation, add `--install --config FILE --config-sha256 C`. The config
   contains `people` and `memberships`, and the runtime login already exists. For upgrades,
@@ -759,6 +758,32 @@ Lakebase deployment includes `databricks-sdk` (`pip install novirhyza-batten-loc
   shared by every database of a branch.
 - **No permission key.** Nothing here can be requested by an application; minting a credential
   is host plumbing and the endpoint is approved by pinning the host document.
+
+### The operator environment
+
+The App and the operator's commands check different locks ([ADR-025](../../02-design/adr/ADR-025-operator-commands-run-in-a-locked-operator-profile.md)).
+The App, an embedding application, `job` and `lakebase-probe` check `databricks-apps`.
+`tables-prepare`, `tables-migrate`, `stores-migrate`, `job-definitions`, `platform`,
+`receipts-prune`, `person-release` and `--provision` check `databricks-operator`: the App's set
+plus `umf-codegen`, `umf-weft` and the `umf-migration-runtime` release wheel, on Linux x86_64 or
+macOS arm64 with Python 3.11. Neither environment passes the other's check, and the application's
+own wheel is refused in the operator's.
+
+1. Give the preparation `--operator-install FILE`, a path outside the App source directory. It
+   writes the operator's install file beside the App's: Batten's own wheels from `--wheels` (or
+   PyPI) and the operator's lock.
+2. Download `umf_migration_runtime-0.10.24-py3-none-any.whl` from UMF's GitHub release
+   `umf-v0.10.24` into a folder of its own. The install file holds its hash.
+3. Install with pip, from the App source directory (the file names `./wheels/<file>`). uv records no
+   archive hash for a local wheel, so Batten's own would be refused.
+
+   ```sh
+   python3.11 -m venv "$OPERATOR"
+   cd "$APP_SOURCE" && "$OPERATOR/bin/pip" install --find-links RUNTIME_FOLDER -r FILE
+   ```
+
+4. Run every command as `"$OPERATOR/bin/python" -P -m batten.hosting.databricks COMMAND ...`. The
+   `batten-databricks` script puts its own folder on `sys.path`, which the check refuses.
 
 ### Install UMF tables
 
@@ -790,7 +815,7 @@ another machine than the install.
    }
    ```
 
-3. Build the two files, where the `authoring` extra of `novirhyza-batten-local` is installed. A file
+3. Build the two files in the [operator environment](#the-operator-environment). A file
    that exists is never replaced. The command prints `artifact-sha256`, `binding-sha256` and
    `approve-digest`, named after the options they go to.
 
@@ -811,7 +836,7 @@ another machine than the install.
    }
    ```
 
-6. Install, where the `umf-migration-runtime` wheel is installed, as the provisioning identity
+6. Install, in the operator environment, as the provisioning identity
    (`BATTEN_PROVISION_DATABASE_URL`, or on Lakebase `BATTEN_PROVISION_USER`). If the deployment has a
    stores binding, run `stores-migrate` first, or after this step with `--platform-extension`
    ([which order](#two-orders-on-lakebase)).
