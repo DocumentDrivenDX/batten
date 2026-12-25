@@ -18,6 +18,8 @@ from ._deployment import Deployment
 from ._stores import ledger_key
 
 Release = tuple[str, str]
+Sink = Callable[[dict[str, object]], None]
+PAGE = 500
 
 
 def parser() -> argparse.ArgumentParser:
@@ -138,7 +140,7 @@ async def find(ledger: Ledger, reference: str, *, grants: bool = False) -> Liste
     return found[0]
 
 
-async def approve(
+async def decide(
     ledger: Ledger,
     item: Listed,
     who: Approver,
@@ -171,21 +173,70 @@ def line(item: Listed, status: str, reason: str = "") -> dict[str, object]:
     return found | ({"reason": reason} if reason else {})
 
 
-async def settled(
+async def deciders(ledger: Ledger) -> dict[str, set[str]]:
+    found: dict[str, set[str]] = {}
+    after = 0
+    while True:
+        batch = await ledger.events(after, PAGE)
+        for event in batch:
+            if event.kind == "decided":
+                found.setdefault(event.subject, set()).add(event.actor)
+        if len(batch) < PAGE:
+            return found
+        after = batch[-1].seq
+
+
+async def settle(
     ledger: Ledger, item: Listed, who: Approver, note: str
 ) -> tuple[str, str]:
     try:
-        status = await approve(ledger, item, who, note=note)
+        status = await decide(ledger, item, who, note=note)
     except PermissionsError as error:
-        if error.code != "approval_conflict":
-            return "failed", error.code
-        now = [i for i in await ledger.listing() if i.request.id == item.request.id]
-        if now and now[0].status == "pending" and now[0].version == item.version:
+        if error.code == "approval_conflict" and who.subject in (
+            await deciders(ledger)
+        ).get(item.request.id, set()):
             return "left", "needs_second_approver"
         return "failed", error.code
     if status == "pending":
         return "left", "needs_second_approver"
     return status, ""
+
+
+def forecast(
+    ledger: Ledger, item: Listed, who: Approver, earlier: set[str]
+) -> tuple[str, str]:
+    r = item.request
+    if who.subject in r.authors or who.subject == r.requested_by:
+        return "failed", "approval_self"
+    needed = ledger.policy.rule(r.risk).approvers
+    if who.subject in earlier or len(earlier) + 1 < needed:
+        return "left", "needs_second_approver"
+    return "would_approve", ""
+
+
+def beyond_pending(
+    ours: Sequence[Listed], expected: set[str]
+) -> list[dict[str, object] | None]:
+    by_key: dict[str, list[Listed]] = {}
+    for item in ours:
+        by_key.setdefault(item.request.key, []).append(item)
+    found: list[dict[str, object] | None] = []
+    for key in sorted(expected):
+        states = {i.status for i in by_key.get(key, [])}
+        if not states:
+            found.append({"key": key, "status": "not_requested"})
+        elif "pending" in states:
+            continue
+        elif "approved" in states:
+            found.append(None)
+        else:
+            last = by_key[key][-1]
+            found.append(line(last, last.status, "ended"))
+    return found
+
+
+def ignore(found: dict[str, object]) -> None:
+    return None
 
 
 async def approve_release(
@@ -196,48 +247,71 @@ async def approve_release(
     *,
     note: str = "",
     dry_run: bool = False,
+    emit: Sink = ignore,
 ) -> list[dict[str, object]]:
+    done: list[dict[str, object]] = []
+
+    def out(found: dict[str, object]) -> None:
+        done.append(found)
+        emit(found)
+
     items = await ledger.listing()
     ours = [i for i in items if (i.request.application, i.request.revision) == release]
-    done: list[dict[str, object]] = []
+    others = sum(i.status == "pending" for i in items) - sum(
+        i.status == "pending" for i in ours
+    )
+    earlier = await deciders(ledger) if dry_run else {}
     stopped = False
-    for item in items:
-        if item.status != "pending":
+    for item in (i for i in ours if i.status == "pending"):
+        if item.request.key not in expected:
+            out(line(item, "left", "not_expected"))
             continue
-        if (item.request.application, item.request.revision) != release:
-            done.append(line(item, "left", "other_release"))
-        elif item.request.key not in expected:
-            done.append(line(item, "left", "not_expected"))
-        elif stopped:
-            done.append(line(item, "left", "not_attempted"))
-        elif dry_run:
-            done.append(line(item, "would_approve"))
-        else:
-            status, reason = await settled(ledger, item, who, note)
-            done.append(line(item, status, reason))
-            stopped = status == "failed"
-    keys = {i.request.key for i in ours}
-    done += [{"key": k, "status": "not_requested"} for k in sorted(expected - keys)]
-    mine = [d for d in done if d.get("reason") != "other_release" and "request" in d]
+        if stopped:
+            out(line(item, "left", "not_attempted"))
+            continue
+        try:
+            status, reason = (
+                forecast(ledger, item, who, earlier.get(item.request.id, set()))
+                if dry_run
+                else await settle(ledger, item, who, note)
+            )
+        except PermissionsError as error:
+            status, reason = "failed", error.code
+        out(line(item, status, reason))
+        stopped = status == "failed"
+    ended, already = 0, 0
+    for found in beyond_pending(ours, expected):
+        if found is None:
+            already += 1
+            continue
+        ended += found["status"] != "not_requested"
+        out(found)
+    lines = [d for d in done if "request" in d]
     counts = {
-        s: sum(d["status"] == s for d in mine)
+        s: sum(d["status"] == s for d in lines)
         for s in ("approved", "would_approve", "left", "failed")
     }
     application, revision = release
-    done.append({
+    out({
         "summary": True,
         "application": application,
         "revision": revision,
         "found": len(ours),
         "dry_run": dry_run,
         **counts,
-        "complete": bool(ours) and counts["left"] == counts["failed"] == 0,
+        "ended": ended,
+        "already_approved": already,
+        "other_pending": others,
+        "complete": bool(ours) and counts["left"] == counts["failed"] == ended == 0,
     })
     return done
 
 
 async def apply(
-    ledger: Ledger, args: argparse.Namespace, release: Release | None = None
+    ledger: Ledger,
+    args: argparse.Namespace,
+    release: Release | None = None,
+    emit: Sink = ignore,
 ) -> list[dict[str, object]]:
     if args.command != "approve-release":
         return await operate(ledger, args)
@@ -250,6 +324,7 @@ async def apply(
         operator(args.person),
         note=args.note,
         dry_run=args.dry_run,
+        emit=emit,
     )
 
 
@@ -262,7 +337,7 @@ async def operate(ledger: Ledger, args: argparse.Namespace) -> list[dict[str, ob
     if args.command in {"approve", "reject"}:
         item, who = await find(ledger, args.request), operator(args.person)
         outcome = "approve" if args.command == "approve" else "deny"
-        status = await approve(
+        status = await decide(
             ledger, item, who, outcome, expires=args.expires, note=args.note
         )
         return [{"request": item.request.id, "status": status}]
@@ -313,6 +388,10 @@ async def prune(
     return done
 
 
+def show(found: dict[str, object]) -> None:
+    print(json.dumps(found, sort_keys=True), flush=True)
+
+
 def exit_code(command: str, lines: Sequence[dict[str, object]]) -> int:
     if command == "check":
         return 0 if lines == [{"status": "matches"}] else 1
@@ -331,9 +410,11 @@ async def run(
     try:
         await source.prepare([COMPONENT])
         ledger = Ledger(PostgresEventStore(source, args.ledger, keys=keys), Policy())
-        lines = await apply(ledger, args, release)
-        for found in lines:
-            print(json.dumps(found, sort_keys=True))
+        streamed = args.command == "approve-release"
+        lines = await apply(ledger, args, release, show if streamed else ignore)
+        if not streamed:
+            for found in lines:
+                show(found)
         return exit_code(args.command, lines)
     finally:
         await source.aclose()

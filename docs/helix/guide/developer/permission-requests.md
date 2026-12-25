@@ -49,7 +49,7 @@ and `egress/public/<connection>` (external), `secrets/send/<purpose>@<host>`, `e
 
 - **No self-approval.** The requester and the listed authors cannot decide.
 - **Roles.** `operator` decides most; `owner:<key prefix>` decides data it owns; `credential`
-  needs two distinct approvers (`operator` and `secret-owner`).
+  needs two different approvers, each holding `operator` or `secret-owner` (two operators suffice).
 - **Exact and narrowing.** A decision covers the request's exact parameters and artifact digest.
   `conditions` can only reduce a request, and only where the host enforces them at use time:
   `columns` on a governed table and `methods` on an egress host; a condition on any other field
@@ -161,19 +161,34 @@ python -P -m batten.hosting.databricks permissions approve-release BUNDLE DEPLOY
 - **`--expect`** is the list of keys you agreed to, in the format `check --manifest` reads
   (`{"requests": [{"key": ...}]}`, with `<resource>` filled from `--resource`). Keys are exact. Only a
   pending request of this release whose key is listed is approved.
-- **One JSON line per pending request**, then a summary line: `approved`; `left` with the reason
-  `not_expected`, `needs_second_approver` (a credential, until a second person runs it),
-  `not_attempted` (after a failure) or `other_release` (another application or revision, never
-  touched); `failed` with the refusal's code. An expected key the release did not request is a
-  `not_requested` line.
-- **It stops at the first failed approval.** What was approved before it stays approved and is in
-  the output; the rest are `not_attempted`.
-- **Exit status** is 0 only when the release has requests and none of them is left pending or
-  failed. Nothing found, a request left or a failure exits 1; a refused command (bad arguments,
-  documents that do not admit) exits 2.
-- **`--dry-run`** prints `would_approve` where the run would approve and decides nothing. It does
-  not apply the ledger's rules, so a credential shows as `would_approve` and an author is not
-  refused until the real run.
+- **One JSON line per pending request of this release**, printed as it is decided:
+  - `approved`;
+  - `left`, with the reason `not_expected`, `needs_second_approver` or `not_attempted` (after a
+    failure). `needs_second_approver` means a credential whose ledger already holds an approval by
+    this `--as`, or one that needs another one: a second, different `--as` value must run it;
+  - `failed`, with the refusal's code.
+
+  An expected key whose request is denied, revoked, expired or withdrawn has a line with that status
+  and the reason `ended`. An expected key the release did not request has a `not_requested` line.
+  A summary line comes last. It counts the expected requests that were already approved and the
+  pending requests of other applications and revisions (`other_pending`). Those requests are not
+  listed and never touched.
+- **It stops at the first failed approval.** What was approved before it stays approved and has
+  already been printed; the rest are `not_attempted`. An error inside the run, such as a ledger
+  that stops answering, is a `failed` line followed by the summary.
+- **Exit status** is 0 only when the release has requests and none of them is left pending, failed
+  or ended. Exit 1 when nothing is found, or when a request is left, failed or ended. A refused
+  command exits 2: bad arguments, or documents that do not admit.
+- **`--dry-run`** decides nothing. Where the real run would refuse `--as` as the requester or an
+  author, it prints `failed` with `approval_self`. Where a credential would still need another
+  approver after this one, counted from the policy and the ledger's decisions, it prints `left` with
+  `needs_second_approver`. Everything else is `would_approve`. It does not check deny envelopes or
+  decisions made by others between the dry run and the real run, so a dry run that exits 0 does not
+  promise that the real run will.
+- **The database.** Admission checks the deployment's `BATTEN_POSTGRES_RESOURCE`, but the command
+  writes to the ledger at `BATTEN_DATABASE_URL`, and nothing ties the two together. Point
+  `BATTEN_DATABASE_URL` at the deployment's own database. On another ledger the command finds
+  nothing of the release, or approves requests that the App does not read.
 
 `--as` is taken as given, as for `approve`: nothing ties it to whoever runs the command, and the
 ledger refuses it only when it is the requester or one of the release's `authors`.
