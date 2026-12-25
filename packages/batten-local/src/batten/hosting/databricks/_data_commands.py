@@ -85,7 +85,7 @@ def probe_command(argv: list[str], admit: Admit) -> int:
         credentials = LakebaseCredentials(admitted.data.pin.endpoint)
         env = environment()
         authority = env.pop("BATTEN_LAKEBASE_CA_FILE", None)
-        system = _probe(connection_for(admitted.data, env, credentials=credentials))
+        default = _probe(connection_for(admitted.data, env, credentials=credentials))
         file = (
             "unset"
             if not authority
@@ -98,9 +98,9 @@ def probe_command(argv: list[str], admit: Admit) -> int:
             )
         )
         result = (
-            "ok-system" if system == "ok" else "ok-file" if file == "ok" else "failed"
+            "ok-default" if default == "ok" else "ok-file" if file == "ok" else "failed"
         )
-        print(json.dumps({"result": result, "system": system, "file": file}))
+        print(json.dumps({"result": result, "default": default, "file": file}))
         return 0 if result != "failed" else 1
     except (KeyError, OSError, ValueError) as error:
         print(f"lakebase-probe refused: {error}")

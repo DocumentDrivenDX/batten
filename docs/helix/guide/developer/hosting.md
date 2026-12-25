@@ -718,11 +718,10 @@ Lakebase deployment includes `databricks-sdk` (`pip install novirhyza-batten-loc
 - **Operator commands.** Every command that takes `BUNDLE DEPLOYMENT` checks the deployment document
   first. Set `BATTEN_ENVIRONMENT_SHA256` to its reviewed digest and `BATTEN_POSTGRES_RESOURCE` to the
   PostgreSQL resource it names, or the command is refused.
-- **TLS.** Only `sslmode=verify-full`, trusting the operating system store
-  (`sslrootcert=system`) or the CA file in `BATTEN_LAKEBASE_CA_FILE`. There is no downgrade.
-  In a job on ARM machines, as Databricks serverless now uses, `sslrootcert=system` does not find the
-  system's certificates and fails with `certificate verify failed`. Set
-  `SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt` for the database steps; verification stays on.
+- **TLS.** Only `sslmode=verify-full`, against the locked `certifi` bundle, or the CA file in
+  `BATTEN_LAKEBASE_CA_FILE` when the operator sets one; a deployment sets nothing to connect.
+  There is no downgrade: an unreadable bundle refuses the start, and a certificate that does not
+  verify stops it with `database_certificate_unverified`.
   Run `batten-databricks lakebase-probe BUNDLE DEPLOYMENT` to learn which verifies.
   The probe connects as the App does, so it also needs the App's variables: `PGHOST`, `PGDATABASE`,
   `PGUSER`, `ENDPOINT_NAME` and `DATABRICKS_CLIENT_ID`.

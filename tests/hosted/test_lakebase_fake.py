@@ -7,7 +7,11 @@ from typing import Any
 import psycopg
 import pytest
 from batten.lakebase import LakebaseEndpoint, LakebasePin
-from batten.umf_postgres.hosted import HostedConnection, lakebase_connection
+from batten.umf_postgres.hosted import (
+    HostedConnection,
+    connection_failure,
+    lakebase_connection,
+)
 from hosted_fixtures import lakebase_fake
 from lakebase_fake import APP, ENDPOINT, LakebaseFake
 
@@ -54,6 +58,22 @@ def test_an_untrusted_server_certificate_is_refused(
         )
         with pytest.raises(psycopg.OperationalError):
             bare.connect()
+
+
+def test_the_default_roots_refuse_a_private_ca_and_say_so(
+    lakebase_fake: LakebaseFake,
+) -> None:
+    with lakebase_fake.database() as name:
+        pin = LakebasePin(lakebase_fake.host, name, ENDPOINT)
+        endpoint = LakebaseEndpoint(
+            lakebase_fake.host, lakebase_fake.proxy.port, name, APP, pin.endpoint
+        )
+        hosted = lakebase_connection(endpoint, lakebase_fake.credentials())
+        with pytest.raises(psycopg.OperationalError) as refused:
+            hosted.connect()
+        assert connection_failure(refused.value).startswith(
+            "database_certificate_unverified: "
+        )
 
 
 def test_a_cleartext_connection_is_refused_by_the_server(
