@@ -132,6 +132,15 @@ It is one rule, but per-person installations need three changes for it to hold:
     `signed_person` only when shared), so a per-person installation still signs nothing.
   - The owner accepted this change on 2026-12-25 (section 10, answer 3), on condition that every
     application is told first. #319's text is amended to match before it merges.
+- **What the `Actor` carries after slice 1: unchanged.** Slice 1 changes what the entitlement
+  source's `person(actor)` returns, not the `Actor`. `Actor.subject` keeps the sign-in principal:
+  `user:<email>` on Databricks (`ForwardedPeople.identify`), the fixture login on the local host, and
+  for a person only an invitation admits, what their door signs them in as today. The permanent id is
+  not on the `Actor`; it is what `EntitlementSource.person(actor)` returns, which grant rows are matched
+  against (section 2), and what `call.person_id` carries. An `EntitlementSource`'s `groups` callable
+  receives the same `Actor` as today, so a role an application decides by principal, for example
+  `fold_principal(actor.subject)` equal to a configured address, keeps working unchanged. Only person
+  rows of the grant record change their key.
 - **The map of installed people carries the id.** On a per-person installation an application keeps
   its rule 6 access rows by matching grant subjects to native roles through the map it is given in
   `execution(tables, people)`. Today that map gives role to login.
@@ -398,8 +407,8 @@ who have never signed in are unmapped.
 
 | Slice | Content | Days |
 | --- | --- | --- |
-| 1 | The decision. The source's `person` becomes `PersonIdentity.permanent_id` on every host, with `entitled_as` and `LocalPeople.person` removed. Ids are named on per-person installations; the local host mints `local:` ids for every fixture person on either profile. The app runner's `LocalIdentities` gains `permanent_id` and id storage in its data directory, so its `call.person_id` is filled at all. The map of installed people carries the pair id and login, from the roster or `people_added` on Databricks; the public factory signature changes to that pair, a new public type in `public-api.json`; and the local host builds the execution at `open`, or mints the ids in its constructor, so the ids exist first. The start guard and the check at write of section 7. Test fixtures re-keyed, per-person and shared on both hosts. | 2.5 to 3 |
-| 2 | Lookup: `person_id` on CONTRACT-036's `UserIdentity` (local provider) and on the `people` capability's `Person`, which also reads `identity_pins`. It lands first, so an application that names people by email in its grants can look their ids up and rewrite those rows before slice 1 reaches it (section 9, the first application). | 0.5 to 1 |
+| 1 | The decision. The source's `person` becomes `PersonIdentity.permanent_id` on every host (the `Actor`, and what a `groups` callable receives, do not change), with `entitled_as` and `LocalPeople.person` removed. Ids are named on per-person installations; the local host mints `local:` ids for every fixture person on either profile. The app runner's `LocalIdentities` gains `permanent_id` and id storage in its data directory, so its `call.person_id` is filled at all. The map of installed people carries the pair id and login, from the roster or `people_added` on Databricks; the public factory signature changes to that pair, a new public type in `public-api.json`; and the local host builds the execution at `open`, or mints the ids in its constructor, so the ids exist first. The start guard and the check at write of section 7. Test fixtures re-keyed, per-person and shared on both hosts. | 2.5 to 3 |
+| 2 | Lookup: `person_id` on CONTRACT-036's `UserIdentity` (local provider) and on the `people` capability's `Person`, which also reads `identity_pins`. An application whose person rows name people by email can use it to rewrite them to ids before it takes slice 1; one that decides such a role by principal instead needs no id (section 9). | 0.5 to 1 |
 | 3 | The grant record's person rows, allow and deny, moved in `person-link`'s transaction, with the counts in its audit row (section 5), with SD-039's slice that builds the link | 0.5 |
 | 4 | The re-key command (section 7), only if a lasting installation exists when slice 1 lands | 0.5 |
 | 5 | Records, reference, guide and changelog (below) | 0.5 |
@@ -464,16 +473,20 @@ answered:
     fixture login. Planned writers are an import, account setup and invitations.
   - `joined` is planned for invitations on the container host, not built. It has no `linked`.
   - It writes no deny rows and plans none: revoking removes rows.
+  - **For any application:** a person row of the grant record that names someone by principal, such
+    as `user:<email>`, matches nobody once slice 1 lands, and what it allowed is refused. That fails
+    closed, but where the row is an owner's it locks the owner out. Before taking slice 1 the
+    application either rewrites such rows to ids, from the roster or the people lookup of slice 2
+    (which names anyone who has signed in), or stops deciding that role by a person row and decides it
+    by principal in its `groups` callable, which slice 1 leaves unchanged (section 3).
   - It runs two releases, as its reader read it at its main. The authoring release names its owner and
-    its reviewers by `user:<email>` and builds its own Entitlements from them. When slice 1 makes the
-    default source's person the permanent id, that owner row matches nobody, and the owner loses
-    administer on that release. That fails closed, but it locks the owner out.
-  - So the owner's and reviewers' rows must name their ids before slice 1 reaches that release. The
-    id comes from the roster, or from the people lookup of slice 2, which reads `identity_pins` and so
-    names anyone who has signed in. Slice 2 lands before slice 1 for this reason; the application
-    rewrites those rows from email to id with the lookup, and only then takes the release of batten
-    that carries slice 1. Someone it cannot look up (never signed in, not on the roster) is put on the
-    roster first.
+    its reviewers by `user:<email>`. Its reviewers are already a roster role decided by principal, and
+    it is moving its owner to the same: a roster role held by whoever's principal, folded with
+    `batten.permissions.fold_principal`, equals a configured address. So it needs no id for its owner
+    and no ordering of batten's slices. Its own ordering is that none of its pins takes slice 1 until
+    that change has merged.
+  - Its tracker returns a respondent's own row key, never a person id, so it shows no staff id to an
+    outside person (section 6).
   - Assigning other staff members by email, planned for later account setup, needs the same: the
     person on the roster or already signed in, until a Databricks directory provider exists. Which to
     rely on is that application's owner's decision, not batten's.
