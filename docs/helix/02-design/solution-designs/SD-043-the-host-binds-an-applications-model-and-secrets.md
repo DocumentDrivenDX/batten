@@ -28,12 +28,13 @@ ddx:
 
 # SD-043: The Databricks host binds an application's model and secrets from the approved documents
 
-**Status**: Proposed. Nothing is built. This record changes no code and no other record.
+**Status**: Accepted (owner, 2026-12-25). Building starts with slice 1 (section 11). This record
+changes no code; the other records change as section 10 says.
 
 The decisions in section 4 were taken by the coordinator of this work from the owner's stated
 rules: one code path, execution belongs to the host, and an application conforms to the host and
-adds nothing beside it. They are not the owner's own answers. Each decision lists what was not
-chosen and why, so that the owner can overrule any one of them.
+adds nothing beside it. The owner accepted them as they stand. Each decision lists what was not
+chosen and why.
 
 ## 1. The question
 
@@ -64,7 +65,7 @@ in the documents the operator approves?
 
 ## 2. What batten does today
 
-The facts below were read in the code at `main` (`b67cfe60`). `databricks/` means
+The facts below were read in the code at `main` (`b67cfe60`), and checked again at `f7f2ad86`. `databricks/` means
 `packages/batten-local/src/batten/hosting/databricks/`. Tether means the version that batten pins
 (0.4.2).
 
@@ -168,7 +169,9 @@ runs `_job_command.py:job_command` in this order:
   `os.environ`.
 - **Batten's own secrets in the operator's tools.** The approval App (`approval.py`) and the
   `permissions` command (`_permissions_cli.py`) read `BATTEN_LEDGER_KEY` from the environment.
-  Neither of them loads the deployment documents. Provisioning takes the identity key by
+  The approval App loads no deployment documents. The `permissions` command loads them only for
+  `approve-release`, and only for the release's id and digest; it still reads the ledger key and
+  `BATTEN_DATABASE_URL` from the environment. Provisioning takes the identity key by
   `--identity-key-file` or `--identity-key-secret` (`_data_commands.py`).
 - **The local host.** It already binds secrets from a typed operator profile
   (`hosting/local/_profile.py:_secrets`): `{purposes: {purpose: key}, directory | databricks_scope}`.
@@ -181,20 +184,23 @@ runs `_job_command.py:job_command` in this order:
 
 - `DatabricksBindings.authors` and `.policy` come from the code that builds the bindings. Neither
   value is in an approved document.
-- **The environment's author list is used only when no bindings are passed at all** and the
-  deployment has no hooks (`_capabilities.py:effective_bindings`). In every other case the given
-  bindings are returned unchanged.
-  - An application that passes bindings without `authors` therefore submits every request with
-    `authors=()`.
-  - Its `BATTEN_MANIFEST_AUTHORS` line, in the App's configuration or a job's task parameters, is
-    read and then dropped.
-  - **The stop on an author approving their own release is off today, for that revision's whole
-    life, for every application that passes bindings and sets no authors.**
-- A small fix of its own is in progress: it honours the variable when an application's bindings
-  set no authors. Its result is not assumed here. Decision 10 then replaces the variable with the
-  document.
-- **Authors stop self-approval.** The ledger refuses an approver who is an author or the requester
-  (`permissions/_ledger.py:_authorize`).
+- **The environment's author list.** `BATTEN_MANIFEST_AUTHORS` is read at start in the App, the
+  job and the standalone App (`_environment.py:authors_from_environment`), and
+  `_capabilities.py:effective_bindings` applies it:
+  - with no bindings, it is the authors when the deployment composes permissions and has no hooks;
+  - with bindings that set no authors, it fills them;
+  - with bindings that set authors too, the two lists must name the same principals, compared
+    without letter case, or the start is refused;
+  - each entry must be a principal, `user:<address>` (`permissions/_principal.py:principal_problem`),
+    or the start is refused.
+- **The stop on an author approving their own release is still off,** for that revision's whole
+  life, when neither the bindings nor the variable name authors. Neither value is in an approved
+  document, and nothing requires either.
+- At start the host warns when the configured authors differ from those recorded for the revision,
+  because only a new revision takes new authors (`_capabilities.py`, after the submit).
+- Decision 10 replaces the variable and the field with the document.
+- **Authors stop self-approval.** The ledger refuses an approver who is an author or the requester,
+  compared without letter case (`permissions/_ledger.py:_authorize`, `fold_principal`).
 - **The first submit of a revision fixes its authors for good.** Request ids leave the authors out,
   and only new ids are recorded. A wrong or empty list on the first start of a revision removes
   the stop for that revision's whole life.
@@ -387,7 +393,7 @@ still check:
 It cannot serve a request or run a job.
 
 **One writer of documents.** Preparation is a repository script today,
-`scripts/prepare_databricks_app.py` (488 lines), with its helpers `scripts/app_install.py` and
+`scripts/prepare_databricks_app.py` (495 lines), with its helpers `scripts/app_install.py` and
 `scripts/prepare_postgres_install.py`, built on batten's private `_deployment`, `_relational`,
 `_stores_binding` and `_channels` modules. An application cannot call it from an installed batten.
 - Its core (reading the inputs, building the bindings, writing the documents, the install file and
@@ -567,7 +573,8 @@ credential, which reads the scope and so cannot come from it.
 - On the container host it is read as a variable or a file (SD-038).
 - In a job it is the compute's ambient identity.
 
-**Readers that remain.** These are the operator's tools, which load no deployment documents:
+**Readers that remain.** These are the operator's tools, which do not take batten's keys from the
+deployment documents (`approve-release` loads them only for the release's id and digest):
 - the approval App;
 - the `permissions` command;
 - provisioning's identity key options.
@@ -585,8 +592,8 @@ the approval command and not part of this record.
 - **An environment or `NAME_FILE` reader beside the binding** (draft PR 315). Serverless jobs have
   no environment, so only a bound source works for both host processes. A second reader is a second
   path.
-- **Moving the operator's tools now.** They do not load the documents. Tying them to the deployment
-  is its own piece of work.
+- **Moving the operator's tools now.** They do not take batten's keys from the documents. Tying them
+  to the deployment is its own piece of work.
 
 ### Decision 6. The alias's identity is derived
 
@@ -706,15 +713,15 @@ This is a slice of its own, and the first (slice 1).
   - The empty form exists so that one person can rehearse a deployment, visibly. A standing
     deployment names its authors.
 - **The authors' form.** They are written in the same principal form that the approver gives with
-  `--as`, for example `user:<email>`. Today the two are compared as exact strings
-  (`permissions/_ledger.py:_authorize`). The form itself is settled with the question of the
-  approver's identity, which is open before the owner and separate from this record.
+  `--as`, for example `user:<email>`. Batten already checks that form at start and at `--as`
+  (`principal_problem`), and compares the two without letter case (`fold_principal`). Whether the
+  approver's identity is authenticated is open before the owner and separate from this record.
 - **`BATTEN_MANIFEST_AUTHORS` is refused** at start in the App and the job once the slice lands,
   as decision 5 refuses the secret names, so the old route cannot linger. It also leaves the job
   settings names (`NAMES`). It is read nowhere else today: not by the local host and not by an
   operator command. After the slice it is gone everywhere.
-- **The fix in progress** honours the variable when an application's bindings set no authors, and
-  refuses two different lists given together. The slice removes both together with the `authors`
+- **Main today** honours the variable when an application's bindings set no authors, and refuses
+  two different lists given together (section 2.4). The slice removes both together with the `authors`
   field. With the field gone, there is nothing left to differ.
 - **Policy.** It is batten's default `Policy()` on a deployed host. The factory field goes.
 
@@ -844,8 +851,8 @@ does not change. In an App this is about fifteen lines.
 - An application that moves its pin between slices takes each landed slice's changes at that move:
   slice 1's at the move that includes slice 1, slice 2's at the move that includes slice 2, and so
   on.
-- An application may instead wait and move once, after the last slice it needs. Until then the fix
-  in progress keeps the author rule on for it.
+- An application may instead wait and move once, after the last slice it needs. Until then the
+  variable keeps the author rule on for it, as main honours it today (section 2.4).
 - The order of slices does not change for either.
 
 ### An application with a settings file of its own
@@ -931,7 +938,7 @@ release builder's binding inputs, its App's build split, and its tests.
 
 These are requests to each owner. This record edits none of them.
 
-**SD-038 and draft 315 are amended by their owners after this record is accepted, not before.**
+**SD-038 and draft 315 are amended by their owners now that this record is accepted (2026-12-25).**
 
 | Pull request | Bearing | Request |
 |---|---|---|
@@ -1074,7 +1081,9 @@ Each change is made in the pull request of its slice, with these sentences or cl
 
 Sizes are rough, including tests.
 
-1. **Authors and policy.** First: it restores a control that is silently off today (section 2.4).
+1. **Authors and policy.** First: it puts the authors in an approved document and makes them
+   required, where today the stop is off whenever neither the bindings nor the variable name them
+   (section 2.4).
    It is independent of the other slices and of PR 317. It is not independent of draft 315: this
    slice makes private the constructor that 315 changes (315 adds `platform=` to it, and its
    `from_environment` requires the launcher). Whichever of the two lands second rebases onto the
@@ -1082,8 +1091,8 @@ Sizes are rough, including tests.
    - `authors` in the environment document, required; `--authors` or the explicit `--no-authors`,
      printed at preparation.
    - `BATTEN_MANIFEST_AUTHORS` leaves `NAMES` and is refused at start in the App and the job.
-   - `authors` and `policy` removed from `DatabricksBindings`, with the fix in progress's
-     fall-back and its refusal of two different lists.
+   - `authors` and `policy` removed from `DatabricksBindings`, with main's fall-back to the
+     variable and its refusal of two different lists (`_capabilities.py:effective_bindings`).
    - The variable also leaves `scripts/boundary_checks.py` and `scripts/workspace_host_build.py`.
      The runtime reads are exactly the three entries: the embedded App, the job and the standalone
      App.
@@ -1118,8 +1127,8 @@ Sizes are rough, including tests.
    - batten's own tests moved, about 300.
 
    It may land as two pull requests in order: first the moved preparation and the test support,
-   then authors, policy and the private constructor. It replaces the variable that the fix in
-   progress honours.
+   then authors, policy and the private constructor. It replaces the variable that main honours
+   today.
 
    *An application can then delete:* the authors line of its App configuration and its job
    parameters.
@@ -1149,9 +1158,8 @@ Sizes are rough, including tests.
    - The bound-scope part of `batten.testing.FakeWorkspace`, about 100 lines of the total.
    - `DatabricksBindings.secrets` removed.
 
-   If SD-038 is not accepted, the slice lands on `main` without the `directory:` form and without
-   the platform field. The scope source is then the only one, and the `directory:` form comes with
-   the container platform, whenever that is decided.
+   SD-038 was accepted on 2026-12-25, so the `directory:` form is part of this slice, on top of
+   PR 315's platform field.
 
    About 650 lines.
 
@@ -1174,13 +1182,13 @@ Sizes are rough, including tests.
 
 After slice 3: the workspace run of section 9.
 
-## 12. What the owner may want to look at first
+## 12. The decisions the owner accepted
 
-These are decisions of the record, each one open to the owner's overrule:
+The owner accepted these with the rest of the record on 2026-12-25:
 
 1. **Authors come from the environment document, and that slice goes first,** because the stop on
-   an author approving their own release is silently off today for applications that pass bindings
-   (decision 10, section 2.4).
+   an author approving their own release is off today whenever neither the bindings nor the
+   variable name authors (decision 10, section 2.4).
 2. **One reader for batten's keys in the App and the job:** the bound source, with the environment
    names refused there, and SD-038 and draft 315 amended to match. The operator's tools keep their
    reads until they are tied to the deployment (decision 5).
