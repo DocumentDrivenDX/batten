@@ -148,3 +148,11 @@ def test_table_commands_check_the_profile_they_are_given() -> None:
         "--binding=b",
     ])
     assert seen == ["apps", "operator", "operator"]
+
+
+def test_the_table_commands_need_an_operator_profile_named() -> None:
+    def admit(_bundle: Path, _deployment_folder: Path) -> _deployment.Deployment:
+        raise ValueError("stop")
+
+    with pytest.raises(TypeError):
+        data_commands(admit)  # ty: ignore[missing-argument]  # the omission under test
