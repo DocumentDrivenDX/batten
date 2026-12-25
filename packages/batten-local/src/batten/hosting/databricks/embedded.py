@@ -9,6 +9,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
+from batten.asgi import OptionsAnswer
 from batten.capabilities import InvocationContext
 from batten.contracts import Actor, OperationCall, OperationOutcome
 from batten.postgres.audit import PostgresAudit
@@ -127,7 +128,8 @@ class EmbeddedHost:
             identity_key,
         )
         self._liveness, self._keepalive = liveness, realtime_keepalive
-        self._gated = self._draining = False
+        self._front: OptionsAnswer | None = None
+        self._gated = self._fronted = self._draining = False
         self._started: Running | None = None
         self._router: Router | None = None
 
@@ -175,6 +177,14 @@ class EmbeddedHost:
         )
         return _Front(app, self, gate)
 
+    def front(self, app: ASGIApp) -> ASGIApp:
+        self._front = OptionsAnswer(
+            app,
+            log=lambda: None if self._started is None else self._started.log,
+            on_start=lambda: setattr(self, "_fronted", True),
+        )
+        return self._front
+
     def alive(self, scope: Scope) -> bool:
         return scope["path"] == self._liveness and scope["method"] in {"GET", "HEAD"}
 
@@ -186,6 +196,11 @@ class EmbeddedHost:
     async def open(self) -> AsyncGenerator[EmbeddedHost, None]:
         if not self._gated:
             raise RuntimeError("the request gate is not installed on the application")
+        if not self._fronted:
+            raise RuntimeError(
+                "the application is not served through the host's front layer: "
+                "serve batten.front(app), or call batten.serve(app)"
+            )
         if self._started is not None:
             raise RuntimeError("the embedded host is already open")
         async with self._serving.running(lambda _log: None) as started:
@@ -194,6 +209,8 @@ class EmbeddedHost:
                 yield self
             finally:
                 self._draining = True
+                if self._front is not None:
+                    await self._front.drain()
         self._started, self._router, self._draining = None, None, False
 
     def _routes(self, started: Running) -> Router:
@@ -320,12 +337,14 @@ class EmbeddedHost:
 
     async def drain(self) -> None:
         self._draining = True
+        if self._front is not None:
+            await self._front.drain()
         if self._started is not None:
             await self._started.drain()
 
     def serve(self, app: ASGIApp) -> None:
         port = int(os.environ["DATABRICKS_APP_PORT"])
-        serve(app, port, self.drain)
+        serve(self.front(app), port, self.drain)
 
 
 async def _tables(started: Running, reachable: bool) -> str:

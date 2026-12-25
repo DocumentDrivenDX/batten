@@ -200,6 +200,7 @@
     "LocalIdentities",
     "LocalSessions",
     "OperationIngress",
+    "OptionsAnswer",
     "TransferLimits",
     "TransferStores",
     "TransferTicket",
