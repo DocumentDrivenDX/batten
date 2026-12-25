@@ -466,19 +466,31 @@ Two more pieces of the identity component are SD-039's, and their grants are set
 
 - **The verified email of each admission.** `invitation_admissions` gains `email`, the verified email of the
   person who joined. The outside role inserts it with the admission and may not update it; no role may
-  update it. Both roles may read it. It is part of item 3 of 4.1. A known verified email arriving under a new
+  update it. Both roles may read it. `invitation_admissions` also gains `login`, filled from `session_user`,
+  and its `joined_at` is filled with the database's `clock_timestamp()` and may not be inserted, so that
+  every admission row says which login wrote it and when. It is part of item 3 of 4.1. A known verified email arriving under a new
   sign-in identity is merged into the earlier person by a link row (SD-039 3.10, the owner's decision of
   2026-12-25). Nothing in this record depends on a refusal there.
 - **Person links.** `identity_links (application, issuer, subject, email, person_id, linked_at,
   linked_by, login)` binds a sign-in pair to a permanent id, one row per pair (the pair is the key). The
   outside role may select from it, to find a person by a bound pair, and insert into it, for the merge at a
   first sign-in (SD-039 3.10), which writes one row in one transaction under the join lock. Its insert
-  policy admits only a `person_id` with the `invited:` prefix, and `login` is filled from `session_user` as
-  in `audit_events`; it may not update or delete. The operator's `person-link` command, in the operator
-  profile, inserts rows and rebinds pairs (updates `person_id`) at a link. Nobody deletes a link. The staff
-  role has no grant on it. Inserting a link gives a taken-over container host nothing it did not already
-  have: it can already bind a pair it chooses to any `invited:` id through an admission row, which is found
-  by its pair (items 1 and 2 of 4.1).
+  policy admits only a `person_id` with the `invited:` prefix; `login` is filled from `session_user` as in
+  `audit_events`, and `linked_at` with the database's `clock_timestamp()`, neither insertable. It may not
+  update or delete. The operator's `person-link` command, in the operator profile, inserts rows and rebinds
+  pairs (updates `person_id`) at a link. Nobody deletes a link. The staff role has no grant on it. While it
+  is taken over, inserting a link gives a container host nothing it did not already have: it can already
+  bind a pair it chooses to any `invited:` id through an admission row, which is found by its pair (items 1
+  and 2 of 4.1). What it adds is what outlasts the compromise: a link cannot be ended, only rebound, and an
+  address planted in a link or an admission can draw a later invitee into the attacker's id (item 11 of 4.1).
+- **One binding per pair.** A pair is bound once, to one person (SD-039 3.10), and the database keeps that
+  true for the outside role: a trigger refuses its insert of a link whose pair has a live admission (no
+  `removed_at`) under a different `person_id`, and its insert of an admission whose pair has a link to a
+  different `person_id`. Rows written before that rule, or by the operator, can still disagree, so the door
+  has one rule as well: when a pair's link and its live admissions name different ids, the sign-in is
+  refused (`pair_conflict`), with the audit naming the link row and each admission row, and nothing is
+  merged, moved or written. The operator resolves it with `person-link`. SD-039 at `ea281e2a` states no
+  other rule. The owner may choose another at review.
 
 **Secrets each host holds.** SD-038 3.6 points to this table.
 
@@ -581,6 +593,7 @@ design above, each item is marked **reading**, **forging** or **denying service*
 | 8 | See who is connected, and as which subject (`application_name` in `pg_stat_activity`), without the query text. It also sees every login name, the staff host's included, in `pg_stat_activity`, `pg_roles` and `pg_auth_members`; a login name gives nothing without its credential | reading |
 | 9 | Use the shared database's compute and connections until staff calls slow down or fail | denying service |
 | 10 | Start `joined` as often as it likes, with admission ids only; the job is idempotent but costs compute | denying service |
+| 11 | Leave forgeries that outlast the compromise. A link it writes keeps sending its pair to the chosen `invited:` id on a rebuilt host, because a link cannot be ended, only rebound by the operator. And through the automatic merge (SD-039 3.10), an address it writes into a link or an admission row bound to an id it controls claims that address in advance: a person later invited at it, who signs in for the first time with that verified email, is merged into the attacker's id, and each sees what the other does under it. If the real person already holds the address, the merge is refused (`merge_ambiguous`) instead. It is bounded as item 2 is: only `invited:` ids, only rows the outside role may insert, never a staff id; the operator's recovery below finds the rows | forging (persists after the compromise) |
 
 **Closed by the design, and how.**
 
@@ -601,7 +614,8 @@ design above, each item is marked **reading**, **forging** or **denying service*
 - **Reading staff-only realtime channels, writing to them, deleting events, keeping events past 30
   seconds:** the channel policy, no `DELETE`, the database's time, and purge on poll (3.7).
 - **Messaging, vector, model, services and platform:** refused for a person-only deployment.
-- **Rebinding or deleting a person link:** the outside role may only insert a link for an `invited:` id, marked with its login (3.9); only the operator's command rebinds, and nobody deletes.
+- **Rebinding or deleting a person link:** the outside role may only insert a link for an `invited:` id, marked with its login and the database's time (3.9); only the operator's command rebinds, and nobody deletes.
+- **Binding one pair to two ids:** the trigger and the door rule of 3.9.
 - **Agent and graph stores:** never granted.
 - **Host material:** one per host.
 - **Secret scopes, other jobs, `CAN_MANAGE`, volumes and the model:** 3.9.
@@ -609,17 +623,30 @@ design above, each item is marked **reading**, **forging** or **denying service*
 - **Outside people's sessions:** they are SD-039's, and add nothing beyond item 1.
 
 **What a leak of the container host's service principal secret gives**, without the host's process: it can
-mint the database credential, so items 2 to 9 of this table, and run `joined`, item 10. Item 1 also needs
-the `outside` identity key. SD-038's owner question cites these rows.
+mint the database credential, so items 2 to 9 and 11 of this table, and run `joined`, item 10. Item 1 also
+needs the `outside` identity key. SD-038's owner question cites these rows.
+
+**Recovery after a compromise of the container host,** once the host is rebuilt with a new key, login
+credential and host material. The window runs from the earliest time the compromise could have begun to the
+rebuild. The operator lists every `identity_links` row whose `login` is the container host's login and whose
+`linked_at` falls in the window, and every `invitation_admissions` row with that login and a `joined_at` in
+the window; both columns are filled by the database, so the host could not have set them. Each link is
+checked against the `identity:merged` audit rows and the issuer's own records. A link that cannot be
+confirmed is rebound with `person-link` to the id its pair's own confirmed admissions name, and a pair with
+none is rebound to a new id the operator ends with `person-end`, so it signs in as nobody with any access. An
+admission that cannot be confirmed is ended with `removed_at`. What recovery does not remove is the address
+in those rows: the merge still finds a planted address on an ended or rebound row. The cheap close is an
+operator-only mark on links and admissions that the merge ignores; it is a change to SD-039's merge rule,
+not made here.
 
 Settings, transfers and notifications are not listed for the outside subset in the first release. If a
 later subset lists one, its rows come back into this table first.
 
 Items 3, 5 and 8 could be removed by row rules on the stores by host: invitations, admissions and the ledger
 limited to each host's own rows, and the database's statistics hidden. That is about 3 to 4 days (section
-10). Items 1, 2, 6, 7, 9 and 10 stay with any split:
+10). Items 1, 2, 6, 7, 9, 10 and 11 stay with any split:
 
-- items 1 and 2 are the container host's job;
+- items 1 and 2 are the container host's job, and item 11 follows from item 2 and the automatic merge;
 - item 6 is what a channel shared by both hosts is for;
 - items 7, 9 and 10 need limits per login on the database.
 
@@ -867,6 +894,9 @@ Also tested:
 - a roster on the container host refuses the start;
 - audit frames name the signer, and audit rows the login that wrote them;
 - the outside login cannot insert a first admission for a `workspace-user:` subject;
+- the outside login cannot insert a link for a pair whose live admission names another id, nor an admission
+  for a pair linked to another id; a pair whose link and admission disagree is refused `pair_conflict`;
+- `login`, `linked_at` and `joined_at` on links and admissions cannot be set by the outside login;
 - each start refusal of 3.3's login check, one case each: a login that cannot log in, one that reaches a
   privileged role, one that reaches a key reader or the signer table, one with an extra membership, and one
   holding `personRole` with INHERIT;
