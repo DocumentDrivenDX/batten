@@ -55,8 +55,6 @@ def refusal(fake: LakebaseFake, name: str, host: str, root: str | None) -> str:
 def test_a_certificate_that_does_not_verify_or_name_the_host_is_refused_and_named(
     lakebase_fake: LakebaseFake,
 ) -> None:
-    """The default roots do not hold the fake's private CA; with that CA, the certificate
-    names `localhost` and not `127.0.0.1`. Neither refusal repeats a host name."""
     fake = lakebase_fake
     with fake.database() as name:
         unverified = refusal(fake, name, fake.host, None)

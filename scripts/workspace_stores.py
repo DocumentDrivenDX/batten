@@ -11,10 +11,10 @@ it made, including after a failure. Nothing it produces is committed.
                                                          # job inside the workspace (needed when
                                                          # Lakebase is private-linked)
 
-Covered: P1 (roles and grants as the provisioning identity), P2 (verify-full with the system
-roots), P3 (a per-connection credential that outlives one token), P4 (first call after the
-instance is stopped and started), P5 (which vector extension and schema), P7 (no prepared
-statements). P6, P8 and P9 need a deployable probe app and are not covered by this script."""
+Covered: P1 (roles and grants as the provisioning identity), P2 (verify-full against Batten's
+default roots, the certifi bundle), P3 (a per-connection credential that outlives one token), P4
+(first call after the instance is stopped and started), P5 (which vector extension and schema),
+P7 (no prepared statements). P6, P8 and P9 need a deployable probe app and are not covered by this script."""
 
 from __future__ import annotations
 
@@ -266,6 +266,7 @@ def job_run(profile: str, names: Names, *pytest_args: str) -> int:
                         "novirhiza-tether[postgres]==0.4.2",
                         "novirhiza-tether-web-api==0.4.2",
                         "databricks-sdk>=0.81.0",
+                        "certifi",
                         "umf-access>=0.10.24,<0.11",
                         "umf-codegen>=0.10.24,<0.11",
                         "umf-weft>=0.4.57,<0.5",

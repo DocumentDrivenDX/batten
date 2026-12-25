@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import shutil
 import subprocess
 import time
 import zipfile
+from dataclasses import dataclass
 from pathlib import Path
 
 from host_locks import OWN
@@ -34,20 +36,109 @@ STORES = {
 
 
 def restamp(wheel: Path, stamp: str) -> Path:
-    """The same wheel under a new version. An App keeps its virtual environment between
-    deployments and pip does not reinstall a local wheel of the version already installed."""
+    """The same wheel under a new version, with a `RECORD` that matches it. An App keeps its
+    virtual environment between deployments and pip does not reinstall a local wheel of the
+    version already installed."""
     target = wheel.with_name(wheel.name.replace(LOCAL_VERSION, stamp))
-    with (
-        zipfile.ZipFile(wheel) as old,
-        zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as new,
-    ):
+    files: dict[str, bytes] = {}
+    with zipfile.ZipFile(wheel) as old:
         for item in old.infolist():
             data = old.read(item)
             if ".dist-info/" in item.filename:
                 data = data.replace(LOCAL_VERSION.encode(), stamp.encode())
-            new.writestr(item.filename.replace(LOCAL_VERSION, stamp), data)
+            files[item.filename.replace(LOCAL_VERSION, stamp)] = data
+    record = next(name for name in files if name.endswith(".dist-info/RECORD"))
+    lines = [
+        f"{name},sha256={digest(data)},{len(data)}"
+        for name, data in files.items()
+        if name != record
+    ]
+    files[record] = ("\n".join([*lines, f"{record},,"]) + "\n").encode()
+    with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as new:
+        for name, data in files.items():
+            new.writestr(name, data)
     wheel.unlink()
     return target
+
+
+def digest(data: bytes) -> str:
+    return base64.urlsafe_b64encode(hashlib.sha256(data).digest()).decode().rstrip("=")
+
+
+NOTE_ID = {"module": "notes", "element": "note_id"}
+PHYSICAL = {
+    "umf": "0.10.0",
+    "id": "example.notes",
+    "title": "Fabricated notes",
+    "vocabularies": {"umf.tables": {"version": "0.1.0"}},
+    "modules": [
+        {
+            "id": "notes",
+            "namespace": "example.notes",
+            "elements": [
+                {
+                    "id": "note_id",
+                    "name": "note_id",
+                    "kind": "field",
+                    "scalarType": "string",
+                    "cardinality": "one",
+                    "nullability": "required",
+                    "extensions": {},
+                },
+                {
+                    "id": "note",
+                    "name": "note",
+                    "kind": "record",
+                    "members": [NOTE_ID],
+                    "keys": [
+                        {
+                            "id": "primary",
+                            "name": "primary",
+                            "primary": True,
+                            "fields": [NOTE_ID],
+                        }
+                    ],
+                    "extensions": {},
+                },
+            ],
+            "extensions": {
+                "umf.tables": {
+                    "profile": "postgresql18/0.1",
+                    "tables": [
+                        {
+                            "id": "notes",
+                            "record": {"module": "notes", "element": "note"},
+                            "name": "notes",
+                            "columns": [
+                                {
+                                    "field": NOTE_ID,
+                                    "name": "id",
+                                    "nativeType": {"kind": "text"},
+                                }
+                            ],
+                            "indexes": [],
+                            "checks": [],
+                            "foreignKeys": [],
+                            "policy": {
+                                "mode": "native-rls",
+                                "person": {
+                                    c: {"kind": "allow" if c == "select" else "deny"}
+                                    for c in ("select", "insert", "update", "delete")
+                                },
+                                "batch": {
+                                    c: {"kind": "deny"}
+                                    for c in ("select", "insert", "update", "delete")
+                                },
+                            },
+                        }
+                    ],
+                    "seedSets": [],
+                    "commands": [],
+                }
+            },
+        }
+    ],
+}
 
 
 def release(folder: Path) -> Path:
@@ -82,6 +173,7 @@ def release(folder: Path) -> Path:
         "format": "umf.app.local-postgres/1",
         "sourceSha256": pin("example.app", source)["sha256"],
         "operations": ["read", "write"],
+        "physical": PHYSICAL,
     }).encode()
     manifest = json.dumps({
         "format": "batten.bundle/2",
@@ -129,25 +221,42 @@ def build_wheels(root: Path) -> tuple[Path, str]:
 
 def pinned_release(profile: str, names: HostNames, folder: Path, resource: str) -> str:
     """Prepare the deployment documents for the fabricated release; returns the environment digest."""
-    from batten.hosting.databricks._relational import data_binding
-    from prepare_databricks_app import prepare
-
     email, scim, workspace_id = workspace(profile)
     endpoint = json.loads(
         databricks(profile, "postgres", "get-endpoint", names.endpoint)
     )
+    person = Person(email, f"{scim}@{workspace_id}")
+    return prepared_release(
+        folder, person, names.endpoint, endpoint["status"]["hosts"]["host"], resource
+    )
+
+
+@dataclass(frozen=True)
+class Person:
+    email: str
+    subject: str
+
+
+def prepared_release(
+    folder: Path, person: Person, endpoint: str, host: str, resource: str
+) -> str:
+    """The fabricated release prepared against Batten's wheels in `folder / "wheels"`, with
+    nothing read from a workspace."""
+    from batten.hosting.databricks._relational import data_binding
+    from prepare_databricks_app import prepare
+
     release(folder)
     (folder / "identities.json").write_text(
         json.dumps({
             "identityBindings": [
                 {
-                    "principal": f"user:{email}",
-                    "subject": f"{scim}@{workspace_id}",
+                    "principal": f"user:{person.email}",
+                    "subject": person.subject,
                     "key": "business-key",
                 }
             ],
             "roles": [
-                {"role": "member", "principals": [f"user:{email}"]},
+                {"role": "member", "principals": [f"user:{person.email}"]},
                 {"role": "admin", "principals": []},
             ],
         })
@@ -155,11 +264,7 @@ def pinned_release(profile: str, names: HostNames, folder: Path, resource: str) 
     (folder / "capabilities.json").write_text(
         json.dumps({"stores": STORES, **CHANNELS})
     )
-    settings = {
-        "endpoint": names.endpoint,
-        "host": endpoint["status"]["hosts"]["host"],
-        "database": "databricks_postgres",
-    }
+    settings = {"endpoint": endpoint, "host": host, "database": "databricks_postgres"}
     return prepare(
         folder / "app.bab",
         folder / "deployment",
@@ -234,23 +339,11 @@ def app_folder(
 
 
 def job_folder(root: Path) -> None:
-    """The operator job's files. The job never starts a local server, so it imports
-    `batten-local` from source and a stub where `batten.umf_postgres.local` imports pgserver."""
-    job = root / "job"
-    job.mkdir()
+    """The operator job's entry point; its environment installs Batten's own wheels."""
+    (root / "job").mkdir()
     shutil.copy(
-        ROOT / "scripts/probes/host_app/host_job.py.template", job / "host_job.py"
-    )
-    shutil.copytree(
-        ROOT / "packages/batten-local/src",
-        job / "local",
-        ignore=shutil.ignore_patterns("__pycache__"),
-    )
-    stub = job / "stubs" / "pgserver"
-    stub.mkdir(parents=True)
-    (stub / "__init__.py").write_text("")
-    (stub / "postgres_server.py").write_text(
-        "def get_server(*a, **k):\n    raise RuntimeError('no server')\n"
+        ROOT / "scripts/probes/host_app/host_job.py.template",
+        root / "job" / "host_job.py",
     )
 
 

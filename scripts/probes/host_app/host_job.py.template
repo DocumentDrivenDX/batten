@@ -1,5 +1,12 @@
 """Runs inside a Databricks serverless job, as the operator, against Lakebase.
 
+The probe's operator job runs in serverless environment version 3 (Python 3.12) with Batten's
+own wheels and their declared dependencies, unpinned, not in the locked `databricks-operator`
+profile of ADR-025, which is resolved only for Python 3.11 on Linux x86_64 and macOS arm64; job
+attempts on the dev workspace have landed on Linux aarch64 as well as x86_64. No lock check runs;
+the job calls `_permissions_cli` and `migrate` directly. This is a limit of the probe, not how an
+operator runs these commands.
+
 Argument: a JSON file (in the synced workspace folder) with `host`, `database`, `endpoint`,
 `user`, `schema`, `components`, `logins` and `steps`. A step is `provision` (create or upgrade
 the store schema and let `logins` run it) or `cli` with `argv` for
@@ -15,13 +22,11 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-HERE = Path(sys.argv[1]).parent
-sys.path[:0] = [str(HERE / "local"), str(HERE / "stubs")]
-
 from batten.hosting.databricks._permissions_cli import parser, run
 from batten.hosting.databricks._stores import COMPONENTS, ledger_key
 from batten.postgres import migrate
 from batten.postgres.permissions import LedgerKeys
+from batten.umf_postgres.hosted import root_store
 from databricks.sdk import WorkspaceClient
 from psycopg.conninfo import make_conninfo
 
@@ -47,7 +52,7 @@ def main() -> int:
         dbname=task["database"],
         user=task["user"],
         sslmode="verify-full",
-        sslrootcert="/etc/ssl/certs/ca-certificates.crt",
+        sslrootcert=root_store(None),
     )
     code = 0
     for step in task["steps"]:
