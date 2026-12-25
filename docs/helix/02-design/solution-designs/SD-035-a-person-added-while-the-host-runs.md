@@ -186,11 +186,14 @@ transaction, as in 3.4.
   `allow`, `deny`, `via` and `related` rules, and a command takes the owner column as a parameter that the
   host fills with the signed subject. The approval example uses both, so it stays per-person, and the
   shared profile is tested with a model of its own.
-- **The login is the App.** Replacing the App changes the login, and UMF 0.10.24 does not accept a changed
-  `identityHostLogin` as an upgrade (its compiler answers `TABLE_MIGRATION_UNSUPPORTED`, "Changing module,
-  namespace or trusted role configuration requires a separately qualified migration"), so replacing an App
-  means installing again. A database resource must never be attached to the App: it gives the role
-  `REPLICATION` (5.2, finding 1).
+- **The login is the App.** On a shared installation the login is the App's principal, so replacing the App
+  changes the login. UMF 0.10.24 does not accept a changed `identityHostLogin` as an upgrade (its compiler
+  answers `TABLE_MIGRATION_UNSUPPORTED`, "Changing module, namespace or trusted role configuration requires
+  a separately qualified migration"), so until SD-040's signers (UMF `0.2`) replacing an App means installing
+  again. On a shared installation no database resource is attached to the App: a resource that makes the role
+  gives it `REPLICATION` (5.2, finding 1), and an attached one is not trusted. Whether installations with a
+  database role per person should also stop using the App's database resource is an open question for the
+  owner, and nothing here decides it; they sign in as they do today.
 
 ## 4. What UMF builds
 
@@ -262,8 +265,8 @@ slice 2, and no host was running: the job played the host's part.
 
 ### 5.2 The run on the workspace (slice 6)
 
-Superseded for the Databricks host by question 16; the password login stays for PostgreSQL that is not
-Lakebase and for hosts that are not a Databricks App. What follows is the dated record of the 2026-12-23 run.
+Superseded for the Databricks host by question 16; the password login stays only for PostgreSQL that is
+not Lakebase (SD-038). What follows is the dated record of the 2026-12-23 run.
 
 **It ran on 2026-12-23** on the dev workspace, from main at the merge of the slice 5 work, with UMF
 0.10.24, one person and the fabricated notebook model of the native tests. A scratch Lakebase project
@@ -385,6 +388,7 @@ identity) and CONTRACT-035 (access rows by subject) change with the slice that b
     `REPLICATION` (5.2)?** Answered by the owner on 2026-12-23: a separate password login with no
     `REPLICATION`, the password only in an App secret, over `verify-full`. It ran in 5.2 and is the path for
     Apps on the shared profile. Rotating its password without an outage is open, with UMF.
-16. **May the Databricks host sign in as the App itself, with a credential it mints, and store no database
-    password?** Answered by the owner on 2026-12-25: yes, switch now, before any lasting installation
-    exists. Question 15 stands as the 2026-12-23 answer and the path for PostgreSQL that is not Lakebase.
+16. **Should the Databricks host sign in to its database as the App itself, so that no database password is
+    stored?** Answered by the owner on 2026-12-25: "Yes, switch now, before any lasting installation exists
+    (recommended)". The host mints a credential as the App's service principal. Question 15 stands as the
+    2026-12-23 answer; for the Databricks host it is superseded by this one.
