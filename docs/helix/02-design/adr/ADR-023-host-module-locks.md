@@ -20,7 +20,10 @@ ddx:
 
 # ADR-023: Each host profile runs one locked, design-time module set
 
-**Status**: Accepted
+**Status**: Accepted. Amended by [ADR-024](ADR-024-the-apps-host-admits-one-application-wheel.md):
+`novirhyza-batten-tether` is one of Batten's own distributions, an App may declare one wheel
+of its own, the installed environment is checked at host start, and the approved digests are
+listed there.
 
 ## Problem
 
@@ -117,14 +120,17 @@ packages, hashes and anything else installed were unchecked, and an App's
    extra stays for development; graph data (`batten.data.graph/1`) and the Truss ontology
    backend do not run on a host until a provider without Bun exists. Truss 0.3.0 admits
    only psycopg 3.3.10 with libpq 180007, so both locks carry `psycopg` and `psycopg-binary`
-   3.3.10 (digests below, 2026-12-24).
+   3.3.10 (digests in ADR-024 and ADR-025, 2026-12-24).
 
 ## Approved locks
 
+The digests approved by this record were superseded by ADR-024, which the committed locks
+name.
+
 | Profile | Lock digest |
 |---|---|
-| `databricks-apps` | `sha256:829095dac7576702ecf60d4cf5e56c6db134bae7e8b3351d93c1d21582860264` |
-| `local` | `sha256:e6accbe58076559e074b001dd77bcb233efc526d2c540a2c0cea02d1347cdd29` |
+| `databricks-apps` | `sha256:6dde1d4c9927f81cc9d44aa0316cf98dc3176e19484e89072fcfc11edaa35e18` |
+| `local` | `sha256:c1c6a6b29166a218e0b68b92f3f8a0316a637689070286500a051a96b8f30854` |
 
 ## Consequences
 

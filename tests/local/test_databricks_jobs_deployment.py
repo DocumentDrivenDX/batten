@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 from zipfile import ZipFile
 
+import app_install
 import prepare_databricks_app
 import pytest
 from batten.contracts import Actor, OperationCall, OperationOutcome
@@ -57,6 +58,10 @@ def identities(
     return {"identityBindings": bindings, "roles": roles}
 
 
+def published(names: list[str]) -> list[str]:
+    return [f"{name}==0.1.0 --hash=sha256:{'0' * 64}" for name in sorted(names)]
+
+
 def build(
     tmp_path: Path,
     jobs: object,
@@ -105,8 +110,13 @@ def build(
     if capabilities is not None:
         capabilities_file = tmp_path / "capabilities.json"
         capabilities_file.write_text(json.dumps(capabilities))
-    with patch.object(
-        prepare_databricks_app, "compile_install_statements", return_value=["SELECT 1"]
+    with (
+        patch.object(
+            prepare_databricks_app,
+            "compile_install_statements",
+            return_value=["SELECT 1"],
+        ),
+        patch.object(app_install, "published_wheels", published),
     ):
         approval = prepare(
             archive,
@@ -116,6 +126,7 @@ def build(
             jobs_file,
             capabilities_file,
             mode=mode,
+            source=tmp_path,
         )
     return archive, tmp_path, approval
 
@@ -323,6 +334,9 @@ def test_definitions_command_prints_one_job_per_declaration(
     template.write_text('{"environment_key": "default"}')
     monkeypatch.setenv("BATTEN_ENVIRONMENT_SHA256", approval)
     monkeypatch.setenv("BATTEN_POSTGRES_RESOURCE", "postgres:example/app")
+    monkeypatch.setattr(
+        _deployment, "installed", lambda: _deployment.locked(_deployment.OPERATOR)
+    )
     code = definitions_command([
         str(archive),
         str(directory),

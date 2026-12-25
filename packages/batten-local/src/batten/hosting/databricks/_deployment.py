@@ -13,7 +13,7 @@ from batten.jobs import JobsError, JobSpec, ScheduleSpec, parse_jobs, parse_sche
 from batten.runtime import job_limit
 from batten.umf_postgres.local.prepared import PreparedCommand
 
-from . import _lock, _stores_binding
+from . import _declared, _lock, _stores_binding
 from ._admission import check_admission
 from ._channels import PROFILE as PROFILE
 from ._channels import declared_settings
@@ -103,6 +103,7 @@ def descriptor(root: Path, kind: str) -> tuple[bytes, dict[str, Any]]:
 
 
 LOCK = "databricks-apps"
+OPERATOR = "databricks-operator"
 installed = _lock.installed
 
 
@@ -110,17 +111,29 @@ def installed_cohort() -> dict[str, str]:
     return pin(f"batten.lock/{LOCK}", _lock.read(LOCK))
 
 
-def locked() -> _lock.Installed:
-    return _lock.exact(_lock.load(LOCK))
+def locked(profile: str = LOCK) -> _lock.Installed:
+    return _lock.exact(_lock.load(profile))
 
 
 def check_cohort(cohort: object) -> None:
     if cohort != installed_cohort():
         raise ValueError("unsupported Databricks host profile")
-    found = _lock.differences(_lock.load(LOCK), installed())
+
+
+def check_installed(
+    wheels: tuple[_declared.Wheel, ...],
+    install: _declared.Install | None = None,
+    profile: str = LOCK,
+) -> None:
+    lock = _lock.load(profile)
+    if profile == LOCK:
+        found = _declared.install_problems(install)
+    else:
+        found, wheels = [], tuple(w for w in wheels if w.name in lock["own"])
+    found += _lock.differences(lock, installed(), wheels)
     if found:
         raise ValueError(
-            f"dependency_unapproved: installed distributions differ from the {LOCK} lock: "
+            f"dependency_unapproved: installed distributions differ from the {profile} lock: "
             + ", ".join(found)
         )
 
@@ -184,6 +197,8 @@ class Deployment:
     entitlements: EntitlementSettings | None = None
     group_names: GroupNames = None
     invitations: InvitationsPlan | None = None
+    wheels: tuple[_declared.Wheel, ...] = ()
+    install: _declared.Install | None = None
 
     def __post_init__(self) -> None:
         for function in sorted(self.jobs.functions if self.jobs else ()):
@@ -311,7 +326,13 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
     )
     app_raw, app = descriptor(directory, "application")
     host_raw, host = descriptor(directory, "host")
-    object_fields(app, "kind id version sdk requires artifacts hooks", "application")
+    object_fields(
+        app,
+        "kind id version sdk requires artifacts hooks"
+        + (" wheels" if "wheels" in app else "")
+        + (" install" if "install" in app else ""),
+        "application",
+    )
     object_fields(
         host, "kind id version mode modules bindings identity limits cohort", "host"
     )
@@ -410,6 +431,8 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
         release.entitlements,
         group_names(env),
         invited,
+        _declared.declared_wheels(app.get("wheels")),
+        _declared.declared_install(app.get("install"), directory),
     )
 
 

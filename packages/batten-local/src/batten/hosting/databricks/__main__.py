@@ -27,6 +27,7 @@ from ._data_commands import data_commands, provision_arguments, provision_comman
 from ._deployment import STANDALONE, Deployment
 from ._environment import (
     admit,
+    admit_operator,
     audit_from_environment,
     authors_from_environment,
     identity_key_from_environment,
@@ -222,7 +223,7 @@ def create_app(
 def stores_migrate_command(argv: list[str]) -> int:
     args = migrate_arguments(argv)
     try:
-        admitted = admit(args.bundle, args.deployment)
+        admitted = admit_operator(args.bundle, args.deployment)
         done = asyncio.run(
             provision_stores(
                 admitted,
@@ -255,7 +256,7 @@ def definitions_command(argv: list[str]) -> int:
     parser.add_argument("--setting", action="append", default=[], metavar="NAME=VALUE")
     args = parser.parse_args(argv)
     try:
-        admitted = admit(args.bundle, args.deployment)
+        admitted = admit_operator(args.bundle, args.deployment)
         plan = admitted.jobs
         if plan is None:
             raise ValueError("deployment declares no jobs")
@@ -287,10 +288,10 @@ def main() -> None:
         "job-definitions": definitions_command,
         "permissions": permissions_command,
         "stores-migrate": stores_migrate_command,
-        **data_commands(admit),
-        "platform": lambda argv: platform_command(argv, admit),
-        "receipts-prune": lambda argv: receipts_prune_command(argv, admit),
-        "person-release": lambda argv: person_release_command(argv, admit),
+        **data_commands(admit, admit_operator),
+        "platform": lambda argv: platform_command(argv, admit_operator),
+        "receipts-prune": lambda argv: receipts_prune_command(argv, admit_operator),
+        "person-release": lambda argv: person_release_command(argv, admit_operator),
     }
     if len(sys.argv) > 1 and sys.argv[1] in commands:
         run_command(sys.argv[1], commands[sys.argv[1]], sys.argv[2:])
@@ -301,7 +302,9 @@ def main() -> None:
     provision_arguments(parser)
     args = parser.parse_args()
     try:
-        admitted = admit(args.bundle, args.deployment)
+        admitted = (admit_operator if args.provision else admit)(
+            args.bundle, args.deployment
+        )
         if args.provision:
             apart(provision_command, admitted, args)
         elif args.seed_fixtures:

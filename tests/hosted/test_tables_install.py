@@ -233,7 +233,7 @@ class Operator:
         release = self.folder / f"release-{n}"
         self.capsys.readouterr()
         argv = [str(release / "app.bab"), str(release), *more]
-        done = data_commands(admit)[command](argv)
+        done = data_commands(admit, admit)[command](argv)
         said = self.capsys.readouterr().out
         assert done == code, said
         return said if code else json.loads(said)

@@ -70,6 +70,7 @@ def deployed(directory: Path, mode: str) -> Deployment:
         None,
         stores if mode == "embedded" else None,
         mode=mode,
+        source=folder,
     )
     return load(folder, archive, approval)
 
