@@ -27,9 +27,10 @@ Nothing it produces is committed.
 
 The probe's operator job runs in serverless environment version 3 (Python 3.12) with Batten's
 own wheels and their declared dependencies, unpinned, not in the locked `databricks-operator`
-profile of ADR-025: that lock has no Linux aarch64 target, and serverless compute on the dev
-workspace is Linux aarch64. No lock check runs; the job calls `_permissions_cli` and `migrate`
-directly. This is a limit of the probe, not how an operator runs these commands."""
+profile of ADR-025, which is resolved only for Python 3.11 on Linux x86_64 and macOS arm64; job
+attempts on the dev workspace have landed on Linux aarch64 as well as x86_64. No lock check runs;
+the job calls `_permissions_cli` and `migrate` directly. This is a limit of the probe, not how an
+operator runs these commands."""
 
 from __future__ import annotations
 
