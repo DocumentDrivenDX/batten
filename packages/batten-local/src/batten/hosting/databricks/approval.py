@@ -5,7 +5,7 @@ import hmac
 import os
 import re
 import sys
-from collections.abc import AsyncGenerator, Mapping
+from collections.abc import AsyncGenerator, Iterator, Mapping
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import cast
@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 from batten.asgi.approval import Identify, StaticRoles, approval_app
 from batten.hosting.local.artifacts import LocalObservations, parse_json
 from batten.lakebase import LakebasePin
-from batten.permissions import Ledger, Policy
+from batten.permissions import Ledger, Policy, fold_principal, principal_problem
 from batten.postgres import ConnectionSource, SourceSettings
 from batten.postgres.permissions import COMPONENT, LedgerKeys, PostgresEventStore
 from batten.umf_postgres.hosted import HostedConnection, connected
@@ -30,6 +30,21 @@ ROLE = re.compile(r"operator|secret-owner|owner:[a-z][a-z0-9-]*/[a-z][a-z0-9-]*/
 LEDGER = re.compile(r"[a-z][a-z0-9-]{0,40}")
 
 
+class FoldedTable(Mapping[str, Mapping[str, object]]):
+    def __init__(self, table: Mapping[str, Mapping[str, object]]) -> None:
+        self._table = table
+        self._keys = {fold_principal(subject): subject for subject in table}
+
+    def __getitem__(self, subject: str) -> Mapping[str, object]:
+        return self._table[self._keys[fold_principal(subject)]]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._table)
+
+    def __len__(self) -> int:
+        return len(self._table)
+
+
 class Approvers:
     def __init__(
         self,
@@ -38,16 +53,25 @@ class Approvers:
     ) -> None:
         for subject, entry in table.items():
             roles = entry.get("roles")
+            problem = principal_problem(subject)
+            if problem is not None:
+                raise ValueError(f"approvers: the key {subject!r} {problem}")
             if (
-                not subject.startswith("user:")
-                or set(entry) != {"id", "roles"}
+                set(entry) != {"id", "roles"}
                 or not isinstance(entry["id"], str)
                 or not isinstance(roles, list)
                 or not roles
                 or not all(isinstance(r, str) and ROLE.fullmatch(r) for r in roles)
             ):
-                raise ValueError("approvers: invalid entry")
-        self.people, self.pin = table, pin
+                raise ValueError(f"approvers: invalid entry for {subject!r}")
+        seen: dict[str, str] = {}
+        for subject in table:
+            other = seen.setdefault(fold_principal(subject), subject)
+            if other != subject:
+                raise ValueError(
+                    f"approvers: {other!r} and {subject!r} are one person, listed twice"
+                )
+        self.people, self.pin = FoldedTable(table), pin
         self.roles = StaticRoles({
             s: cast(list[str], e["roles"]) for s, e in table.items()
         })

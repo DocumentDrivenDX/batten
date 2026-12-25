@@ -48,7 +48,7 @@ from ._graphql_guard import MIN_RESPONSE_BYTES
 from ._graphql_route import graphql_routes
 from ._invited import LocalPeople, local_invited
 from ._jobs import LocalJobs
-from ._notify import BuiltNotify, build_notify
+from ._notify import build_notify
 from ._observations import LocalObservations
 from ._people import bind_people
 from ._permissions import bind_permissions
@@ -441,7 +441,6 @@ class LocalRuntime:
 
 
 __all__ = [
-    "BuiltNotify",
     "CapabilityProfile",
     "GraphqlExposure",
     "GraphqlOperation",

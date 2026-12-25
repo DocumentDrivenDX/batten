@@ -19,6 +19,7 @@ from batten.umf_postgres.local import PreparedLocalInstall, initialize
 
 from . import LocalApplication, LocalRuntime, LocalSettings
 from ._app_cli import run_bundled_app
+from ._arguments import ArgumentParser
 from ._bundle import Bundle, archive_files, load_bundle, parse_json, read_application
 from ._mcp import serve_mcp
 from ._prepared_cli import run_prepared
@@ -246,7 +247,7 @@ async def _tables_install(args: argparse.Namespace) -> int:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(prog="batten")
+    parser = ArgumentParser(prog="batten")
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run")
     run.add_argument("bundle", type=Path)

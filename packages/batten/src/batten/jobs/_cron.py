@@ -7,7 +7,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Protocol
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from ._values import CATCH_UP, JobsError, ScheduleSpec, _items, _name
+from ._values import CATCH_UP, JobsError, ScheduleSpec, _function, _items, _name
 
 MIN_PERIOD = timedelta(seconds=60)
 MAX_YEARS_AHEAD = 8
@@ -172,7 +172,7 @@ def parse_schedules(raw: object) -> tuple[ScheduleSpec, ...]:
             raise JobsError("invalid_request", "schedules")
         spec = ScheduleSpec(
             _name(item.get("id"), "id"),
-            _name(item.get("function"), "function"),
+            _function(item.get("function")),
             when,
             zone,
             str(catch_up),
