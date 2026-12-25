@@ -360,11 +360,13 @@ helpers. After this record, tests use a public fake **platform** and batten's ow
 a second way to bind or a second writer of documents.
 
 - **Where it lives.** Everything below ships in a distribution of its own,
-  `novirhyza-batten-testing`, with one module, `batten.testing`. That is the only name: the fake is
+  `novirhiza-batten-testing`, with one module, `batten.testing`. That is the only name: the fake is
   `batten.testing.FakeWorkspace`. The distribution lives under `packages/` in batten's repository,
   so an application that pins batten by git revision installs it the same way, by subdirectory. It
   is in neither lock. `from_environment`, `job_main` and the stock entries take no fake. The private
-  constructor is reached from outside batten's main distribution only by the test support.
+  constructor is reached from outside batten's main distribution only by the test support. The
+  new package takes the `novirhiza-` spelling. The eight existing packages keep their `novirhyza-`
+  names here until a separate rename.
 - **The test host entries.** `batten.testing.embedded_host(bundle, deployment, digest, *,
   workspace, ...)` and `batten.testing.run_job(bundle, deployment, digest, *, workspace, ...)` take
   the bundle, the deployment folder and the expected digest, as the real entries do through the
@@ -842,7 +844,7 @@ host from `batten.testing.embedded_host` and wraps it with the same code. The Ap
 does not change. In an App this is about fifteen lines.
 
 **Its tests.**
-- `novirhyza-batten-testing` joins the application's development dependencies, at the same
+- `novirhiza-batten-testing` joins the application's development dependencies, at the same
   version as batten, or at the same git revision and subdirectory for an application that pins
   batten by revision. It never joins the App's or the job's install.
 - Tests that assert fields batten will own (the model alias's identity, the jobs client, the task
@@ -948,17 +950,16 @@ release builder's binding inputs, its App's build split, and its tests.
 
 These are requests to each owner. This record edits none of them.
 
-**SD-038 is proposed, not accepted.** It is not on `main`. Pull request 304 is an open draft;
-its status line says proposed, nothing in it is built, and its acceptance depends on SD-039 and
-SD-040. That record and draft 315 are amended by their owners now that this record is accepted
-(2026-12-25).
+**SD-038 is accepted** (owner, 2026-12-25), as are SD-039 and SD-040 the same day. Pull request 304
+carries the accepted status; it is a draft and not yet on `main`. SD-038 and draft 315 are amended
+by their owners now that this record is accepted (2026-12-25).
 
 | Pull request | Bearing | Request |
 |---|---|---|
-| 317 (ready): operator credential reads through the secrets resolver, recorded | Slice 3 builds on it (`provider_secrets`, recorded host reads, notify credentials read per send) | Land it first. Slice 3 starts from it |
+| 317 (merged, `d950cd27`): operator credential reads through the secrets resolver, recorded | Slice 3 builds on it (`provider_secrets`, recorded host reads, notify credentials read per send) | None. Slice 3 starts from it |
 | 315 (draft, SD-038 slice 1) | Adds `batten.lakebase.read_secret` (`NAME` or `NAME_FILE`) for the same three keys and for the workspace client's secret. Adds a required `platform` field to the host document. Changes the `EmbeddedHost` constructor that slice 1 makes private, and touches the same files as slices 2 and 3 | Return the three key reads to `main`'s plain reads, so that slice 3 moves them into the binding. Keep the reader private, for the bootstrap workspace credential only, and out of `public-api.json` |
-| 304 (draft, SD-038) | The design behind 315 | Amend the record as section 10 says |
-| 303 (draft, SD-040, one release on two hosts) | A second host for the same release needs the same model and secrets shapes | Please take the shapes of decisions 3 and 4 for the second host's document, rather than define new ones |
+| 304 (draft, SD-038, accepted, not yet merged) | The design behind 315 | Amend the record as section 10 says |
+| 303 (draft, SD-040, accepted; one release on two hosts) | A second host for the same release needs the same model and secrets shapes | Please take the shapes of decisions 3 and 4 for the second host's document, rather than define new ones |
 | 327 (merged, approve a release's expected requests) | Authors decide who may approve | No change needed. After slice 1, which goes first, the authors it checks against come from an approved document |
 
 **Order:**
@@ -970,7 +971,7 @@ SD-040. That record and draft 315 are amended by their owners now that this reco
    lands second moves the three key reads. If slice 3 is first, 315 drops its own reader for
    them.
 3. SD-043 slice 2 (model), either side of PR 315.
-4. SD-043 slice 3 (secrets, `directory:` included), after PR 317 and slice 1. It does not wait
+4. SD-043 slice 3 (secrets, `directory:` included), after PR 317 (merged) and slice 1. It does not wait
    for PR 315. It builds the rule for `directory:` keys, uses that rule on the local host, and
    the Databricks host refuses `directory:` by name.
 5. SD-038 slices 2 and 3, with slice 3 using the binding.
@@ -1125,7 +1126,7 @@ Sizes are rough, including tests.
      tell the operator to set `BATTEN_MANIFEST_AUTHORS`.
    - The `EmbeddedHost` constructor becomes private, because its `authors` argument is a route
      around this slice.
-   - This slice creates `novirhyza-batten-testing` (decision 2):
+   - This slice creates `novirhiza-batten-testing` (decision 2):
      - its packaging under `packages/`, a release matrix leg (eight projects today, nine after),
        and its place in the version check, the boundary model and `public-api.json`;
      - the test host entries, which take the bundle, the deployment folder and the digest and call
@@ -1175,7 +1176,7 @@ Sizes are rough, including tests.
 
    *An application can then delete:* its endpoint and budget values and environment names, its
    `serving_alias` construction, its workspace host lookups and its second copy of the limits.
-3. **Secrets binding.** After PR 317 and slice 1.
+3. **Secrets binding.** After PR 317 (merged as `d950cd27`) and slice 1.
    - The shared parser, the check of the declared purposes, and `databricks-scope:` for Apps and
      jobs.
    - The rule for keys below a directory in `FileSecretSource`, used and tested on the local host.
@@ -1234,7 +1235,7 @@ The owner accepted these with the rest of the record on 2026-12-25:
 6. **An embedded application's page files are left for a record of their own** (section 7).
 7. **The author list is required; an empty one must be explicit** and is printed as "control off".
    This bears on whether a deployment needs a second person (decision 10).
-8. **A new test-support distribution,** `novirhyza-batten-testing` (module `batten.testing`), in
+8. **A new test-support distribution,** `novirhiza-batten-testing` (module `batten.testing`), in
    neither lock, published with each release; its trusted publisher needs registering once. Its
    surface is the list in decision 2: it prepares, provisions and approves with batten's own code,
    offers no in-memory store family, and its host entries need PostgreSQL (decision 2).
