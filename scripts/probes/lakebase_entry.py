@@ -9,7 +9,6 @@ import time
 from pathlib import Path
 from typing import Any
 
-BUNDLE = "/etc/ssl/certs/ca-certificates.crt"
 failures: list[str] = []
 
 
@@ -54,7 +53,7 @@ def connection_checks(
 def rejection_checks(endpoint: Any, config: dict[str, str], real: str) -> None:
     import psycopg
     from batten.lakebase import LakebaseCredentials
-    from batten.umf_postgres.hosted import lakebase_connection
+    from batten.umf_postgres.hosted import lakebase_connection, root_store
 
     flipped = real[:-4] + ("AAAA" if real[-4:] != "AAAA" else "BBBB")
     seen: dict[str, tuple[str | None, str]] = {}
@@ -66,7 +65,7 @@ def rejection_checks(endpoint: Any, config: dict[str, str], real: str) -> None:
                 user=endpoint.user,
                 password=token,
                 sslmode="verify-full",
-                sslrootcert=BUNDLE,
+                sslrootcert=root_store(None),
                 connect_timeout=10,
             )
         except psycopg.OperationalError as error:
@@ -90,28 +89,11 @@ def rejection_checks(endpoint: Any, config: dict[str, str], real: str) -> None:
         return flipped if len(calls) == 1 else real
 
     retry = lakebase_connection(
-        endpoint,
-        LakebaseCredentials(config["endpoint"], generate=stale),
-        root_cert=BUNDLE,
+        endpoint, LakebaseCredentials(config["endpoint"], generate=stale)
     )
     with retry.session() as db:
         db.execute("select 1")
     result("rejected password: invalidate and retry once", len(calls) == 2, len(calls))
-    try:
-        psycopg.connect(
-            host=endpoint.host,
-            dbname=endpoint.database,
-            user=endpoint.user,
-            password=real,
-            sslmode="verify-full",
-            sslrootcert="system",
-            connect_timeout=10,
-        ).close()
-        result("sslrootcert=system (info)", True, "worked")
-    except psycopg.OperationalError as error:
-        result(
-            "sslrootcert=system (info)", True, "refused: " + str(error).strip()[-60:]
-        )
 
 
 def mint_checks(client: Any, endpoint: str) -> None:
@@ -155,7 +137,7 @@ def main() -> int:
         return token
 
     credentials = LakebaseCredentials(config["endpoint"], generate=counted)
-    host = lakebase_connection(endpoint, credentials, root_cert=BUNDLE)
+    host = lakebase_connection(endpoint, credentials)
     connection_checks(host, credentials, minted, user)
     rejection_checks(endpoint, config, credentials.password_sync())
     mint_checks(client, config["endpoint"])
