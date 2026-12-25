@@ -49,7 +49,8 @@ What is asked:
 3. **CSRF and origin checks, and sign-out.**
 4. **The subject is `(issuer, subject)`, never an email.** The verified email is read only for the invitation
    match of SD-034.
-5. **Platform headers are never trusted** unless the operator selects them.
+5. **Platform headers are never trusted** unless the operator selects them. There is no such choice in this
+   design: which identity source runs is fixed by the platform the host is prepared for (3.1).
 6. **The operator declares which issuers may hold which roles**, so a staff role can never be held by a subject of a
    customer tenant.
 
@@ -130,10 +131,13 @@ invitations) do it as today. The issuer-per-role rule (3.7) is applied there. On
 
 **Platform headers.** On the standalone host the gate never reads an `X-Forwarded-*` identity header or
 `X-Forwarded-Access-Token`, and it removes them from the request before the application sees it, as the Databricks
-gate removes the token header today, so an application's own routes cannot trust them by mistake either. "Unless the operator selects them" means
-choosing `ForwardedHeaders` as the source, which only makes sense behind the Apps proxy. No other platform's
-headers (for example a container platform's built-in sign-in) are offered: each would be one more source and one
-more path to keep, for nothing this design cannot already do.
+gate removes the token header today, so an application's own routes cannot trust them by mistake either.
+
+**There is no operator option to trust platform headers**, although the request allowed for one. Which source runs
+is fixed by the platform the deployment is prepared for (SD-038): the Apps host runs `ForwardedHeaders`, the
+container host runs `OidcSignIn`, and no setting moves either onto the other. `OidcSignIn` never reads a platform
+header. No other platform's headers (for example a container platform's built-in sign-in) are offered: each would be
+one more source and one more path to keep, for nothing this design cannot already do.
 
 ### 3.2 What the operator registers
 
@@ -165,12 +169,17 @@ The approved environment gains `access.signIn`:
   `<issuer>/.well-known/openid-configuration` exactly.
 - `clientSecret` names a secret the host reads through CONTRACT-028, at each code exchange, so a new secret takes
   effect without a restart. The client authenticates with `client_secret_basic`.
-- `email` is `"claim"` (the address is verified only when the token says `email_verified: true`), `"issuer"` (the
-  operator attests that the issuer verifies every address it issues; question 1) or absent (the issuer's email is
-  never read, and nobody from it can redeem an invitation with an address).
+- `email` is `"claim"`, the default (the address is verified only when the token says `email_verified: true`),
+  `"issuer"` (the operator attests that the issuer verifies every address it issues, so a token without the claim is
+  taken as verified) or `"never"` (the issuer's email is never read, and nobody from it can redeem an invitation
+  with an address). `"issuer"` is off unless the operator sets it for that one issuer. The real-issuer run (section
+  6, item 2) shows whether the first deployment's issuer sends `email_verified`; if it does not, setting `"issuer"`
+  for it is the owner's decision then, not the operator's alone.
 - `roles` are the roles a subject of this issuer may hold (3.7).
-- `idleHours` and `maxDays` bound a session (3.4, question 2). The operator may shorten them, and may not set them
-  over 24 hours idle or 30 days in all.
+- `idleHours` and `maxDays` bound a session (3.4). They are operator settings, 12 hours idle and 7 days in all by
+  default, and may not be set over 24 hours idle or 30 days in all. A person deleted only at the identity provider
+  keeps their batten session until it expires, because batten does not ask the issuer again; so the operator's
+  offboarding runbook removes the person's admission in batten first, which acts at the next call (3.8).
 
 The start is refused when `access.signIn` is given on a host whose source is not `OidcSignIn`, when it is missing
 on one whose source is, when two issuers share an `issuer` URL or an `id`, when a role is not declared by the
@@ -291,7 +300,9 @@ operator's CA bundle when one is set (SD-038), with the standard library; batten
   application ID" ([ID token claims](https://learn.microsoft.com/en-us/entra/identity-platform/id-token-claims-reference)).
   So a new client registration at such an issuer makes every person new to batten. The client id is therefore
   part of the registration the operator keeps, and changing it is changing the issuer: people redeem new
-  invitations. This design does not read a tenant-wide id (for example `oid`) in place of `sub`; offboarding at the
+  invitations. **The operator guide says this where it describes registering an issuer**: changing the client
+  registration makes everyone a new person, with none of their admissions, rows or history. The real-issuer run
+  checks which claim is stable (section 6, item 5). This design does not read a tenant-wide id (for example `oid`) in place of `sub`; offboarding at the
   identity provider (a later request) may store one beside the admission.
 - **The email** is read only when the registration's `email` allows (3.2), only into `SignedIn.email`, and only the
   invited door reads it, to compare with the invitation's address (SD-034 5.2, lowercased). The gate, the doors and
@@ -355,11 +366,11 @@ audit, the same refusal as anybody else.
 
 | SD-034 question | Here |
 | --- | --- |
-| 5. A known verified email arriving with a new user id | **Still applies**, and is likelier: a person who deletes and recreates their account at the issuer, or arrives from a second issuer, has a new pair. Question 3 below |
+| 5. A known verified email arriving with a new user id | **Still applies**, and is likelier: a person who deletes and recreates their account at the issuer, or arrives from a second issuer, has a new pair. Section 9 |
 | 6. A one-time confirmation link for shared links | **Falls away.** Every person who redeems an invitation, shared or not, has an email the issuer verified (3.6), or they cannot redeem. Batten sends no confirmation link |
 | A cap on open invitations per resource | **Still applies**, unchanged by sign-in. It belongs to SD-034's slice 4 ceilings; recommended there as an operator ceiling `maxOpen` per scope beside `maxUses` |
 | Roles that need extra fields at joining | **Still applies**, unchanged by sign-in. The join page that asks for them is not built (ROADMAP); it is the same page on every host |
-| 7. Trusting a platform-forwarded email | **Falls away** on this host. It is replaced by question 1: when may an issuer's email be trusted without a claim |
+| 7. Trusting a platform-forwarded email | **Falls away** on this host. It is replaced by the per-issuer `email` setting (3.2) |
 | Merging across doors (5.11, slice 4b) | **Not needed for the first deployment.** The standalone host has no workspace door; a roster entry naming an issuer and subject is the only other door |
 
 ## 4. Dependencies and the host lock
@@ -422,12 +433,14 @@ run of a sign-in through a host we run), and their findings go into this record:
 1. An invited person creating their account with the emailed passcode and coming back to the join page in the
    same tab.
 2. **Which email claims the issuer sends**: whether `email` is present with the `email` scope, and whether
-   `email_verified` is. Question 1 turns on it.
+   `email_verified` is. Whether the `"issuer"` email setting is needed turns on it (3.2).
 3. The discovery document's `issuer` equals the token's `iss`, byte for byte.
 4. Sign-out through `end_session_endpoint` with no `id_token_hint`: whether the person is signed out at the issuer
    without a prompt, and returned.
 5. The `sub` for one person across two sign-ins, and across a deletion and re-registration with the same address
-   (expected: a new `sub`, which question 3 governs).
+   (expected: a new `sub`, which section 9 governs), and **which claim stays the same for one person when the
+   client registration changes**. If only a tenant-wide claim does, the record and the operator guide say so, and
+   whether to key on it is decided then.
 6. The time from sign-in to first call through the container platform and its edge, warm.
 
 Key rotation by the issuer cannot be forced; it is covered by the test issuer only.
@@ -442,7 +455,7 @@ Working days for one engineer, including tests and review rounds. None starts be
 | 1 | The seam and the two existing sources behind it | SD-038's first slice, counted there | — |
 | 2 | The verifier, the key cache and discovery, and the test issuer, with every token refusal of section 5, algorithm confusion first | — | 3 |
 | 3 | `sign_in_attempts` and `sign_in_sessions`: the stores migration, the store port, an in-memory store, the PostgreSQL store, the set-once rule, the sweep, and a conformance suite | — | 2 |
-| 4 | `OidcSignIn`: the three routes, PKCE, `state` and `nonce`, the return path rule, the cookies, the code exchange with the secret from CONTRACT-028, `access.signIn` and its start checks, `ready`, forged headers ignored; contract text in CONTRACT-001 and CONTRACT-004 | 1, 2, 3, SD-038's host | 5 |
+| 4 | `OidcSignIn`: the three routes, PKCE, `state` and `nonce`, the return path rule, the cookies, the code exchange with the secret from CONTRACT-028, `access.signIn` and its start checks, `ready`, forged headers ignored; contract text in CONTRACT-001 and CONTRACT-004, and the operator guide's page on registering an issuer, with the warning of 3.6 | 1, 2, 3, SD-038's host | 5 |
 | 5 | Issuer per role, and the invited door over this sign-in (SD-034 slice 5b): `Person` from `SignedIn`, `issuer_role`, the join page across the sign-in | 4 | 3 |
 | 6 | Streams and agent turns end at sign-out and expiry; the tests of 3.8 | 4 | 1.5 |
 | 7 | The browser test on the local cluster with the test issuer as a process | 4, 5 | 2 |
@@ -471,19 +484,27 @@ identity provider; self-registration.
 - A role the issuer may not hold is never held by its subjects, whatever an invitation says.
 - A host with an unreachable issuer starts, is not ready, and serves the sessions it already has.
 
-## 9. Questions for the owner
+## 9. Question for the owner
 
-1. **May the operator mark an issuer's email as verified when its tokens carry no `email_verified` claim?** Some
-   customer-identity tenants verify every address at sign-up by emailed passcode, but may not say so in the token.
-   Without trusting them, nobody from such an issuer can redeem an invitation. **Recommended: yes, per issuer, with
-   `"email": "issuer"`**, only for an issuer whose only sign-up and sign-in methods prove the mailbox, and only
-   after the real-issuer run (section 6, item 2) shows what it sends. The default stays `"claim"`.
-2. **How long may a session last?** A person deleted only at the identity provider keeps their batten session until
-   it expires, because batten does not ask the issuer again. **Recommended: 12 hours idle and 7 days in all**, the
-   operator able to shorten either; and the offboarding runbook removes the person's admission in batten first,
-   which acts at the next call.
-3. **A person whose verified email batten already holds arrives with a new `(issuer, subject)`**, for example after
-   deleting and recreating their account at the issuer. Should batten admit them as the same person? (SD-034
-   question 5, in this form.) **Recommended: no.** They are refused, `merge_refused`, until the operator links the
-   two with an audited command; a new invitation to the new account admits them as a new person. Batten never
-   joins two identities on an email alone.
+**A person whose verified email batten already holds arrives with a new `(issuer, subject)`**, for example after
+deleting and recreating their account at the issuer, or from a second issuer. Should batten treat them as the same
+person? This is SD-034's question 5 in this form. The owner's answer to SD-034's question 4 merges an invited person
+with a later workspace identity on the verified email, but SD-034 5.11 links only where the platform user id agrees
+too; here the user id is exactly what differs, so the email would be the only link.
+
+- **Refuse until an operator links the two.** Somebody who gains control of the address later (a lapsed mailbox, a
+  domain re-registered by someone else, or a new account at the issuer) gets nothing by signing in; they reach the
+  old person's admissions and rows only if an operator links the accounts. The takeover risk is moved to that
+  operator step, which can be talked into a wrong link, but it is one audited human decision per case.
+- **Merge automatically on the verified email.** Whoever controls the address when they sign up at the issuer
+  becomes the old person, with their admissions, rows and history, with no human step. The issuer's email
+  verification is then the only control, and batten cannot see how strong it is or whether the address changed
+  hands.
+
+**Recommended: refuse**, `merge_refused`, until the operator links the two with an audited command; a new invitation
+to the new account admits them as a new person. Batten never joins two identities on an email alone.
+
+**Decided in this record, open to the owner at acceptance:** the session bounds are operator settings with
+defaults of 12 hours idle and 7 days in all (3.2). Trusting an issuer's email without the claim is an operator
+setting, off by default, and the owner decides it for the first deployment's issuer only if the real-issuer run shows
+it is needed (3.2).
