@@ -126,19 +126,22 @@ two instances, `apps` and `container`. Each names:
 Everything else is one code path on both: admission, entitlements, the ledger, audit, the stores,
 realtime, transfers, agents, jobs, the workspace client, the secret reader, readiness and drain.
 
-**The entry point names the platform.** The application's code does not change between hosts. On Apps
-it starts as today (`python -P -m <application module>`), and the platform is `apps`. On a container
-platform Batten's launcher starts it:
+**A Batten launcher names the platform, and there is no default.** The application's code does not
+change between hosts. Every embedded host starts through one of two launchers, which differ only in the
+platform they set:
 
 ```text
-python -P -m batten.hosting.databricks.container <application module>
+python -P -m batten.hosting.databricks.apps <application module or script>
+python -P -m batten.hosting.databricks.container <application module or script>
 ```
 
-The launcher sets the platform to `container` for the process, once, then imports the application module
-and calls its `main`. `EmbeddedHost.from_environment` reads the platform the process was started with;
-an application that keeps a second entry module of its own calls the launcher's `run(main)` and gets the
-same result. The generated `Containerfile` (3.5) makes the launcher the image's `CMD`, so the image's
-digest pins the choice.
+The launcher sets the platform for the process, once, then runs the application's module or script as
+`__main__` (`runpy`), so its own `main` runs unchanged. An application that keeps an entry module of its
+own calls the launcher's `run(main)` instead. `EmbeddedHost.from_environment` reads the platform the
+launcher set, and **refuses to start when no launcher set one**. The constructor, which tests use, takes the
+platform as a required argument. Batten's own standalone App entry, `python -m batten.hosting.databricks`,
+is already a Batten entry point and names `apps` itself. The generated `Containerfile` (3.5) makes the
+container launcher the image's `CMD`, so the image's digest pins the choice.
 
 **The deployment must agree.** The preparation writes `platform` into the host descriptor, pinned by the
 environment digest. At start the host refuses a deployment whose `platform` differs from the entry
@@ -147,21 +150,19 @@ point's. `platform` is required, so every deployment is prepared again for the r
 `standalone` is the existing Apps mode in which Batten renders its own pages, and is unrelated to this
 host.
 
-**What keeps a container host off the Apps header source.** Three layers:
+**What keeps a container host off the Apps header source.** Two layers:
 
-1. **Agreement.** The identity source is part of the platform, and the entry point fixes the platform. A
-   deployment prepared for `container` is refused by the Apps entry before any identity source is built,
-   and an `apps` deployment is refused by the launcher. The sign-in source never reads a platform header.
-   A container that trusts forwarded headers therefore needs two independent mistakes: an image whose
-   build dropped the launcher, and a deployment prepared for `apps`.
-2. **A tripwire on the Apps header source** (slice 1). The Apps header source refuses to start unless the
-   variables the Apps runtime injects are present (`DATABRICKS_APP_NAME` and `DATABRICKS_APP_PORT`). This
-   catches the mistake in layer 1, the App's deployment and entry run on a container platform. It is not
-   a boundary: anyone who sets those variables passes it. It belongs to the Apps header source, not to
-   a profile name, so every Apps-shaped profile gets it, the profile for an App that serves MCP (ADR-027)
-   included. Section 3.11 explains why this replaces the stricter lock rule first proposed.
-3. **What remains is the operator's.** The App's secrets and identity key exist only in the App's
+1. **Launcher and agreement.** The identity source is part of the platform, and only a launcher fixes the
+   platform. A deployment prepared for `container` is refused under the Apps launcher before any identity
+   source is built, and an `apps` deployment is refused under the container launcher. A process started
+   without a launcher, for example the App's own command copied into a container, refuses to start. The
+   sign-in source never reads a platform header. A container on the Apps header source therefore needs
+   someone to write the Apps launcher into the container's command and give it an `apps` deployment: a
+   deliberate act, not an omission.
+2. **What remains is the operator's.** The App's secrets and identity key exist only in the App's
    environment, and the image is built only by the generated `Containerfile` in CI (3.5).
+
+Section 3.11 says why neither a lock rule nor a tripwire on the Apps runtime's variables is used instead.
 
 ### 3.2 The identity source (the seam with SD-039)
 
@@ -428,24 +429,32 @@ does). The first application's planners confirm that the container host starts n
 first release. Both hosts create invitations, and one kind of realtime channel crosses hosts with an
 audience of named people on both; SD-040 carries the consequences, and this record agrees with it.
 
-### 3.11 The tripwire on the Apps header source, against a lock rule
+### 3.11 Why no default, and not a lock rule or a tripwire
 
-The first proposal for layer 2 in 3.1 was a lock rule: the `databricks-apps` profile would require the
-`pip` the Apps image seeds, so that the Apps profile could not start in an image the generated
-`Containerfile` built. It is not proposed, because it would refuse legitimate starts of that profile
-outside an App:
+Three forms were weighed for the guard that layer 1 of 3.1 now gives.
 
-| Starts the `databricks-apps` profile outside an App today | Under the lock rule |
+- **A lock rule**: the `databricks-apps` profile would require the `pip` the Apps image seeds. It would
+  refuse `job` and `lakebase-probe` in serverless jobs, whose venv is made without pip (ADR-025); in CI's
+  `scripts/apps_profile.py` it would pass only if PyPI's `pip` digest counted, and then it would catch
+  nothing a hand-built image with pip would not also pass. It would also change a rule of ADR-024 and the
+  shared lock files. Not used.
+- **A tripwire on the Apps header source**, refusing to start without the Apps runtime's variables. Of
+  those, `DATABRICKS_APP_PORT` catches little: the host reads it to choose its port, so whoever moves the
+  App into a container sets it. `DATABRICKS_APP_NAME`, which Batten does not read, would be the useful one.
+  Either way it catches a mistake, not an attacker, and the launchers make it unnecessary. Not used.
+- **No default** (chosen). What starts an embedded host without a launcher today, and what changes:
+
+| Starts today without a launcher | After slice 1 |
 | --- | --- |
-| `job` and `lakebase-probe` in a serverless job, whose venv is made without pip (ADR-025) | refused |
-| `scripts/apps_profile.py` in CI, a venv with PyPI's `pip` 24.0 | passes only if PyPI's `pip` digest counts; then the rule catches nothing a hand-built image with pip would not also pass |
-| The local host and its tests | not checked against a lock |
-| The hosted native tests in CI | construct the host directly and do not run the start check |
-| The consumer's rehearsal on the dev workspace | in an App; unaffected |
+| An embedding App's `app.yaml` command, such as `python -P -m <module>` or `python app.py` (the consumer's App, `examples/embedded-host`, `examples/studio-records`) | refused until the one start line becomes `python -P -m batten.hosting.databricks.apps <module or script>`; the App is prepared and deployed again in slice 1 anyway |
+| `scripts/workspace_host_build.py`, which writes `app.yaml` for the workspace runs | changed in slice 1 to write the launcher |
+| Batten's own standalone App, `python -m batten.hosting.databricks BUNDLE DEPLOYMENT` | unchanged: it is a Batten entry point and names `apps` |
+| `job`, `lakebase-probe` and the operator commands | unchanged: they build no identity source and do not read the platform |
+| Tests that construct `EmbeddedHost` directly | pass the platform to the constructor |
+| The local host | unchanged: a host of its own, with the local source |
 
-It would also change a rule of an accepted record (ADR-024) and the shared lock files. The tripwire in
-3.1 instead sits on the Apps header source, which nothing outside an App builds except tests that
-construct the host directly. Like the lock rule, it guards against a mistake, not an attacker.
+It costs about half a day in slice 1, inside its estimate, and the hosting guide's start lines change
+with it.
 
 ## 4. What does not change, and what is not covered
 
@@ -471,7 +480,9 @@ construct the host directly. Like the lock rule, it guards against a mistake, no
   Linux where the wheel's OpenSSL looks is not something the image pins; a bundle from the lock is pinned
   and the same everywhere.
 - **An Azure managed identity registered as the workspace service principal.** Not recommended. The
-  pinned SDK (databricks-sdk 0.173.0) has no managed-identity strategy except through the Azure CLI, so
+  pinned SDK (databricks-sdk 0.173.0, read from its `credentials_provider` module on 2026-12-24: `oauth-m2m`,
+  `env-oidc` and `file-oidc` present; a managed identity only through `azure-cli`; slice 1 adds a test that
+  asserts this) has no managed-identity strategy except through the Azure CLI, so
   Batten would build an Azure-only credential source (about 3 days with its proof), provable only on
   Azure, which breaks "any container platform".
 - **The lock rule for the Apps profile** (3.11).
@@ -486,8 +497,9 @@ construct the host directly. Like the lock rule, it guards against a mistake, no
   gives; with person A's session and B's headers the call is A's; the token header never reaches the
   application and the vault holds nothing; a wrong `Host` is refused; an HTML `GET` with no session gets
   303 to the sign-in path, anything else 403.
-- Agreement: the launcher with an `apps` deployment, and the Apps entry with a `container` deployment, are
-  refused; the Apps header source without the Apps runtime variables is refused.
+- Launchers: the container launcher with an `apps` deployment, and the Apps launcher with a `container`
+  deployment, are refused; `EmbeddedHost.from_environment` with no launcher is refused; a script and a
+  module both run as `__main__` under either launcher.
 - Each refusal in 3.9.
 - The secret reader: variable, file, both, neither.
 - `/readyz` before open, open, draining, with the source not yet fetched, and after a changed table
@@ -551,9 +563,9 @@ Working days for one engineer, including tests and review rounds.
 | # | Slice | Needs | Days |
 | --- | --- | --- | --- |
 | 0 | This record | — | 1 |
-| 1 | The identity source interface; the Apps headers and the local fixture people moved behind it; the platform part with `apps` only; the launcher's platform setting and the agreement check; `platform` in the deployment, written by the preparation; the Apps tripwire; the secret reader; the workspace client built one way; `/readyz`. No request-level change; every deployment is prepared again and its environment digest changes, which the consumer is told. SD-039 builds on it | — | 5 |
+| 1 | The identity source interface; the Apps headers and the local fixture people moved behind it; the platform part with `apps` only; both launchers, no default platform and the agreement check (3.11); `platform` in the deployment, written by the preparation; the start lines of the examples, `workspace_host_build.py` and the hosting guide; a test that the pinned SDK offers the credential strategies question 1 and section 5 rely on; the secret reader; the workspace client built one way; `/readyz`. No request-level change; every deployment is prepared again and its environment digest changes, which the consumer is told. SD-039 builds on it | — | 5 |
 | 2 | The `databricks-container` lock with no tooling, ADR-026 with its digest, the per-platform check in `check_installed`, the writable-environment check, `container_profile.py` in CI | 1; #296 and #299 merged; SD-039's `sign-in` extra named | 2.5 |
-| 3 | The `container` platform: the launcher, `Host` check, no person token, the refusals of 3.9, the `certifi` default, `BATTEN_PORT`, the HTML redirect, readiness from the source and the table model | 1 | 2.5 |
+| 3 | The `container` platform: `Host` check, no person token, the refusals of 3.9, the `certifi` default, `BATTEN_PORT`, the HTML redirect, readiness from the source and the table model | 1 | 2.5 |
 | 4 | The preparation for `container`: the generated `Containerfile` and its hash check; the example built as an image in CI | 2, 3 | 2 |
 | 5 | The workspace run of section 7, with the image and `lakebase-probe` | 4 | 1.5 |
 | 6 | The acceptance test in containers (section 6) | 4, SD-039's slices 2 to 5 | 3.5 |
