@@ -5,6 +5,7 @@ from __future__ import annotations
 import http.client
 import json
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.error
@@ -22,6 +23,8 @@ from workspace_host_names import (
     workspace,
 )
 from workspace_stores import databricks
+
+RUN_SECONDS = 1800
 
 
 def sync(profile: str, names: HostNames, root: Path) -> None:
@@ -133,6 +136,7 @@ def run_job(profile: str, names: HostNames, steps: list[dict[str, object]]) -> i
         profile, "jobs", "submit", "--no-wait", "--json", json.dumps(body)
     )
     run_id = json.loads(submitted)["run_id"]
+    deadline = time.monotonic() + RUN_SECONDS
     while True:
         run = json.loads(databricks(profile, "jobs", "get-run", str(run_id)))
         if run["state"].get("life_cycle_state") in {
@@ -141,6 +145,13 @@ def run_job(profile: str, names: HostNames, steps: list[dict[str, object]]) -> i
             "INTERNAL_ERROR",
         }:
             break
+        if time.monotonic() > deadline:
+            databricks(profile, "jobs", "cancel-run", str(run_id), check=False)
+            print(
+                f"gave up waiting for run {run_id} after {RUN_SECONDS} s and cancelled it",
+                file=sys.stderr,
+            )
+            return 1
         time.sleep(15)
     out = json.loads(
         databricks(

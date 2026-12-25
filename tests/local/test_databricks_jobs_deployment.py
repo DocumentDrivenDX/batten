@@ -163,7 +163,7 @@ def test_admits_jobs_with_one_service_principal_outside_access(
     "jobs,people,message",
     [
         (None, identities(), "service principal without a jobs requirement"),
-        (JOBS, identities(service=False), "unsupported jobs binding"),
+        (JOBS, identities(service=False), "exactly one service principal"),
         (
             {
                 **JOBS,
@@ -195,7 +195,7 @@ def test_refuses_unsound_jobs_composition(
 
 def test_two_service_principals_are_refused(tmp_path: Path) -> None:
     other = "service-principal:ffffffff-1111-2222-3333-444455556666"
-    with pytest.raises(ValueError, match="unsupported jobs binding"):
+    with pytest.raises(ValueError, match="exactly one service principal.*found 2"):
         build(tmp_path, JOBS, identities(extra=(other,)))
 
 

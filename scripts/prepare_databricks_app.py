@@ -254,6 +254,7 @@ def prepare(
     source directory (the parent of `folder` when omitted), and declared by its hash
     (ADR-024)."""
     data = data or DataBinding()
+    folder.mkdir(parents=True, exist_ok=True)
     if (operations is None) != (roles is None):
         raise ValueError("operations and the roles that may call them go together")
     if entitlements is not None and operations is None:
@@ -311,6 +312,12 @@ def prepare(
         for entry in identities["identityBindings"]
         if entry["principal"].startswith("service-principal:")
     ]
+    if extras and len(services) != 1:
+        raise ValueError(
+            "the release declares jobs, so identityBindings needs exactly one service "
+            'principal to run them as, one starting with "service-principal:"; '
+            f"found {len(services)}"
+        )
     settings = {
         "prefix": declared.get("prefix"),
         "runAs": services[0] if services else None,

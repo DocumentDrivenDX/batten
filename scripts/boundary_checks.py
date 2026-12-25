@@ -196,6 +196,7 @@ WHOLE_ENVIRONMENT = {
     # ADR-025
     ("scripts.operator_profile", "sys.path"),
     ("scripts.operator_profile", "os.environ"),
+    ("scripts.probes.job_app.batten_probe_job", "os.environ"),
 }
 
 
