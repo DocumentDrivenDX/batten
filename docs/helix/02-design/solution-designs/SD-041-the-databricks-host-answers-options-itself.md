@@ -18,8 +18,8 @@ ddx:
 
 # SD-041: The Databricks host answers OPTIONS itself, with no data
 
-**Status**: Accepted, by the owner, 2026-12-25. Slices 1 and 2 are built in the pull request that
-adds this record. It changes no host lock file and no digest table.
+**Status**: Accepted, by the owner, 2026-12-25, with the optional cross-origin policy kept. It
+changes no host lock file and no digest table.
 
 ## 1. The question
 
@@ -42,11 +42,10 @@ What is asked:
 
 1. An anonymous `OPTIONS` to any route of a deployed App answers `204` with an empty body, and
    no handler of the application or of `batten.api` runs.
-2. The answers are counted in the audit without a row per request.
-3. An application cannot start without the layer that gives (1).
-
-There is no cross-origin policy. The request allowed one, declared by the operator, but nothing
-calls a host from a page on another origin, so none is built (3.3).
+2. The operator may declare a cross-origin policy. Without one there is none. With one, a
+   preflight from a named origin is answered by Batten, and still never reaches the application.
+3. The answers are counted in the audit without a row per request.
+4. An application cannot start without the layer that gives (1).
 
 ## 2. What exists today
 
@@ -111,18 +110,42 @@ The answer must be the outermost layer, so that nothing of the application runs 
 - **Liveness.** `/healthz` stays inside the gate layer. The Databricks proxy answers it before
   the App in any case (hosting guide, "Health").
 
-### 3.3 No cross-origin policy
+### 3.3 The optional cross-origin policy
 
-Every `OPTIONS` gets the empty `204`, with no `access-control-*` header and no exception, so a
-browser on another origin cannot make a call that needs a preflight. The gate already refuses
-every cross-origin write.
+Off unless the operator declares it. The operator names the origins in the App's environment, and
+nothing else can: there is no constructor argument and no application setting.
 
-The last version that had a policy is commit `38c47c2d` of pull request 314. If a consumer
-appears, a policy would be added to `OptionsAnswer` on these terms: declared by the operator in
-the App's environment and by nothing else (no constructor argument), exact `https` origins only
-(no wildcard, no `null`, no `http`), reads (`GET` and `HEAD`) only, and `vary: origin` on every
-response. Whether credentials are allowed stays open until a run on a workspace shows that the
-proxy's session cookie is sent on a cross-site request at all.
+- `BATTEN_CORS_ORIGINS`: a comma-separated list of exact origins, `https://name[:port]`. A
+  wildcard, `null`, an `http` origin, a path and an empty list are refused, and a bad value
+  stops the host at start.
+
+With a policy:
+
+- **A preflight** is an `OPTIONS` with an `Origin` in the list, an `Access-Control-Request-Method`
+  of `GET` or `HEAD`, and in `Access-Control-Request-Headers` only `content-type` and
+  `traceparent`. It gets `204`, an empty body, `access-control-allow-origin` with that origin,
+  `access-control-allow-methods: GET, HEAD`, the requested headers in
+  `access-control-allow-headers`, a ten-minute `access-control-max-age` and `vary: origin`.
+- **Any other `OPTIONS`** (an unlisted origin, another method, another header, or no request
+  method) gets the plain `204`, with `vary: origin` and no `access-control-*` header, so the
+  browser refuses the call.
+- **A response to another request** whose `Origin` is listed carries `access-control-allow-origin`
+  with that origin. Every response carries `vary: origin`, listed or not, so a cache cannot hand
+  one origin another's answer. Without these headers a browser rejects the answer, and the
+  preflight alone would do nothing.
+- **Credentials are never allowed.** `access-control-allow-credentials` is never sent, so a
+  browser does not send the person's cookie on a cross-origin call. Behind the Apps proxy such a
+  call arrives without a signed-in person and the gate refuses it. The policy therefore lets a
+  listed origin read only what needs no sign-in, which is nothing today. This is the safe default,
+  and the owner may overrule it; allowing credentials needs a run
+  on a workspace showing that the proxy's session cookie is sent on a cross-site request at all.
+- **Reads only.** The gate requires `Origin` to be the App's own for every method but `GET` and
+  `HEAD` (`RequestGate.refusal`), and the policy does not change that. It cannot open a
+  cross-origin write.
+- **No application code runs for any of these answers.** The reply is Batten's own.
+
+The policy applies on every host that has the layer: the embedded, standalone and prepared
+Databricks hosts, and the local host and its registry, which read the same variable.
 
 ### 3.4 What is counted
 
@@ -170,5 +193,5 @@ it counts and never writes a row.
 | Question | Decision |
 | --- | --- |
 | Is one counter row a window enough? | Yes. A row for each request would let anonymous callers fill the audit. The count is exact; the row comes with the next `OPTIONS` or when the host closes. |
-| A cross-origin policy? | None. No consumer; it would be a security surface that no workspace run has tested. 3.3 says how it would be added. |
+| Is a cross-origin policy built? | Yes, optional and off by default, kept at the owner's decision. Origins are exact https only, reads only and never credentials. It has not been run on a workspace. |
 | Do the standalone and prepared hosts get it? | Yes, for one answer on every Databricks host. Their gate already refuses anonymous callers; they now answer `204`, with no row for each request. |

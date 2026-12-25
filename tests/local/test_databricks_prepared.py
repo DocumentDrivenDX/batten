@@ -1,6 +1,7 @@
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
+import pytest
 from batten.contracts import (
     Actor,
     ArtifactRef,
@@ -133,3 +134,29 @@ def test_the_prepared_host_answers_options_before_the_gate() -> None:
                 assert (found.status_code, found.content) == (204, b""), path
     assert probe.calls == []
     assert probe.captured == ["ingress:options"]
+
+
+def test_the_prepared_host_answers_a_listed_preflight_before_the_gate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    listed = "https://reader.example.test"
+    monkeypatch.setenv("BATTEN_CORS_ORIGINS", listed)
+    auth = DatabricksPersonIdentities(
+        {f"user:{USERNAME}": {"id": "91@42", "email": USERNAME, "roles": ["writer"]}},
+        {"save": frozenset({"writer"})},
+        verify,
+    )
+    probe = Probe()
+    host = create_host(
+        HostConfig(ArtifactRef("app", "model"), (Operation("save", True),), 1, 1.0),
+        HostServices(auth, probe, probe, "owned"),
+    )
+    app = create_app(host, auth, origin=ORIGIN, api_digest=API, max_body_bytes=128)
+    asked = {"origin": listed, "access-control-request-method": "GET"}
+    with TestClient(app, base_url=ORIGIN) as client:
+        for path in ("/api/operations/save", "/nowhere"):
+            found = client.options(path, headers=asked)
+            assert (found.status_code, found.content) == (204, b""), path
+            assert found.headers["access-control-allow-origin"] == listed
+            assert "access-control-allow-credentials" not in found.headers
+    assert probe.calls == []

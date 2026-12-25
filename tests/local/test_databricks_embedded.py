@@ -246,6 +246,32 @@ def test_a_signed_in_options_is_answered_the_same_way(place: Place) -> None:
     assert seen == []
 
 
+def test_a_declared_cors_policy_answers_the_preflight_and_still_reaches_nothing(
+    place: Place, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[str] = []
+    listed = "https://reader.example.test"
+    monkeypatch.setenv("BATTEN_CORS_ORIGINS", listed)
+    host = place.host()
+    asked = {"origin": listed, "access-control-request-method": "GET"}
+    with TestClient(catching(host, seen), base_url=ORIGIN) as nobody:
+        for path in PATHS:
+            found = nobody.options(path, headers=asked)
+            assert (found.status_code, found.content) == (204, b""), path
+            assert found.headers["access-control-allow-origin"] == listed
+            assert "access-control-allow-credentials" not in found.headers
+        elsewhere = nobody.options(
+            "/data", headers={**asked, "origin": "https://x.test"}
+        )
+        assert "access-control-allow-origin" not in elsewhere.headers
+        write = nobody.options(
+            "/data", headers={**asked, "access-control-request-method": "POST"}
+        )
+        assert "access-control-allow-origin" not in write.headers
+    assert seen == []
+    assert place.worker.calls == []
+
+
 def test_the_host_does_not_open_unless_the_application_is_served_through_its_front(
     place: Place,
 ) -> None:

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
 
-from batten.asgi import IngressDenials, OptionsAnswer
+from batten.asgi import IngressDenials, OptionsAnswer, cors_from_environment
 from batten.contracts import Actor, Observations, correlated
 from starlette.applications import Starlette
 from starlette.datastructures import MutableHeaders
@@ -158,7 +158,7 @@ def answer_options(
     built: list[OptionsAnswer] = []
 
     def outermost(app: ASGIApp) -> ASGIApp:
-        built.append(OptionsAnswer(app, log=log))
+        built.append(OptionsAnswer(app, log=log, policy=cors_from_environment()))
         return built[-1]
 
     app.add_middleware(outermost)

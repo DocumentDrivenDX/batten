@@ -35,3 +35,22 @@ async def test_the_standalone_host_answers_options_before_the_gate(
     assert ("identity:refused",) in rows
     assert rows.count(("identity:refused",)) == 1
     assert ("ingress:options",) in rows
+
+
+async def test_the_standalone_host_answers_a_listed_preflight_itself(
+    place: Place, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    listed = "https://reader.example.test"
+    monkeypatch.setenv("BATTEN_CORS_ORIGINS", listed)
+    app = place.standalone(place.path / "audit")
+    port = free_port()
+    asked = {"origin": listed, "access-control-request-method": "GET"}
+    async with (
+        serving(app, port),
+        httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}", timeout=10) as http,
+    ):
+        for path in ("/api/operations/submit", "/api/session", "/nowhere"):
+            found = await http.request("OPTIONS", path, headers=asked)
+            assert (found.status_code, found.content) == (204, b""), path
+            assert found.headers["access-control-allow-origin"] == listed
+            assert "access-control-allow-credentials" not in found.headers

@@ -5,7 +5,7 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Any
 
 import pytest
-from batten.asgi import OptionsAnswer
+from batten.asgi import CorsPolicy, OptionsAnswer, cors_from_environment
 from batten.contracts import Actor, audit_facts
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -38,6 +38,11 @@ class Broken(Log):
         raise OSError("disk")
 
 
+LISTED = "https://listed.example.test"
+OTHER = "https://other.example.test"
+POLICY = CorsPolicy(frozenset({LISTED}))
+
+
 class Clock:
     now = 0.0
 
@@ -46,7 +51,7 @@ class Clock:
 
 
 class Lab:
-    def __init__(self) -> None:
+    def __init__(self, policy: CorsPolicy | None = None) -> None:
         self.calls: list[str] = []
         self.log: Log | None = Log()
         self.clock = Clock()
@@ -71,6 +76,7 @@ class Lab:
         self.answer = OptionsAnswer(
             app,
             log=lambda: self.log,
+            policy=policy,
             on_start=self.start,
             monotonic=self.clock,
         )
@@ -177,3 +183,99 @@ def test_a_preflight_is_answered_like_any_other_options(lab: Lab) -> None:
     assert (found.status_code, found.content) == (204, b"")
     assert not {k for k in found.headers if k.startswith("access-control")}
     assert lab.calls == []
+
+
+def asked(
+    origin: str, method: str = "GET", headers: str | None = None
+) -> dict[str, str]:
+    found = {"origin": origin, "access-control-request-method": method}
+    return (
+        found
+        if headers is None
+        else {**found, "access-control-request-headers": headers}
+    )
+
+
+def test_a_listed_preflight_is_answered_by_the_host_and_calls_nothing() -> None:
+    lab = Lab(POLICY)
+    with TestClient(lab.answer) as anonymous:
+        found = anonymous.options(
+            "/page", headers=asked(LISTED, "GET", "Content-Type, traceparent")
+        )
+    assert (found.status_code, found.content) == (204, b"")
+    assert found.headers["access-control-allow-origin"] == LISTED
+    assert found.headers["access-control-allow-methods"] == "GET, HEAD"
+    assert found.headers["access-control-allow-headers"] == "content-type, traceparent"
+    assert found.headers["access-control-max-age"] == "600"
+    assert found.headers["vary"] == "origin"
+    assert "access-control-allow-credentials" not in found.headers
+    assert lab.calls == []
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        asked(OTHER),
+        asked(LISTED, "DELETE"),
+        asked(LISTED, "POST"),
+        asked(LISTED, "GET", "authorization"),
+        asked(LISTED, "GET", "content-type, x-other"),
+        {"origin": LISTED},
+        {},
+    ],
+)
+def test_a_preflight_outside_the_policy_is_a_plain_204(headers: dict[str, str]) -> None:
+    lab = Lab(POLICY)
+    with TestClient(lab.answer) as anonymous:
+        found = anonymous.options("/anything", headers=headers)
+    assert (found.status_code, found.content) == (204, b"")
+    assert not {k for k in found.headers if k.startswith("access-control")}
+    assert lab.calls == []
+
+
+def test_a_response_names_a_listed_origin_and_varies_on_every_origin() -> None:
+    lab = Lab(POLICY)
+    with TestClient(lab.answer) as anonymous:
+        listed = anonymous.get("/page", headers={"origin": LISTED})
+        other = anonymous.get("/page", headers={"origin": OTHER})
+        none = anonymous.get("/page")
+    assert listed.headers["access-control-allow-origin"] == LISTED
+    for found in (listed, other, none):
+        assert found.headers["vary"] == "origin"
+        assert "access-control-allow-credentials" not in found.headers
+    assert "access-control-allow-origin" not in other.headers
+    assert "access-control-allow-origin" not in none.headers
+
+
+@pytest.mark.parametrize(
+    "origins",
+    [
+        "",
+        " , ",
+        "*",
+        "null",
+        "http://a.test",
+        "http://localhost:8080",
+        "https://a.test/path",
+        "https://*.test",
+        "a.test",
+        "https://a.test, ftp://b.test",
+    ],
+)
+def test_a_policy_names_exact_https_origins(origins: str) -> None:
+    with pytest.raises(ValueError, match="exact https origins"):
+        CorsPolicy.declared(origins)
+
+
+def test_the_operator_declares_the_policy_in_the_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("BATTEN_CORS_ORIGINS", raising=False)
+    assert cors_from_environment() is None
+    monkeypatch.setenv("BATTEN_CORS_ORIGINS", " https://a.test , https://b.test:8443 ")
+    assert cors_from_environment() == CorsPolicy(
+        frozenset({"https://a.test", "https://b.test:8443"})
+    )
+    monkeypatch.setenv("BATTEN_CORS_ORIGINS", "http://a.test")
+    with pytest.raises(ValueError, match="exact https origins"):
+        cors_from_environment()
