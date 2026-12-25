@@ -950,8 +950,9 @@ included. So:
 
    Do not try the platform's roles API for this. On Autoscaling projects a role made through it gets a password
    the platform generates, but the role carries `REPLICATION`, which neither `ALTER ROLE` (the role belongs to the
-   control plane) nor the API can remove, so UMF's install check refuses it as the host login (checked on a
-   throwaway project on 2026-12-25). The login created in SQL, as above, stays the route.
+   control plane) nor the API can remove. UMF's install check would refuse such a login as the host login because
+   of its `rolreplication`, which the trial read from the catalog on a throwaway project on 2026-12-25; no UMF
+   install was run against it. The login created in SQL, as above, stays the route.
 3. Put the whole connection string in that secret: `host`, `port`, `dbname`, `user`, `password`,
    `sslmode=verify-full` and `sslrootcert=/etc/ssl/certs/ca-certificates.crt`.
 4. Bind the data with the DSN binding, `{"connection": "dsn", "identity": "shared"}`, and name the login as

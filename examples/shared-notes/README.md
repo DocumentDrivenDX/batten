@@ -3,7 +3,9 @@
 A small release for trying a shared table installation (SD-035) on Lakebase. Its model has one table and
 `owner` rules only, because the first shared release of UMF refuses group rules and `currentPrincipal`. It needs
 no application code: the standalone host serves its two operations, `list_notes` and `add_note`. The native
-shared tests load this model and configuration, so CI keeps them true.
+shared tests load this model and configuration, so CI keeps them true. The workspace run used this model under the
+module name `notes` (schema `notes_app`, roles `notes_*`); the names were aligned with the tests afterwards, so the
+example is not byte-identical to what ran.
 
 - `notes.umf.json`: the model. Wrap it as `notes.bab` as the [time tracker](../time-tracker/README.md) does, adding
   `"authorization": {"list_notes": {"kind": "roles", "roles": ["member"]}, "add_note": {"kind": "roles", "roles": ["member"]}}`
