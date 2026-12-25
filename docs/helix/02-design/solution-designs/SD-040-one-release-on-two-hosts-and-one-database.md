@@ -183,12 +183,14 @@ The two prefixes do not overlap only because the staff deployment mints no `invi
   deploy runs no inspection. So batten's start check (`signing.observe_head`, one refusal table for both
   hosts) also checks its own login against UMF's login rule. The rule exists once, as a pure UMF operation
   over catalog facts (section 5). The host reads the facts: `pg_roles`, `pg_auth_members` with its options,
-  and the privilege answers for the key and signer tables. It reads only the catalog and takes no lifecycle
+  and the privilege answers on the key and signer tables for the login and for each role it reaches. It
+  reads only the catalog and takes no lifecycle
   or table lock. It passes them to that operation with the kinds it expects, and maps the answer. Batten
   holds no SQL copy of the rule. The host cannot read the signer table, so the kinds it expects come from
   the deployment: a person-only deployment (3.4) expects `personRole` alone, and the staff deployment
-  expects `personRole` and `batchRole`. The probe above then confirms the signer's name. UMF's answer maps
-  to these refusals in that table, with a test for each:
+  expects `personRole` and `batchRole`. The probe above then confirms the signer's name. UMF's four answers
+  (`cannot-log-in`, `privileged`, `reaches-identity-tables`, `wrong-roles`, section 5) map one to one, in
+  that order, to these refusals in that table, with a test for each:
 
   | Refusal | When |
   | --- | --- |
@@ -597,8 +599,11 @@ limited to each host's own rows, and the database's statistics hidden. That is a
   a signer or widen its prefixes, with no history entry and no head change (section 5). It needs no command:
   a direct `UPDATE` of the signer rows leaves no command audit record, and an added login that passes the
   login rule, such as a SET-only role the attacker controls, passes inspection's other checks. What
-  detects it is the signer digest, which covers every signer's logins, kinds, prefixes, roles and key ids
-  (section 5). The operator runbook records it after each signer or key change and passes it to every
+  detects it is the signer digest, which covers every signer's logins, kinds, prefixes, roles and key ids,
+  and changes when any key is added, removed or replaced (section 5). It detects changes only: it does not
+  detect whoever acts as the owner role reading an existing key and using it. If UMF's contract cannot make
+  the digest change for a key replaced in place under the same id, this item must name such a replacement as
+  not detected. The operator runbook records it after each signer or key change and passes it to every
   inspection (`--expect-signers`, 3.3). A login or key added under the owner role is then refused at the next
   inspection that carries the expected digest, checked by the machine, not by eye. Until that inspection
   runs, the added login or key works. The `tables-migrate --signer` command also writes an audit row to
@@ -632,7 +637,11 @@ not part of the retained configuration, not in any digest, and not in the migrat
 - **Inspection returns the signers and their digest.** It returns data or a refusal, and prints nothing;
   the host's operator command prints it. The data is every signer's name, logins, kinds, subject prefixes,
   roles and key ids, never key material. The digest comes from a pure core function behind the one
-  dispatch: canonical JSON with signers ordered by name, and each list in byte order, then SHA-256.
+  dispatch: canonical JSON with signers ordered by name, and each list in byte order, then SHA-256. The
+  digest must change when any key is added, removed or replaced, a key replaced in place under the same id
+  included. Key material never leaves the database and appears in no output; how the digest covers a
+  replaced key (for example a fingerprint of each key computed inside the database, folded into the digest
+  and never returned on its own) is for CONTRACT-087's text to fix.
   Inspection accepts an optional expected signer digest and refuses on a mismatch
   (`identity-signers-changed`), as it already does for expected heads. This is the only way to catch a
   direct write by the owner role that passes every other check.
@@ -685,8 +694,9 @@ host starts.
 
 **The login rule exists once.** It is a pure operation over catalog facts: the login's attributes, its
 memberships with their SET, INHERIT and ADMIN options, the attributes of every role it reaches, and the
-privilege answers for the key and signer tables, with the kinds expected. It returns pass or the rule that
-failed. UMF's installation, signer change and inspection call it on the facts they read. A host's start
+privilege answers on the key and signer tables for the login and for each role it reaches, with the kinds
+expected. It returns pass or one of four answers, one per rule: `cannot-log-in`, `privileged`,
+`reaches-identity-tables` and `wrong-roles`. Batten SD-040 3.3 maps them one to one to its refusals. UMF's installation, signer change and inspection call it on the facts they read. A host's start
 check reads the same facts and calls the same operation (batten SD-040 3.3), so no host holds a copy.
 
 **Keys.** Each key belongs to exactly one signer. One or two keys are active per signer. Key commands take
