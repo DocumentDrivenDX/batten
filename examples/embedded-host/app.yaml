@@ -1,5 +1,8 @@
 command:
   - python
+  - -P
+  - -m
+  - batten.hosting.databricks.apps
   - app.py
 env:
   - name: BATTEN_DATABASE_URL

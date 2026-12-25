@@ -47,7 +47,6 @@ from batten.permissions import (
 )
 from batten.permissions.sqlite import SqliteEventStore
 from batten.runtime import create_host
-from starlette.requests import Request
 from test_databricks_jobs_deployment import JOBS, SP, USER, Log, build, identities
 
 OPS = Approver("ops", frozenset({"operator"}))
@@ -134,11 +133,6 @@ class Provider:
 
     async def aclose(self) -> None:
         return None
-
-
-def request_for(token: str | None) -> Request:
-    headers = [(b"x-forwarded-access-token", token.encode())] if token else []
-    return Request({"type": "http", "headers": headers})
 
 
 async def approve(
@@ -276,16 +270,16 @@ async def test_a_person_runs_governed_data_on_their_own_token(tmp_path: Path) ->
     async with host:
         assert await host.admit(deployment.artifact)
         call = OperationCall("submit", {}, person, "a" * 32)
-        with identity.bind(person, request_for("tok-person")):
+        with identity.vault.hold(person, "tok-person"):
             outcome = await call_in_scope(host, call, True)
         assert outcome.status == "succeeded" and seen == [(("inv-1",),)]
         assert api.tokens == ["tok-person"]
-        with identity.bind(person, request_for(None)):
+        with identity.vault.hold(person, None):
             refused = await call_in_scope(
                 host, OperationCall("submit", {}, person, "b" * 32), True
             )
         assert refused.status != "succeeded" and api.tokens == ["tok-person"]
-        with identity.bind(person, request_for("tok-person")):
+        with identity.vault.hold(person, "tok-person"):
             bare = await call_in_scope(
                 host, OperationCall("submit", {}, person, "c" * 32), False
             )
@@ -303,7 +297,7 @@ async def test_forwarded_credentials_belong_to_the_signed_in_person_only(
     service = Actor(SP, session="x", kind="batch")
     credentials = identity.credentials
     assert await credentials.credential(person) is None
-    with identity.bind(person, request_for("tok")):
+    with identity.vault.hold(person, "tok"):
         assert await credentials.credential(person) == "tok"
         assert await credentials.credential(Actor(USER, session="other")) is None
         assert await credentials.credential(service) is None

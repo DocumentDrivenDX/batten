@@ -4,13 +4,13 @@ import asyncio
 import hashlib
 import hmac
 import time
-from collections.abc import Callable, Generator, Iterable, Mapping
-from contextlib import contextmanager
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, cast
 
 from batten.contracts import Actor
 from batten.hosting.local.artifacts import may_call
+from batten.hosting.sources import SignedIn
 from starlette.requests import Request
 
 from ._admission import (
@@ -24,17 +24,17 @@ from ._admission import (
     guest,
     refuse_reused_logins,
 )
+from ._apps_headers import rostered
 from ._credentials import CEILING_SECONDS, ForwardedCredentials, TokenVault
 from ._deployment import IDENTITY, Deployment
 from ._documents import identity_form, user_id, workspaces
-from ._forwarded import MAX_TOKEN_BYTES, ForwardedPeople, clean
 from ._group_names import EffectivePeople, GroupNames, worker_groups
 from ._invited import UNAVAILABLE, InvitedPeople
 from ._job_identity import JobIdentity
+from ._platforms import APPS_PLATFORM, Platform
 from ._workspace_me import TokenVerifier, Verified, WorkspaceMe
 
 INTERFACE = {"id": "batten.identity", "version": "1"}
-TOKEN_HEADER = "x-forwarded-access-token"
 SNAPSHOT = "snapshot"
 UNVERIFIED = "unverified"
 RETRY_SECONDS = 10.0
@@ -67,6 +67,7 @@ class DatabricksPersonIdentities:
         token_ceiling: float = CEILING_SECONDS,
         group_names: GroupNames = None,
         inviting: bool = False,
+        platform: Platform = APPS_PLATFORM,
     ) -> None:
         if (group_roles or admitting) and verifier is None:
             raise ValueError("group roles need token verification")
@@ -86,7 +87,7 @@ class DatabricksPersonIdentities:
         self.first_admissions: FirstAdmissions | None = None
         self._inviting, self.invited = inviting, cast(InvitedPeople | None, None)
         self._grants = grants
-        self._forwarded = ForwardedPeople(self.people)
+        self.platform, self.source = platform, platform.source()
         self.vault = TokenVault(token_ceiling, clock)
         self.credentials = ForwardedCredentials(self.vault)
         self._verifier, self._ttl, self._clock = verifier, verification_ttl, clock
@@ -110,12 +111,20 @@ class DatabricksPersonIdentities:
             self.guests.clear()
             self._admitted.clear()
 
-    def identify(self, request: Request) -> Actor | str:
-        found = self._forwarded.identify(request)
-        if found != "unknown" or not (self._admitting or self._inviting):
-            return found
-        subject = f"user:{request.headers['x-forwarded-email']}"
-        session = request.headers["x-forwarded-user"]
+    async def identify(self, request: Request) -> Actor | str:
+        found = await self.source.identify(request)
+        return found if isinstance(found, str) else self.actor_of(found)
+
+    async def resolve(self, request: Request) -> Actor | None:
+        found = await self.source.identify(request)
+        actor = rostered(self.people, found) if isinstance(found, SignedIn) else None
+        return actor if isinstance(actor, Actor) else None
+
+    def actor_of(self, found: SignedIn) -> Actor | str:
+        actor = rostered(self.people, found)
+        if actor != "unknown" or not (self._admitting or self._inviting):
+            return actor
+        subject, session = f"user:{found.email}", found.session
         if not identity_form(subject, session):
             return "malformed"
         if user_id(session) in self._roster_ids:
@@ -123,9 +132,6 @@ class DatabricksPersonIdentities:
         if self._workspaces and session.split("@", 1)[1] not in self._workspaces:
             return "mismatch"
         return Actor(subject, session=session)
-
-    def resolve(self, request: Request) -> Actor | None:
-        return self._forwarded.resolve(request)
 
     async def check(self, actor: Actor, operation: str) -> bool:
         if not await self.still_admitted(actor) or (
@@ -139,6 +145,7 @@ class DatabricksPersonIdentities:
             actor.kind != "person"
             or not actor.subject.startswith("user:")
             or actor.session is None
+            or not await self.source.still_signed_in(actor.session)
         ):
             return False
         entry = self.people.get(actor.subject)
@@ -335,19 +342,6 @@ class DatabricksPersonIdentities:
         self._groups.pop(actor.subject, None)
         self.guests.end(actor)
 
-    @contextmanager
-    def bind(self, actor: Actor, request: Request) -> Generator[None]:
-        tokens = request.headers.getlist(TOKEN_HEADER)
-        with self.vault.hold(actor, tokens[0] if len(tokens) == 1 else None):
-            yield
-
-    @staticmethod
-    def token_of(request: Request) -> str | None:
-        tokens = request.headers.getlist(TOKEN_HEADER)
-        if len(tokens) == 1 and clean(tokens[0], MAX_TOKEN_BYTES):
-            return tokens[0]
-        return None
-
 
 class DatabricksIdentities(DatabricksPersonIdentities):
     def __init__(
@@ -358,7 +352,10 @@ class DatabricksIdentities(DatabricksPersonIdentities):
         verification_ttl: float = 60.0,
         clock: Callable[[], float] = time.monotonic,
         token_ceiling: float = CEILING_SECONDS,
+        platform: Platform = APPS_PLATFORM,
     ) -> None:
+        if deployment.platform != platform.name:
+            raise ValueError("the deployment was prepared for another host platform")
         super().__init__(
             deployment.identities,
             deployment.grants,
@@ -371,6 +368,7 @@ class DatabricksIdentities(DatabricksPersonIdentities):
             group_names=deployment.group_names,
             inviting=deployment.invitations is not None
             and deployment.invitations.allowance is not None,
+            platform=platform,
         )
         self._worker = deployment.command is not None
         if deployment.data.per_person:
@@ -401,7 +399,6 @@ __all__ = [
     "DatabricksIdentities",
     "DatabricksPersonIdentities",
     "EffectivePeople",
-    "ForwardedPeople",
     "JobIdentity",
     "TokenVault",
     "TokenVerifier",

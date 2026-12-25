@@ -10,7 +10,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from ._join import JOIN_PATH, SCRIPT_PATH, join_response
-from .identity import TOKEN_HEADER, DatabricksPersonIdentities
+from .identity import DatabricksPersonIdentities
 
 NO_STORE = {"cache-control": "no-store", "x-content-type-options": "nosniff"}
 BODIES = {"http.response.body", "http.response.zerocopysend"}
@@ -56,6 +56,7 @@ class RequestGate:
     ) -> None:
         self._app, self._log, self._headers = app, log, headers
         self._identities, self._hostname, self._origin = identities, hostname, origin
+        self._platform = identities.platform
         self._invalid_as_400 = invalid_as_400
         self._denials: tuple[Observations, IngressDenials] | None = None
 
@@ -73,19 +74,17 @@ class RequestGate:
         )
 
     async def refusal(self, request: Request) -> tuple[Actor | None, str | None]:
-        found = self._identities.identify(request)
-        if not isinstance(found, Actor):
-            return None, found
-        if request.headers.getlist("x-forwarded-host") != [self._hostname]:
+        actor = await self._identities.identify(request)
+        if isinstance(actor, str):
+            return None, actor
+        if self._platform.host_of(request) != [self._hostname]:
             return None, "host"
         if request.method not in {"GET", "HEAD"} and request.headers.getlist(
             "origin"
         ) != [self._origin]:
             return None, "origin"
-        reason = await self._identities.refusal(
-            found, self._identities.token_of(request)
-        )
-        return (found, None) if reason is None else (None, reason)
+        reason = await self._identities.refusal(actor, self._platform.token_of(request))
+        return (actor, None) if reason is None else (None, reason)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "lifespan":
@@ -124,14 +123,14 @@ class RequestGate:
             await refused(scope, receive, sending)
             return
         request.state.actor = actor
-        token = self._identities.token_of(request)
+        token = self._platform.token_of(request)
         door = self._identities.invited
         if door is not None and door.only(self._identities, actor.subject):
             token = None
         kept = [
             (name, value)
             for name, value in scope["headers"]
-            if name.lower() != TOKEN_HEADER.encode()
+            if name.lower() not in self._platform.private
         ]
         try:
             with (

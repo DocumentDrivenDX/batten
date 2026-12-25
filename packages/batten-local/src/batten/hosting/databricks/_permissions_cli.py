@@ -14,6 +14,7 @@ from batten.postgres import ConnectionSource, SourceSettings
 from batten.postgres.permissions import COMPONENT, LedgerKeys, PostgresEventStore
 from batten.umf_postgres.local.hosted_worker import require_tls_dsn
 
+from ._environment import required_secret
 from ._stores import ledger_key
 
 
@@ -196,7 +197,7 @@ def permissions_command(argv: list[str]) -> int:
     try:
         args = parser().parse_args(argv)
         dsn = require_tls_dsn(os.environ["BATTEN_DATABASE_URL"])
-        keys = LedgerKeys(ledger_key(os.environ["BATTEN_LEDGER_KEY"]))
+        keys = LedgerKeys(ledger_key(required_secret("BATTEN_LEDGER_KEY")))
         return asyncio.run(run(args, dsn, keys))
     except (KeyError, OSError, ValueError, PermissionsError) as error:
         print(f"permissions refused: {error}", file=sys.stderr)

@@ -210,7 +210,7 @@ async def test_the_service_principal_cannot_sign_in_over_http(
         (b"x-forwarded-email", b"worker@example.org"),
         (b"x-forwarded-user", SP_ID.encode()),
     ]
-    assert http.resolve(Request({"type": "http", "headers": headers})) is None
+    assert await http.resolve(Request({"type": "http", "headers": headers})) is None
     assert deployment.jobs is not None
     service = JobIdentity(deployment, deployment.jobs).actor()
     assert service.kind == "batch"

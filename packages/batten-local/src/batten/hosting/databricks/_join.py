@@ -25,11 +25,15 @@ could not read would otherwise get a second permanent id (SD-034 5.2 step 2)."""
 
 
 def _before(
-    request: Request, found: Actor | str, hostname: str, origin: str
+    request: Request,
+    found: Actor | str,
+    identities: DatabricksPersonIdentities,
+    hostname: str,
+    origin: str,
 ) -> str | None:
-    if not isinstance(found, Actor):
+    if isinstance(found, str):
         return found
-    if request.headers.getlist("x-forwarded-host") != [hostname]:
+    if identities.platform.host_of(request) != [hostname]:
         return "host"
     if request.method in {"GET", "HEAD"}:
         return None
@@ -45,10 +49,11 @@ async def join_response(
     origin: str,
     refuse: Callable[[str], Awaitable[Response]],
 ) -> Response:
-    door, found = identities.invited, identities.identify(request)
-    reason = _before(request, found, hostname, origin)
-    if reason is not None or door is None or not isinstance(found, Actor):
+    door, found = identities.invited, await identities.identify(request)
+    reason = _before(request, found, identities, hostname, origin)
+    if reason is not None or door is None or isinstance(found, str):
         return await refuse(reason or "unknown")
+    actor = found
     if request.method != "POST":
         script = request.url.path == SCRIPT_PATH
         kind = "text/javascript" if script else "text/html"
@@ -56,16 +61,17 @@ async def join_response(
     body = await read_body(request)
     given = body if isinstance(body, dict) else {}
     token, fields = given.get("token"), given.get("fields", {})
-    reason = await door.check(found, token, fields)
+    reason = await door.check(actor, token, fields)
     group = None
     if reason is None:
-        token_of = identities.token_of(request)
-        group = await identities.refusal(found, token_of, invited=False)
+        group = await identities.refusal(
+            actor, identities.platform.token_of(request), invited=False
+        )
         reason = None if group in OUTSIDE else group
     if reason is not None:
         return await refuse(reason)
     on_roster = group is None
-    if await door.join(found, cast(str, token), cast(dict, fields), on_roster):
+    if await door.join(actor, cast(str, token), cast(dict, fields), on_roster):
         return JSONResponse(
             {"status": "denied", "code": "denied"}, status_code=403, headers=STATIC
         )

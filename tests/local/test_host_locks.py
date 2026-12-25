@@ -447,6 +447,7 @@ def test_a_module_that_cannot_be_located_is_refused(
     "path",
     [
         "examples/time-tracker/databricks/app.yaml",
+        "examples/embedded-host/app.yaml",
         "examples/time-tracker/databricks/databricks.yml",
         "scripts/workspace_host_build.py",
     ],

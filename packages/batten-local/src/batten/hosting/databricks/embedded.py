@@ -35,6 +35,7 @@ from ._environment import (
 from ._gate import NO_STORE, RequestGate
 from ._job_command import job_command
 from ._model_serving import serving_alias
+from ._platforms import Platform, process_platform
 from ._realtime import realtime_route
 from ._relational import ConnectionBudget, connection_for
 from ._routes import (
@@ -59,6 +60,8 @@ if TYPE_CHECKING:
     from tether.client.postgres import PostgresResources
 
 UNAVAILABLE = {"status": "unavailable", "code": "unavailable"}
+PROBE = "/readyz"
+SIGN_IN = "/_batten/sign-in/"
 
 
 @dataclass(frozen=True)
@@ -71,17 +74,34 @@ class Readiness:
 
 
 class _Front:
-    def __init__(self, app: ASGIApp, owner: EmbeddedHost, gate: RequestGate) -> None:
+    def __init__(
+        self,
+        app: ASGIApp,
+        owner: EmbeddedHost,
+        gate: RequestGate,
+        sign_in: Sequence[BaseRoute],
+    ) -> None:
         self._app, self._owner, self._gate = app, owner, gate
+        self._sign_in = Router(list(sign_in)) if sign_in else None
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self._gate(scope, receive, send)
         elif self._owner.alive(scope):
             await JSONResponse({"status": "ok"}, headers=NO_STORE)(scope, receive, send)
+        elif scope["path"] == PROBE and scope["method"] in {"GET", "HEAD"}:
+            found = await self._owner.readiness()
+            reply = JSONResponse(
+                {"ready": found.ready},
+                status_code=200 if found.ready else 503,
+                headers=NO_STORE,
+            )
+            await reply(scope, receive, send)
         elif not self._owner.serving:
             reply = JSONResponse(UNAVAILABLE, status_code=503, headers=NO_STORE)
             await reply(scope, receive, send)
+        elif self._sign_in is not None and scope["path"].startswith(SIGN_IN):
+            await self._sign_in(scope, receive, send)
         else:
             await self._gate(scope, receive, send)
 
@@ -95,6 +115,7 @@ class EmbeddedHost:
         origin: str,
         audit: Path,
         verifier: TokenVerifier | None,
+        platform: Platform,
         bindings: DatabricksBindings | None = None,
         ledger_key: bytes | None = None,
         authors: tuple[str, ...] = (),
@@ -111,7 +132,7 @@ class EmbeddedHost:
         self._origin, self._hostname = origin, hostname_of(origin)
         limits = limits or Limits()
         self._identities = DatabricksIdentities(
-            deployment, verifier, token_ceiling=limits.token_seconds
+            deployment, verifier, token_ceiling=limits.token_seconds, platform=platform
         )
         self._serving = Serving(
             deployment,
@@ -138,6 +159,7 @@ class EmbeddedHost:
         *,
         bindings: DatabricksBindings | None = None,
     ) -> EmbeddedHost:
+        platform = process_platform()
         admitted = admit(bundle, deployment)
         stores = admitted.stores
         budget = ConnectionBudget.from_environment(
@@ -159,6 +181,7 @@ class EmbeddedHost:
             ),
             host_material=material_from_environment(admitted),
             identity_key=identity_key_from_environment(admitted),
+            platform=platform,
         )
 
     def gate(self, app: ASGIApp) -> ASGIApp:
@@ -172,7 +195,7 @@ class EmbeddedHost:
             {},
             invalid_as_400=False,
         )
-        return _Front(app, self, gate)
+        return _Front(app, self, gate, self._identities.source.routes())
 
     def alive(self, scope: Scope) -> bool:
         return scope["path"] == self._liveness and scope["method"] in {"GET", "HEAD"}
@@ -307,8 +330,9 @@ class EmbeddedHost:
         record = PostgresAudit(started.family.source, started.family.scope)
         audit = "ready" if await record.ready() else "unavailable"
         host = "draining" if self._draining else await started.host.readiness()
+        signed = self._identities.source.ready()
         return Readiness(
-            host == "running" and audit == "ready",
+            host == "running" and audit == "ready" and signed,
             host,
             audit,
             "none" if started.agents is None else "open",

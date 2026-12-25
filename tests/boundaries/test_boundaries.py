@@ -49,6 +49,18 @@ def test_forbidden_source_is_rejected(tmp_path: Path, relative: str, text: str) 
         inspect(tmp_path / "bad", [path], {})
 
 
+def test_a_platform_header_is_named_only_by_the_apps_source(tmp_path: Path) -> None:
+    named = "H = 'X-Forwarded-Host'\n__all__ = []\n"
+    source = write(
+        tmp_path, "apps", "hosting/databricks/_apps_headers.py", named.lower()
+    )
+    inspect(tmp_path / "apps", [source], {})
+    for relative in ("hosting/databricks/_gate.py", "hosting/local/_cookie.py"):
+        path = write(tmp_path, relative.replace("/", "-"), relative, named)
+        with pytest.raises(ValueError, match="platform header"):
+            inspect(tmp_path / relative.replace("/", "-"), [path], {})
+
+
 def test_import_cycle_is_rejected(tmp_path: Path) -> None:
     directory = tmp_path / "cycle/packages/example/src/batten/storage"
     directory.mkdir(parents=True)

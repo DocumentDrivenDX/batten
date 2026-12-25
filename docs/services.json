@@ -295,9 +295,11 @@
         "batten.hosting.databricks.embedded",
         "batten.hosting.databricks.prepared",
         "batten.hosting.databricks.approval",
-        "batten.hosting.invited"
+        "batten.hosting.databricks.apps",
+        "batten.hosting.invited",
+        "batten.hosting.sources"
       ],
-      "summary": "The Databricks request gate resolves a forwarded person against the roster and declared grants. It can serve a prepared Batten Host, with its own verified identity service, over the shared operation transport. The installed host supplies the batch identity and request token vault. An application that owns the HTTP app can embed the host instead (`batten.hosting.databricks.embedded`). Operators can deploy the permission approval app separately and manage decisions with the permissions commands. A standalone deployment is described by a host descriptor (CONTRACT-004) whose `app-data` binding names consumer, requirement, provider, placement, ownership, resource and settings; The host admits the `app-data` data binding only with an exact provider and settings pair (`tests/local/test_databricks_relational.py`); other profile checks in `_deployment.py` are not tested individually. The Databricks providers themselves belong to their capabilities (object-storage, governed-data, scheduled-jobs, secrets, platform-assets, ai-model, the PostgreSQL stores), not to a separate `batten.databricks` module.",
+      "summary": "The Databricks request gate asks an identity source (`batten.hosting.sources`; the Apps forwarded headers today) who is signed in and resolves that person against the roster and declared grants. It can serve a prepared Batten Host, with its own verified identity service, over the shared operation transport. The installed host supplies the batch identity and request token vault. An application that owns the HTTP app can embed the host instead (`batten.hosting.databricks.embedded`). Operators can deploy the permission approval app separately and manage decisions with the permissions commands. A standalone deployment is described by a host descriptor (CONTRACT-004) whose `app-data` binding names consumer, requirement, provider, placement, ownership, resource and settings; The host admits the `app-data` data binding only with an exact provider and settings pair (`tests/local/test_databricks_relational.py`); other profile checks in `_deployment.py` are not tested individually. The Databricks providers themselves belong to their capabilities (object-storage, governed-data, scheduled-jobs, secrets, platform-assets, ai-model, the PostgreSQL stores), not to a separate `batten.databricks` module.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-004-host-profiles.md",
       "guide": "docs/helix/guide/developer/hosting.md",
       "tests": [
@@ -1684,7 +1686,7 @@
       "imports": [
         "batten.lakebase"
       ],
-      "summary": "Lakebase endpoint approved by the pinned host document, and a cached database credential minted through the workspace SDK (batten.lakebase).",
+      "summary": "Lakebase endpoint approved by the pinned host document, and a cached database credential minted through the workspace SDK, one way of building that client and one reader for secrets given as a variable or a mounted file (batten.lakebase).",
       "contract": null,
       "design": "docs/helix/02-design/architecture.md",
       "guide": null,
