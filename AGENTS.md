@@ -18,6 +18,10 @@ checked by `scripts/check_versions.py`; releases are `v*` tags (`release.yml`).
 - Use fabricated data only; no credentials. MIT OR Apache-2.0.
 - `README.md` has the quickstart that `scripts/smoke_install.py` executes in CI; keep
   its commands and that script in step.
+- A draft pull request gets quick checks only (the site build and the Note/Task
+  preflight, when their files change); `check` and the native suite are skipped. Mark
+  it ready for review to get the full run. A new push cancels the older run of the
+  same pull request.
 - CI is the gate. Do not commit evidence, receipts, verification JSON or
   qualification packets. `ROADMAP.md` lists what is not built; do not describe it as
   supported.

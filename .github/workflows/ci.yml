@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   schedule:
     - cron: '17 5 * * *'
   workflow_dispatch:
@@ -14,11 +15,12 @@ permissions:
   pull-requests: read # the native job lists its own pull request's files to skip documentation-only runs
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -105,7 +107,7 @@ jobs:
   # all three shards finish within seconds and `check` still runs in full.
   native:
     name: native (${{ matrix.shard }})
-    if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+    if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     runs-on: ubuntu-24.04
     # Shards were observed dying right at completion at the 30-minute cap under
     # contention (eight such kills last week, ~242 minutes of work lost with no
