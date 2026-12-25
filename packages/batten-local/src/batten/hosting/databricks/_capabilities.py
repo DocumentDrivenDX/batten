@@ -122,7 +122,17 @@ def effective_bindings(
         and "permissions" in plan.components
     ):
         return DatabricksBindings(authors=authors)
-    return bindings
+    if bindings is None or not authors or authors == bindings.authors:
+        return bindings
+    if bindings.authors:
+        raise ValueError(
+            "BATTEN_MANIFEST_AUTHORS differs from the authors in the bindings;"
+            " set the authors in one place"
+        )
+    built = replace(bindings, authors=authors)
+    object.__setattr__(built, "host_ledger", bindings.host_ledger)
+    object.__setattr__(built, "host_realtime", bindings.host_realtime)
+    return built
 
 
 def with_ledger(
