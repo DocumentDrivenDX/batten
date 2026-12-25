@@ -160,3 +160,17 @@ def test_the_prepared_host_answers_a_listed_preflight_before_the_gate(
             assert found.headers["access-control-allow-origin"] == listed
             assert "access-control-allow-credentials" not in found.headers
     assert probe.calls == []
+
+
+def test_a_bad_cors_setting_stops_the_prepared_host_at_start(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("BATTEN_CORS_ORIGINS", "*")
+    auth = DatabricksPersonIdentities({}, {}, verify)
+    probe = Probe()
+    host = create_host(
+        HostConfig(ArtifactRef("app", "model"), (Operation("save", True),), 1, 1.0),
+        HostServices(auth, probe, probe, "owned"),
+    )
+    with pytest.raises(ValueError, match="exact https origins"):
+        create_app(host, auth, origin=ORIGIN, api_digest=API, max_body_bytes=128)

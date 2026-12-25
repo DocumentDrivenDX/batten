@@ -129,3 +129,11 @@ def test_the_registry_answers_a_listed_preflight_itself(
             found = http.options(path, headers=asked)
             assert (found.status_code, found.content) == (204, b""), path
             assert found.headers["access-control-allow-origin"] == listed
+
+
+def test_a_bad_cors_setting_stops_the_registry_at_start(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("BATTEN_CORS_ORIGINS", "http://reader.example.test")
+    with pytest.raises(ValueError, match="exact https origins"):
+        registry()

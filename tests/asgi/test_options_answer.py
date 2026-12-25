@@ -104,6 +104,7 @@ def test_an_anonymous_options_is_answered_with_nothing_and_calls_no_handler(
     assert (found.status_code, found.content) == (204, b"")
     assert found.headers["cache-control"] == "no-store"
     assert not {k for k in found.headers if k.startswith("access-control")}
+    assert "vary" not in found.headers
     assert lab.calls == []
 
 

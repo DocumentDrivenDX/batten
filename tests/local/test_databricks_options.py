@@ -54,3 +54,11 @@ async def test_the_standalone_host_answers_a_listed_preflight_itself(
             assert (found.status_code, found.content) == (204, b""), path
             assert found.headers["access-control-allow-origin"] == listed
             assert "access-control-allow-credentials" not in found.headers
+
+
+def test_a_bad_cors_setting_stops_the_standalone_host_at_start(
+    place: Place, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("BATTEN_CORS_ORIGINS", "http://reader.example.test")
+    with pytest.raises(ValueError, match="exact https origins"):
+        place.standalone(place.path / "audit")

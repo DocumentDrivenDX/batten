@@ -272,6 +272,15 @@ def test_a_declared_cors_policy_answers_the_preflight_and_still_reaches_nothing(
     assert place.worker.calls == []
 
 
+def test_a_bad_cors_setting_stops_the_embedded_host_at_start(
+    place: Place, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("BATTEN_CORS_ORIGINS", "*")
+    host = place.host()
+    with pytest.raises(ValueError, match="exact https origins"):
+        host.front(example().create_app(host))
+
+
 def test_the_host_does_not_open_unless_the_application_is_served_through_its_front(
     place: Place,
 ) -> None:

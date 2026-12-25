@@ -155,10 +155,11 @@ class RequestGate:
 def answer_options(
     app: Starlette, log: Callable[[], Observations | None]
 ) -> Callable[[], Awaitable[None]]:
+    policy = cors_from_environment()
     built: list[OptionsAnswer] = []
 
     def outermost(app: ASGIApp) -> ASGIApp:
-        built.append(OptionsAnswer(app, log=log, policy=cors_from_environment()))
+        built.append(OptionsAnswer(app, log=log, policy=policy))
         return built[-1]
 
     app.add_middleware(outermost)
