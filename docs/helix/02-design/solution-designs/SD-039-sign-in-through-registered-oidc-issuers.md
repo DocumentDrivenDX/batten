@@ -32,7 +32,8 @@ ddx:
 
 # SD-039: Sign-in through operator-registered OIDC issuers
 
-**Status**: Accepted by the owner, 2026-12-25, with the merge on the verified email (section 9). Nothing is built. The container host that this sign-in serves is
+**Status**: Accepted by the owner, 2026-12-25, with the merge on the verified email (section 9). One question on that
+merge is open to the owner (section 9). Nothing is built. The container host that this sign-in serves is
 SD-038, designed in parallel; one release on two hosts and one database is SD-040. Where the three meet, this record
 cites the other two rather than restating them. Batten is read at `24080727`.
 
@@ -155,8 +156,12 @@ The approved environment gains `access.signIn`:
 - `clientId` is recorded at the issuer's first sign-in, in `sign_in_issuers` (3.4). **A start whose `clientId`
   for an issuer differs from the recorded one is refused**, naming both, until the operator runs the audited
   command `sign-in-client <id> <clientId>`, which records the new one. The operator guide says, where it describes
-  registering an issuer: changing `clientId` makes every person from that issuer new; their admissions stay with
-  the old subjects, and they must be invited again (3.6).
+  registering an issuer: changing `clientId` can give every person from that issuer a new subject (3.6). Each is
+  then a new pair with an address batten holds. Where the token states `email_verified: true`, each person is
+  merged back into their earlier self at their next sign-in (3.10). Where it does not, as expected of the first
+  deployment's issuer, every returning person is refused `merge_unverified` and cannot be invited again, so the
+  change locks everyone from that issuer out until each is linked by hand with `person-link`, unless the owner's
+  answer to the question of section 9 lets a trusted email merge. The start check stays for that reason.
 - `clientSecret` names a secret the host reads through CONTRACT-028, at each code exchange, so a new secret takes
   effect without a restart. The client authenticates with `client_secret_basic`.
 - `email` is `"claim"`, the default (the address is verified only when the token says `email_verified: true`),
@@ -166,7 +171,9 @@ The approved environment gains `access.signIn`:
   the first deployment**: in a test tenant of the kind it will use, the ID token of a person who signed up with an
   emailed code carried `iss`, `sub`, `oid` and `email`, and `email_verified` was not recorded. The claims run
   (section 6, run A) confirms it, and tries a personal Microsoft account too. If it confirms, setting `"issuer"`
-  for that issuer is the owner's decision then, not the operator's alone.
+  for that issuer is the owner's decision then, not the operator's alone. `"issuer"` lets an unstated email redeem
+  an invitation; whether it may also merge a new sign-in into an earlier person is the open question of section 9,
+  and until it is answered it may not (3.10).
 - `roles` are the roles a subject of this issuer may hold (3.7).
 - `idleHours` and `maxDays` bound a session (3.4). They are operator settings, 12 hours idle and 7 days in all by
   default, and may not be set over 24 hours idle or 30 days in all. A person deleted only at the identity provider
@@ -366,15 +373,28 @@ so the platform sends it no traffic (SD-038 3.8).
   `outside` signer's prefix (SD-040 3.3 and 3.5).
 - **Some issuers give a subject per application.** Microsoft's ID tokens say `sub` "is unique to a particular
   application ID" ([ID token claims](https://learn.microsoft.com/en-us/entra/identity-platform/id-token-claims-reference)).
-  So a new client registration at such an issuer makes every person new to batten. The client id is therefore
-  part of the registration the operator keeps, and changing it is changing the issuer: people redeem new
-  invitations. **The operator guide says this where it describes registering an issuer**: changing the client
-  registration makes everyone a new person, with none of their admissions, rows or history, and the start check of
-  3.2 stops it happening by mistake. The real-issuer run checks which claim is stable, by signing one person in
+  So a new client registration at such an issuer gives every person a new pair. The client id is therefore part of
+  the registration the operator keeps, and changing it is changing the issuer. **The operator guide says this where
+  it describes registering an issuer**: after the change, a person whose token states a verified email is merged
+  back into their earlier self at their next sign-in, and a person whose token does not is refused and cannot be
+  invited again until an operator links them, which on an issuer that never states it is everyone (3.2, 3.10). The
+  start check of 3.2 stops the change happening by mistake. The real-issuer run checks which claim is stable, by signing one person in
   through two registrations (section 6, run A). This design does not read a tenant-wide id (for example `oid`) in
   place of `sub`; offboarding at the identity provider (a later request) may store one beside the admission.
+- **Comparing addresses.** Batten compares two addresses in one way, for the invitation match and for the merge
+  alike: an address made only of ASCII characters is compared after folding the letters `A` to `Z` to lower case,
+  and nothing else is changed. An address with any other character, in the local part or the domain, is never
+  folded: it matches an invitation only when it is the same code point for code point, and it is never looked up
+  for a merge, so it never merges. Full Unicode lower-casing is not used because it maps other characters onto
+  ASCII letters (the Kelvin sign, U+212A, lower-cases to `k`), which would merge a different mailbox into the
+  person holding the ASCII address. A domain in Unicode form is not converted to its ASCII form either: the
+  standard library's IDNA codec applies the older mapping, which folds the Kelvin sign too, so a Unicode domain and
+  its `xn--` form are two addresses here. Forms that a provider delivers to one mailbox but batten sees as two
+  (dots or `+tags` in the local part at some providers, a Unicode domain and its ASCII form) therefore never merge.
+  That direction is safe, and the rule is not to be replaced by a normaliser. This rule replaces SD-034 5.2's
+  lower-casing of the whole address on this host.
 - **The email** is read only when the registration's `email` allows (3.2), only into `SignedIn.email`, and only the
-  invited door reads it, at joining: to compare with the invitation's address (SD-034 5.2, lowercased), to store
+  invited door reads it, at joining: to compare with the invitation's address (by the rule above), to store
   with the admission, and to find an earlier person with the same address, for the merge of 3.10. The merge is the
   one place a person is found by email, and only for a sign-in identity batten has not seen before.
   The gate, the other doors and the session never key on it, and no later sign-in finds a person by it. A test
@@ -407,7 +427,8 @@ nobody. That the database accepts a host's signature only for its own issuers' s
 
 **Ending one person.** One audited operator command, `person-end <issuer id> <subject>`, run as the other operator
 commands are (ADR-025): in one transaction it ends every live session of every pair bound to the person that pair
-resolves to (`ended_reason = 'operator'`), sets `removed_at` on every live admission of that person, inserts a row in `identity_removals` (SD-040
+resolves to (`ended_reason = 'operator'`), sets `removed_at` on every live admission of that person, deletes the person's allow rows in the grant record
+(SD-042) and keeps their exclusions, inserts a row in `identity_removals` (SD-040
 3.6), and writes the required audit row `identity:ended` with the counts. It prints the counts and changes nothing
 if the pair is unknown. The operator guide's offboarding runbook for this host is:
 
@@ -468,11 +489,12 @@ batten has not seen before signs in, and its email is one an earlier person hold
 
 *When a merge happens.* At the first admitted check or join of a pair that is bound to nobody, the door looks for
 the person holding its email: the address stored with their admissions or recorded with a pair already bound to
-them, compared after lowercasing the whole address and in no other way. It merges only when all of these hold:
+them, compared by the rule of 3.6, so an address with a character outside ASCII is never looked up. It merges only
+when all of these hold:
 
-- the ID token said `email_verified: true` at this sign-in. An email the issuer did not state it verified never
-  merges, whatever the registration's `email` setting says (3.2); if a person already holds it, the pair is refused
-  `merge_unverified` and no new person is made for it either;
+- the ID token said `email_verified: true` at this sign-in. An email the issuer did not state it verified does not
+  merge, even under the registration's `"issuer"` setting (3.2), until the owner answers the question of section 9;
+  if a person already holds it, the pair is refused `merge_unverified` and no new person is made for it either;
 - exactly one person holds the address. If more than one does, the pair is refused `merge_ambiguous` and the
   operator settles it;
 - the pair is bound to nobody. A pair is bound once, to one person, and is never moved by a later email: a person
@@ -481,7 +503,19 @@ them, compared after lowercasing the whole address and in no other way. It merge
 - the registration reads the issuer's email (`email` is not `"never"`).
 
 It is done in one transaction under the application's join lock (SD-034 5.11), so two new pairs with one address
-cannot each make a person.
+cannot each make a person. `person-link` takes the same lock, so a link and a merge of one address cannot
+interleave.
+
+*A merge across issuers.* With two issuers registered, the merge joins a pair from either to a person who came
+through the other, as the owner's question intended. So every person is only as safe as the weakest registered
+issuer: anyone that issuer gives a verified copy of a person's address becomes that person. 3.7 still cuts the roles
+to those the weaker issuer may hold, which limits the scopes, but not the person's history and rows under the
+permanent id, which the merged pair now reads. Issuers differ here in ways their documentation states: for example,
+Google
+([verifying an ID token](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token)) documents that it is not authoritative for an address outside its own mail service unless the token carries
+`hd`. **The operator guide says, where it describes registering an issuer**: registering a second issuer extends the
+merge to it; register only issuers whose verification you would accept for every person. With one issuer, as in the
+first release, nothing more is needed.
 
 *What it writes.* A row in `identity_links` binding the pair, with its verified email, to the earlier permanent id,
 and the required audit row `identity:merged`: the permanent id, the pair's issuer id and subject, and the pair it
@@ -491,7 +525,8 @@ it. The grants and exclusions SD-042 5 moves at a link have nothing to move here
 
 *What each side sees.* The person signs in and is their earlier self at once, with every live admission, grant and
 row they had; their roles are still cut to what the new pair's issuer may hold (3.7). A person who was ended or
-removed comes back as the same id with nothing live, and needs a new invitation. The operator sees the audit row.
+removed comes back as the same id with nothing live, and needs a new invitation. Nothing they held before comes
+back with it, grants included, because `person-end` deletes the person's allow rows in the grant record (3.8). The operator sees the audit row.
 The permanent id the application holds for the person never changes, so it has nothing to carry over, and the
 `linked` step below is not started at a merge.
 
@@ -516,7 +551,7 @@ address. In one transaction it writes:
 - the required audit row `identity:linked`, with both ids and the counts of admissions and grant rows moved.
 
 It is refused for an earlier id that is unknown or the same as the newer one, and for a pair whose verified email
-a third person holds. Running it again for a pair already bound to that earlier id writes nothing and only starts
+a third person holds, which it checks under the join lock. Running it again for a pair already bound to that earlier id writes nothing and only starts
 again what the first run started. After the transaction commits, it starts `joined` once for each admission it
 inserted, with the admission's id as its one parameter, as the outside door does after a join (SD-040 3.5), and then
 the release's `linked` step once, if the release declares one and a newer id existed. It starts both with the
@@ -564,7 +599,7 @@ inserts bindings at a merge; the operator writes and rebinds them at a link; nob
 | SD-034 question | Here |
 | --- | --- |
 | 5. A known verified email arriving with a new user id | **Decided by the owner, 2026-12-25: merge automatically on the verified email.** Recorded in section 9 of this record; it closes SD-034's question 5 too |
-| 6. A one-time confirmation link for shared links | **Falls away.** Every person who redeems an invitation, shared or not, has an email the issuer verified, or they cannot redeem. Batten sends no confirmation link. Where the issuer gives no `email_verified` claim, turning on `"issuer"` for it (the owner's decision, 3.2) is the same trust for shared links as for addressed ones |
+| 6. A one-time confirmation link for shared links | **Falls away.** Every person who redeems an invitation, shared or not, has an email the issuer verified, or they cannot redeem. Batten sends no confirmation link. Where the issuer gives no `email_verified` claim, turning on `"issuer"` for it (the owner's decision, 3.2) is the same trust for shared links as for addressed ones. Whether that trust also merges is the open question of section 9 |
 | A cap on open invitations per resource | **Still applies**, unchanged by sign-in. It belongs to SD-034's slice 4 ceilings; recommended there as an operator ceiling `maxOpen` per scope beside `maxUses` |
 | Roles that need extra fields at joining | **Still applies**, unchanged by sign-in. The join page that asks for them is not built (ROADMAP); it is the same page on every host |
 | 7. Trusting a platform-forwarded email | **Falls away** on this host. It is replaced by the per-issuer `email` setting (3.2) |
@@ -617,13 +652,16 @@ Every refusal is a test:
 | A `GET` with no session preferring `text/html`; the same preferring JSON | `303` to `/_batten/sign-in/` with the path as `return`; the uniform `403` |
 | The entry with one issuer; with two | `303` to that issuer's start; a page with one link per issuer |
 | A new pair with `email_verified: true` and an address an earlier person holds, with no invitation | Merged: signs in as the earlier permanent id with every live admission and can read its scopes; `identity_links` row and `identity:merged` audit row without the address; no new id is minted |
-| The same with the address in another case | Merged |
+| The same with the address in another case of ASCII letters | Merged |
+| An address an earlier person holds in ASCII, arriving with the Kelvin sign (U+212A) for `k` in the local part; with the dotted capital I (U+0130) for `i` in the domain | Not merged, never looked up; an addressed invitation to the ASCII address refuses it as a mismatch |
+| The same address with dots or a `+tag` added in the local part; with the domain in its `xn--` form against its Unicode form | Not merged; two addresses |
 | The same with `email_verified` false or absent, under `"claim"` and under `"issuer"` | `merge_unverified`; no new person |
 | An address two people hold | `merge_ambiguous` |
 | A bound pair whose email changes to another person's address | Still the first person; no merge |
 | Two new pairs with one new address joining at once | One person, one merge |
 | A merged pair from an issuer that may not hold a role the person holds | That role is cut (3.7) |
-| A person ended with `person-end`, then signing in under a new pair with the same address | Merged into the same id; admitted to nothing |
+| A person ended with `person-end`, then signing in under a new pair with the same address | Merged into the same id; admitted to nothing; their earlier allow rows are gone and an exclusion still applies; invited to one scope, they reach only that scope |
+| `person-link` and a merge of one address at once | One waits for the other's lock; the refusal for a third person's address holds |
 | `person-link` for a never-admitted pair with a new address | Bound to the earlier id; `linked` not started |
 | `person-link` for the pair of a newer admitted id | Signs in as the earlier id; the newer id's admissions dropped on both hosts with an `identity_removals` row per scope; `joined` runs for each inserted admission and the earlier id can read the scope; a capped invitation is not counted used again; a held admission is not duplicated; the newer id's grant rows, allows and exclusions, name the earlier id |
 | The same with `linked` declared; undeclared; the handler returning a refusal; the handler raising; the start failing, then a rerun | `linked` gets `earlier`, `newer` and the moved scopes; not started; recorded, the link stands; recorded as failed, the link stands; non-zero exit, the rerun starts it again and writes nothing else |
@@ -760,6 +798,30 @@ holder of that address was admitted to, with no invitation, so a merge is the ma
 the refusals of 3.10 are its guard. What it gains: no operator step, and no lost continuity for a person who signs
 in under a new identity with the same verified email.
 
+**Open to the owner: may an email the operator has marked as trusted for an issuer (`"issuer"`), which the token
+does not state as verified, merge a new sign-in into an earlier person?** The first deployment's issuer is expected
+to send no `email_verified` (3.2, to be confirmed by run A), so without this the merge decided above has no effect
+there. No other documented claim closes the gap: that provider's documentation describes `email_verified` for
+issuers it federates with, not for the tokens it issues, and the claim it offers instead, `xms_edov`
+([optional claims](https://learn.microsoft.com/en-us/entra/identity-platform/optional-claims-reference)), states that
+the address's domain belongs to the tenant and was verified by its administrator, not that the person proved the
+mailbox; a customer's address at their own domain is not such an address. So naming another claim per issuer would
+not help on the first issuer.
+
+- **Yes**, for an issuer the operator has marked `"issuer"` after a real sign-in showed how it behaves: a person
+  who recreates their account, or whose client registration changes, is their earlier self at once, as decided.
+  The cost: the merge then rests on the operator's word about the issuer rather than on the token. If the issuer
+  ever issues an address it has not proven, for example after another sign-up method is turned on there, whoever
+  holds that address inherits the earlier person.
+- **No**: a merge happens only on a stated claim. On the first issuer, a person whose address is already held is
+  refused `merge_unverified`, cannot be invited again, and gets back in only by an operator's `person-link`; a
+  change of client registration locks out everyone from that issuer until each is linked.
+
+**Recommended: yes**, for an issuer marked `"issuer"` after run A, because its addresses already redeem invitations
+on that same trust (3.2, and the SD-034 question 6 row of 3.10), so the merge adds no trust the invitation does not
+already give. Until the owner answers, the record holds the safe reading: no merge on an unstated email. The answer
+goes into 3.2, 3.10 and the tests (the `merge_unverified` row under `"issuer"`).
+
 **Decided in this record and accepted with it:**
 
 - The session bounds are operator settings with defaults of 12 hours idle and 7 days in all. Where people are
@@ -770,7 +832,5 @@ in under a new identity with the same verified email.
   run A confirms the claim is missing (3.2).
 - No JOSE library: the verifier is batten's own, over `cryptography` (section 4).
 - No roster on the container host in the first release (3.1).
-- A merge needs an email the issuer stated it verified; a held email that is not stated verified neither merges
-  nor makes a new person (3.10).
 - `person-link` stays, for two ids of one human that no email ties; it moves admissions and grant rows, and starts
   the optional `linked` step, which is not started at a merge (3.10).
