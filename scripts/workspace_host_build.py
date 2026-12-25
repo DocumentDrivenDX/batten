@@ -197,8 +197,11 @@ def release(folder: Path) -> Path:
 
 
 def build_wheels(root: Path) -> tuple[Path, str]:
-    """Batten's own wheels under one fresh version."""
+    """Batten's own wheels under one fresh version. The wheels folder must hold no wheel yet: a
+    stale one would be restamped and installed too."""
     wheels = root / "wheels"
+    if wheels.is_dir() and any(wheels.glob("*.whl")):
+        raise SystemExit(f"refused: {wheels} already holds wheels")
     for package in OWN.values():
         subprocess.run(
             [

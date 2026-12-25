@@ -156,7 +156,15 @@ def main() -> None:  # [project.scripts] my-job = "my_app.job:main"
 
 - Print the definitions with `batten-databricks job-definitions ... --entry-point my-app:my-job`
   (the wheel's name, then the script's). List your wheel in the task template's libraries or
-  environment.
+  environment. On serverless compute the template sets `"max_retries": 0` and `"disable_auto_optimization": true`
+on the task, for example `{"environment_key": "default", "max_retries": 0,
+"disable_auto_optimization": true}`: the locked install cannot run on the ARM machines that a
+default first attempt may land on, and the lock has no ARM target. Set both: `databricks jobs
+create --json` drops a `max_retries` of 0 on its own, so the job then keeps the platform's default
+and its first attempt ran on ARM 6 of 6 times; with `disable_auto_optimization` kept, the first
+attempt was x86-64 in every run on the dev workspace (2026-12-25). The platform promises no machine
+type. `job-definitions` does not print the job's `environments`; add the environment with the
+`dependencies` of your install to the printed JSON before you create the job.
 - `bindings` takes nothing and is called after the `--setting` values are in the environment and the
   workspace has said that the process is the bound service principal. The same function can serve
   your App.
@@ -296,6 +304,12 @@ Only a Python hook can ask. TypeScript hooks are withdrawn (SD-037).
   declared schedule ran on serverless compute as their service principal, and Databricks fired the
   schedule itself. The service-principal identity carries an empty email; whether the generated
   hosted worker accepts that is unverified.
+- **The start check refuses serverless.** On 2026-12-25 a declared job of an embedded release
+  started from the application's own entry point on serverless environment version 2 (x86-64) and
+  stopped at the host's start check with `dependency_unapproved`: the platform pre-installs about
+  115 packages the `databricks-apps` lock does not list, has its own pip, and does not start the
+  process with `python -P`. The run was not as the application's service principal: the operator
+  needs `servicePrincipal.user` on it to create the job with `run_as`, and did not have it.
 - **Hooks on Databricks need operator bindings and the permission ledger** (see SD-002). A job with
   hooks starts from the application's own entry point, which has not run on a workspace.
 - **Owner confirmation of a schedule** (`confirmation_required`) is not built.
