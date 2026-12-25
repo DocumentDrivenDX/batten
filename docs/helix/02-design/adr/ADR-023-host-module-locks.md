@@ -113,12 +113,14 @@ packages, hashes and anything else installed were unchecked, and an App's
    not built, so today a hook can import anything in the process. When it is built, a
    hook cannot add a dependency; one that needs a module waits for a lock change. The
    first set is `typing_extensions` alone.
-8. **Truss is not in a host lock.** `umf-truss` brings `mini-racer`, an embedded V8
-   engine, and Truss's provisioning runs `bun`. Both are JavaScript runtimes, barred
-   from hosts (SD-037 rule 3). A host with the `truss` extra installed is refused at
-   start, because Truss is not in its lock. The `truss` extra stays for development;
-   graph data (`batten.data.graph/1`) and the Truss ontology backend do not run on a host until
-   a provider without them exists.
+8. **Truss is not in a host lock.** `umf-truss` 0.3.0 no longer depends on `mini-racer`
+   (no embedded V8 engine in the closure), but its provisioning and catalog preparation
+   still run `bun`, a JavaScript runtime barred from hosts (SD-037 rule 3). A host with the
+   `truss` extra installed is refused at start, because Truss is not in its lock. The `truss`
+   extra stays for development; graph data (`batten.data.graph/1`) and the Truss ontology
+   backend do not run on a host until a provider without Bun exists. Truss 0.3.0 admits
+   only psycopg 3.3.10 with libpq 180007, so every host lock carries `psycopg` and `psycopg-binary`
+   3.3.10 (digests in ADR-024 and ADR-025, 2026-12-24).
 
 ## Approved locks
 
