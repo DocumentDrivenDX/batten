@@ -18,6 +18,10 @@ ddx:
       kind: informed_by
     - id: SD-037
       kind: informed_by
+    - id: SD-043
+      kind: informed_by
+    - id: SD-045
+      kind: informed_by
     - id: CONTRACT-020
       kind: informed_by
     - id: CONTRACT-021
@@ -122,13 +126,21 @@ operator's install file, a cleaned environment, then `python -P -m batten.hostin
   - The jobs guide's embedded example passes it (`jobs.md:150`), and the guide requires it
     (`jobs.md:163`).
   - The job command refuses a run without it (`_job_command.py:146-147`).
-  - Eight test modules pass `lambda _name, _function: {}`.
+  - Seven test modules pass `lambda _name, _function: {}`.
   - The probe application on the workspace-run branch of pull request 330 does the same.
   - Applications outside the tree are not visible from it.
 
 ## 3. What the experiments showed
 
-**Setup.** Two experiments on the dev workspace, 2026-12-25, eight runs in all. Every run was on
+**Evidence kinds.** Each fact below is one of three kinds:
+- **observed on the dev workspace**;
+- **shown on this machine**, with a local token server behind the same client code;
+- **not observed**.
+
+Experiment 3 ended when the workspace sign-in expired, and the owner stopped workspace work that
+day. Decision 4 lists its results with their kinds.
+
+**Setup.** Experiments 1 and 2 on the dev workspace, 2026-12-25, eight runs in all. Every run was on
 x86_64 with Python 3.11.10, serverless environment version 2, `max_retries: 0` and
 `disable_auto_optimization: true`. The launcher was a `spark_python_task` file with no
 dependencies of its own.
@@ -181,6 +193,8 @@ dependencies of its own.
   reports even exit 0 as a failure.
 - **Time.** About 22 s until the launcher was ready, 34 to 38 s for the whole task. The platform's
   own environment start is not counted.
+- **Experiment 3** measured about 72 s for the launcher on a first start (install about 24 s), and
+  about 35 s on a later start.
 
 **The right to run as the principal** (observed once, on the dev workspace, on 2026-12-25).
 - The App's principal had one role rule, `servicePrincipal.manager`, held by the operator who had
@@ -288,11 +302,16 @@ What is bounded, and what is not:
   `dbruntime` modules, and importing those directly would swap a documented interface for an
   undocumented one with the same trust.
 
-**What verifies it.** CI runs the launcher with a stand-in for the sign-in against a fabricated
-deployment, on Linux x86_64 and Python 3.11, reusing `scripts/apps_profile.py`'s install. It shows:
+**What verifies it.** CI runs the launcher against a fabricated deployment, on Linux x86_64 and
+Python 3.11, reusing `scripts/apps_profile.py`'s install. It uses the one local stand-in of the
+workspace, not a stand-in of its own: the plan's job execution (L4, row 11 of its slices), whose jobs
+route runs the printed task in a subprocess with the printed environment and answers the
+metadata-service sign-in for the launcher's child. It shows:
 - the child passes `admit`;
 - the launcher refuses a changed install file and an unlisted target;
-- a package added to the base interpreter does not reach the venv.
+- a package added to the base interpreter does not reach the venv;
+- the child keeps signing in across several token lifetimes, and a failing token server ends the
+  run visibly (decision 4).
 
 ### Decision 3. The launcher installs from the same package source as the App, with hashes required (coordinator's decision)
 
@@ -318,69 +337,104 @@ One source of packages per installation: where the App can install from, the job
 - It holds the 61 locked wheels for each target.
 - It must be refreshed with every lock change.
 
-### Decision 4. The sign-in reaches the job process in its environment (design)
+### Decision 4. The sign-in reaches the job process through the launcher (design)
+
+**The rule decision 4 stated, now applied.** The earlier text of this decision handed the child a
+copy of the run's token. It also said that if the SDK's metadata-service sign-in works and a copied
+token cannot outlive a run, the record takes the refreshing handover. Experiment 3 settled both
+conditions (section 3). The metadata-service sign-in worked on the dev workspace. On this machine, a
+copied token failed at its expiry while the address kept signing in. The platform's own token
+lifetime is not observed, and a run may have no time ceiling. So the record takes the refreshing
+handover. This applies the rule decision 4 stated; it is not a new decision.
 
 **The handover.**
-- In the platform's interpreter the launcher builds `WorkspaceClient()` (sign-in type `runtime`) and
-  takes the workspace host and a bearer token.
-- It puts three values into the child's environment and nowhere else: `DATABRICKS_HOST`,
-  `DATABRICKS_TOKEN` and `DATABRICKS_AUTH_TYPE=pat`.
-- They are not printed, not in a file, not on the command line and not in the job's parameters.
-- The sign-in type is set because the job's settings also put `DATABRICKS_CLIENT_ID` into the
-  environment, and the SDK refuses two methods.
+- In the platform's interpreter the launcher builds `WorkspaceClient()` (sign-in type `runtime`).
+- It serves the SDK's metadata-service answer (`access_token`, `token_type`, `expires_on`) on a small
+  standard-library HTTP server for the child's lifetime. Each answer comes from
+  `config.authenticate()` of that client, so the platform's own sign-in mints every token.
+- The server binds the container's own address, because loopback is refused on serverless, even
+  from the launcher to its own server (observed). Its path holds an unguessable value made for each
+  run.
+- The child gets three values in its environment and no token: `DATABRICKS_HOST`,
+  `DATABRICKS_METADATA_SERVICE_URL` and `DATABRICKS_AUTH_TYPE=metadata-service`.
+  - They are not printed, not in a file, not on the command line and not in the job's parameters.
+  - The sign-in type is set because the job's settings also put `DATABRICKS_CLIENT_ID` into the
+    environment. The SDK refuses two methods ("metadata-service and oauth", observed).
+- The SDK in the child asks the address again before a token runs out. It renews 40 s before
+  expiry.
 
 **Why this is acceptable.**
-- **What the credential can do.** Everything the job's `run_as` principal can do through the
-  workspace API. It is the credential the platform's runtime sign-in gives any code in today's wheel
-  task.
-- **Who can read it on the machine.**
-  - The child, through its environment.
-  - The launcher, in memory.
-  - Any process of the same operating-system user, through `/proc/<pid>/environ`.
-  - The documentation says nothing about other tenants of a serverless machine. Nothing beyond the
-    run's own processes was seen.
-- **Whether application code can read it.** Yes, and that is no new reach.
+- **What a token from the address can do.** Everything the job's `run_as` principal can do through
+  the workspace API. That is the credential the platform's runtime sign-in gives any code in today's
+  wheel task.
+- **Who can ask the address.**
+  - Any process that knows the URL and can reach the container's address on that port: the child,
+    and any process of the same operating-system user through `/proc/<pid>/environ`.
+  - Whether processes on other machines can reach the container's address is not observed. The
+    unguessable path is there for that case.
+  - The documentation says nothing about other tenants of a serverless machine.
+- **Whether application code can ask it.** Yes, and that is no new reach.
   - In today's wheel task, the same code can call `config.authenticate()` itself.
   - In the App, the platform puts the App's own `DATABRICKS_CLIENT_ID` and
     `DATABRICKS_CLIENT_SECRET` into the host process's environment, where hooks and application code
-    run. The headless-browser guide notes that the secret "stays in the host". Application code in
-    the App can already read a long-lived OAuth secret, which is more than a run's token.
-- **Why the environment, not a pipe.** It is the smallest sound handover.
-  - Handing the values over a pipe and building the client explicitly would change the public
-    `bindings()` signature, which takes nothing.
-  - It would make batten pass a client to every place that builds one, while the application's own
-    `WorkspaceClient()` and batten's principal check both read the environment.
-  - It gains nothing, because the application must hold a usable credential either way.
-
-**How long it lives.**
-- Not known; the token is not a JWT.
-- It matters inside a run as well as at its start:
+    run. The headless-browser guide notes that the secret "stays in the host".
+- **Why the environment, not a pipe.**
+  - The public `bindings()` takes nothing, and the application's own `WorkspaceClient()` and batten's
+    principal check both read the environment.
+  - Handing a client over would change that signature, and it gains nothing.
+- **How long a token lives.** Each answer carries its own expiry, and the child renews before it. So
+  a run's sign-in lasts as long as the platform interpreter's own sign-in can mint tokens. That
+  matters inside a run:
   - a model alias's application credential calls `WorkspaceClient().config.authenticate` on every
     model call (`_model_serving.py:23-33`);
-  - a new database connection asks the SDK for a fresh database credential.
-- A run of one application has no time ceiling and a worst case of about 40 minutes.
+  - a new database connection asks the SDK for a fresh database credential;
+  - one application's runs have no time ceiling and a worst case of about 40 minutes.
 
-**[Pending, experiment 3: the token's lifetime on an 80-minute run; whether a model call and a new
-database connection after that time are refused; and whether the entry point notices.]**
+**Which sentences rest on which kind of evidence.**
 
-**A handover that refreshes.**
-- The locked `databricks-sdk` 0.173.0 has the `metadata-service` sign-in. It needs `host` and
-  `metadata_service_url`, and expects `access_token`, `token_type` and `expires_on` from the
-  endpoint (`credentials_provider.py`, `MetadataServiceTokenSource`).
-- The launcher would serve fresh tokens on a loopback address for the child's lifetime.
+| Sentence | Evidence |
+|---|---|
+| The metadata-service sign-in works in the venv, names the principal, and the entry point succeeds with it | Observed on the dev workspace (experiment 3) |
+| Loopback is refused on serverless, and the container's own address works for children | Observed on the dev workspace |
+| `DATABRICKS_CLIENT_ID` collides with the metadata-service sign-in, and the explicit type fixes it | Observed on the dev workspace |
+| The child renews before a token runs out, and keeps signing in past any one token's lifetime | Shown on this machine: 240 s run, tokens of 100 s, the child started by a second process, four token requests, no failure of the person read or the database check, with the locked SDK's own client code |
+| A copied token ends the run's sign-in at its expiry | Shown on this machine: Unauthenticated at 120 s |
+| How long the platform interpreter's own sign-in can mint tokens, and whether it renews inside an 80-minute run | **Not observed.** The workspace runs read ended within about 70 s: seven requests, none after a token expired. The 80-minute run's output was never read |
+| Whether other machines can reach the container's address | **Not observed** |
 
-**[Pending, experiment 3: whether that sign-in works from the venv against a server in the launcher,
-and what a process on the machine needs in order to read a token from it.]**
+**If the unobserved part turns out otherwise**, the run fails visibly. It never hangs, and it never
+runs without an identity.
+- **Before the child starts.** The launcher mints one token first. If the platform's sign-in fails,
+  the launcher stops with the reason, and nothing of the application has run.
+- **During the run.** If the platform's sign-in stops minting, the server answers with an error, not
+  a token, and never waits longer than a short bound on `authenticate()`. The SDK's request to the
+  address has its own 10 s timeout. The child's call then fails with an error.
+- **No other identity.** The child holds no other credential: no token, no client secret, and its
+  sign-in type is pinned. So a failed request is a failed call, never a call as someone else.
+  - batten's refusals and the function's failure end the entry point with a failed outcome;
+  - the launcher raises with the child's exit code (decision 9);
+  - the run is `FAILED`, with the reason in the run output's error field. The state message stays
+    the platform's generic one (observed).
+- **What it means for the run.** A failure after effects began is an interrupted run under ADR-018
+  decision 5, as for any other failure. If the platform's own sign-in proves shorter than a run, an
+  application bounds its runs with `timeout_ms` below it.
 
-If it works and the plain token cannot outlive a run, the record takes the refreshing handover and
-says who can ask the loopback server.
-
-**Who starts the run.** **[Pending, experiment 3: each of these through the launcher and as the
-App's principal:]**
-- a run started by the App through batten's jobs path (the principal's `CAN_MANAGE_RUN`);
-- a run fired by the schedule;
-- a run started by another job's child, through the jobs API with the handed token, as one
-  application's start jobs start its watch runs.
+**Who starts the run.**
+- **By the App** (observed on the dev workspace). The App's call through batten's `start` returned a
+  run id, state running and `started_by`.
+  - The run ended `TERMINATED`/`SUCCESS`, trigger `ONE_TIME`, creator a service principal.
+  - It ran as the principal, the entry point succeeded, and two audit rows (started, succeeded)
+    were read back with a service-principal actor.
+  - It needed `CAN_MANAGE_RUN` on the job. Without it the start answered `unknown_job`.
+- **By another job** (observed on the dev workspace). From a child with the handed-over sign-in,
+  `run-now` on a second job was refused (`PermissionDenied`: needs Manage Run, Owner or Admin) until
+  the job's owner granted `CAN_MANAGE_RUN` on the second job. Then it was accepted. The second run is
+  `ONE_TIME`, and its creator is a service principal.
+- **By the schedule.** The firing was observed: a run with trigger `PERIODIC`, run as the App's
+  principal, `RUNNING` when read. Its entry point result, final state and audit row are **not
+  observed**, because the sign-in expired before that run's output could be read. On this machine,
+  a second process started the launcher the way the schedule would, against a local PostgreSQL, and
+  it ran to the end. That says nothing of run-as, the `PERIODIC` trigger or the rights on a job.
 
 ### Decision 5. The child's start line keeps `--entry-point` (coordinator's decision)
 
@@ -460,7 +514,7 @@ Environment version 2 is the only supported one with Python 3.11, and its suppor
 writes a job definition.
 - The host's jobs backend gets a task factory that refuses, so a `declare` through it stops with a
   plain message: "job definitions come from job-definitions".
-- **Without SD-043:**
+- **Before SD-043's slice 4** (the jobs client, accepted and not built):
   - The host builds the jobs client from `jobs_api` alone.
   - An application that passes `DatabricksBindings.jobs_task` is refused at start, in the App and in
     the job, at once and with no release of warnings: "jobs_task is no longer used: job definitions
@@ -468,7 +522,8 @@ writes a job definition.
   - There is no path to keep alive beside the new one, since the host never used the factory except
     in a `declare` nobody calls.
   - The job command's check that requires `jobs_task` (`_job_command.py:146-147`) goes with it.
-- **With SD-043**, batten builds the jobs client itself, and the name is gone.
+- **After SD-043's slice 4**, batten builds the jobs client itself, and `jobs_api` and `jobs_task`
+  are gone. Whichever slice lands first, the application's change is the same: drop `jobs_task`.
 - **The application's change**, a step of slice 2: drop `jobs_task` from the bindings. Section 2
   lists the passers that batten's tree shows.
 - **Code that builds `DatabricksJobs` itself** and calls `declare` with its own task is outside the
@@ -502,7 +557,10 @@ No operator command is added.
   install file's declared hash and the environment digest.
 
 **Starting the job.** The principal holds `CAN_MANAGE_RUN` on each job it starts, as the guide
-already says.
+already says. That includes a job that a job starts.
+- Without it, a start from the App answered `unknown_job`, and a start from another job's child was
+  refused with `PermissionDenied` (observed).
+- The job's owner or a workspace admin grants it.
 
 **Not tied to the App's principal.** Batten's design does not require the job to run as the App's
 principal. `runAs` is the one `service-principal:` identity in the host document
@@ -524,6 +582,7 @@ scope, and the folder grant. Nothing in batten provisions those.
 - no listed target;
 - an unreachable package source;
 - a failed venv;
+- a platform sign-in that cannot mint the first token (decision 4);
 - a platform abort before the child runs.
 
 Under ADR-018 decision 5 a run is at most once, and only `max_retries: 0` together with
@@ -560,27 +619,33 @@ other stops remain.
 3. `python3.11 -m venv --without-pip <tmp>/batten-venv`.
 4. Run `python -m pip --python <venv>/bin/python install --require-hashes --only-binary :all:
    -r <install file>`, in the install file's folder.
-5. Get the host and token (decision 4).
+5. Mint one token, and start the token server on the container's address (decision 4).
 6. Start the child (decision 5), wait for it, and end (decision 9).
 
 **The child** runs today's job command unchanged: `apply`, `admit`, the run request,
 `check_entry`, the principal check, `bindings()`, then `execute_job`. The only addition is that
 `load` compares `launch.py` with its declaration.
+- The function arrives as the job parameter `--function`, and the launcher passes it through
+  unparsed.
+- Under SD-045 (accepted) a job's function is any declared operation id without whitespace,
+  underscores included. The launcher puts no pattern of its own on it.
 
 **The application's code** does not change.
 
-## 6. With and without SD-043
+## 6. Before and after SD-043's slices
 
-SD-043 (draft, not accepted) moves the model, the secrets source and the jobs client into the
-approved documents. This record depends on none of it. It contradicts one sentence, below.
+SD-043 is accepted. It moves the model, the secrets source and the jobs client into the approved
+documents, in slices: secrets is slice 3, and the jobs client is slice 4. This record depends on
+none of them and contradicts none of them. The left column is today's code; the right column is
+after the slice named.
 
-| Where they meet | Without SD-043 (today) | With SD-043 |
+| Where they meet | Before | After SD-043's slices |
 |---|---|---|
 | Settings the job receives | `--setting` parameters, passed through by the launcher unchanged | The same, without the authors |
-| `DATABRICKS_CLIENT_ID` | Set by the settings, so the launcher sets `DATABRICKS_AUTH_TYPE=pat` | SD-043 does not remove the name from the settings, so the same setting is needed |
-| How secrets are read | The application's `bindings()` reads the ledger key from the scope with the SDK. In the venv it uses the handed credential, as the experiment showed | Batten reads its own keys through the bound source, with the same client and credential. SD-043 refuses environment names only for batten's own keys, not for the workspace credential |
-| The jobs client and `jobs_task` | The host builds the client from `jobs_api` with a task factory that refuses. An application that passes `jobs_task` is refused at start, at once | Batten builds the jobs client itself, and its task factory refuses to create definitions, as SD-043 says. The name `jobs_task` is gone |
-| The bootstrap workspace credential | The handed token in the child's environment | **SD-043 decision 5 says "In a job it is the compute's ambient identity". Under this record it is the launcher's handed token, in the child's environment. That sentence would change** |
+| `DATABRICKS_CLIENT_ID` | Set by the settings, so the launcher sets `DATABRICKS_AUTH_TYPE=metadata-service` | SD-043 does not remove the name from the settings, so the same setting is needed |
+| How secrets are read | The application's `bindings()` reads the ledger key from the scope with the SDK. In the venv it signs in through the launcher's address, as experiment 3 observed | Slice 3: batten reads its own keys through the bound source, with the same client and sign-in. SD-043 refuses environment names only for batten's own keys, not for the workspace sign-in |
+| The jobs client and `jobs_task` | The host builds the client from `jobs_api` with a task factory that refuses. An application that passes `jobs_task` is refused at start, at once | Slice 4: batten builds the jobs client itself, and its task factory refuses to create definitions. `jobs_api` and `jobs_task` are gone |
+| The bootstrap workspace credential | The compute's own sign-in, which the launcher serves to the child through its address | Unchanged. SD-043 decision 5 says "In a job it is the compute's ambient identity". The child holds no copy: every token it uses is minted by the compute's own sign-in, in the launcher. Section 7 lists the sentence |
 | The workspace host | The child's `DATABRICKS_HOST` is the value the launcher took from the platform | SD-043 decision 12 compares the job's client host with the document. That host is the value the launcher handed over, so the comparison is as strong as on today's job |
 
 ## 7. Accepted records, sentence by sentence
@@ -645,10 +710,20 @@ install at start."
 **SD-037.**
 - Rules 1, 3 and 4 hold:
   - the host is one Python process, the child;
-  - the launcher serves nothing and starts no interpreter of another language;
+  - the launcher runs no batten module, answers no application request, and starts no interpreter
+    of another language. Its one server answers its own child's sign-in (decision 4);
   - the set installed is the lock, unchanged.
 - Section 5, item 1 ("file hashes are checked when the install file is installed") fits: for jobs,
   the launcher is that installation.
+
+**SD-043 (accepted), decision 5:** "In a job it is the compute's ambient identity." Unchanged.
+- The child's sign-in is the compute's own: the launcher serves tokens that the platform's runtime
+  sign-in mints, and the child keeps no copy.
+- The earlier text of this record changed that sentence, when the child was handed a token. With
+  the refreshing handover the sentence holds as written.
+
+**SD-045 (accepted).** A job's function is any declared operation id. The launcher passes it
+through unparsed (section 5).
 
 ## 8. Alternatives rejected
 
@@ -681,6 +756,9 @@ install at start."
 - **Handing the token as a task parameter or in a file.** Anyone who can see the job reads its
   parameters, and a file outlives the process.
 - **Handing it over a pipe.** Rejected in decision 4.
+- **A copy of the run's token in the child's environment.** This was the earlier form, and it worked
+  in experiment 2. A copy ends the run's sign-in at its own expiry: shown on this machine,
+  Unauthenticated at 120 s. A run may outlive it (decision 4).
 - **The principal's own OAuth secret in the child.** It needs a secret created for the App's
   principal and stored somewhere, where today none exists.
 - **Clearing only the three platform entries from `PYTHONPATH`.** Any platform entry would be
@@ -695,6 +773,7 @@ install at start."
 | The App's principal (`CAN_MANAGE_RUN`) | The job's parameters on a run: function, inputs, run key | As today. It cannot edit the task |
 | Whoever can write the deployed source folder | `launch.py`, the install file, the wheels | A changed `launch.py` runs first, with the run's token. `load` makes it visible only if it still starts the honest child. A changed install file or wheel is refused by its declared hash and the lock check. Nothing new: today such a writer can replace a wheel that the wheel task installs without a hash |
 | Code that builds `DatabricksJobs` itself | The job's settings, through `declare` | Resets the job to what it writes, as editing the job definition does |
+| A process that knows the token server's address and can reach it | A token of the run's principal | The same reach as code in today's wheel task. The address is in the child's environment and has an unguessable path (decision 4) |
 | The workspace's serverless network policy | Whether the package source is reachable | A start stops before any of the application runs |
 
 ## 10. Records that change
@@ -707,8 +786,7 @@ to them.
 - **ADR-025's "covers serverless environment version 2"**, which holds only on x86_64. That is a
   fact that belongs to the open aarch64 question, not a reading of this record.
 
-**SD-043 (draft).** In decision 5, "In a job it is the compute's ambient identity" becomes "In a job
-it is the run's token, handed by batten's launcher into the job process's environment (SD-044)".
+**SD-043 (accepted).** No sentence changes (section 7).
 
 **ADR-018 (proposed).** Replace the consequence that begins "The Databricks entry point exists"
 with:
@@ -764,8 +842,8 @@ Add a consequence:
   > install file at every start (about 20 seconds) and starts the job in it, as the App starts. It
   > installs from the same package source as the App, so the job's compute must reach that index or
   > mirror. A workspace with restricted outbound access needs the same allowance for serverless job
-  > compute. The launcher hands the run's own sign-in to the job process in its environment, never
-  > in parameters. On a machine whose architecture the lock does not list, it stops before anything
+  > compute. The launcher serves the run's own sign-in to the job process through an address on
+  > the machine. The job process holds no token, and nothing of the sign-in is in parameters. On a machine whose architecture the lock does not list, it stops before anything
   > of your application runs and says why. The job keeps the machine's `PATH`. Batten promises no
   > executable there.
 
@@ -803,7 +881,10 @@ runs.
    - `_job_launch.py` with the interface of decision 2;
    - preparation writes `launch.py` and declares `launcher`;
    - `load` compares it;
-   - a CI case beside `scripts/apps_profile.py`, reusing its install, with a stand-in sign-in.
+   - the token server and the metadata-service handover;
+   - a CI case beside `scripts/apps_profile.py`, reusing its install. It runs on the local
+     stand-in's job execution (row 11 of the stand-ins plan) and does not build a stand-in sign-in
+     of its own. The jobs routes it runs behind are row 10, built with SD-043's slice 4.
 2. **The printed definition, the entry module and the only writer.** About 130 lines of code and 150
    of tests.
    - `job-definitions` prints the script task, the version 2 environment, the retry settings and the
@@ -814,7 +895,7 @@ runs.
    - the host's jobs backend gets a refusing task factory;
    - `jobs_task` is refused at start, and the job command's requirement of it goes;
    - tests in `test_databricks_embedded_jobs.py` and `test_databricks_jobs_deployment.py`, and the
-     eight test modules that pass `jobs_task`;
+     seven test modules that pass `jobs_task`;
    - **the application's change, in the same slice:** drop `jobs_task` from the bindings, in the
      guide's example, in the tests and in the probe application of pull request 330's branch. An
      application outside the tree makes the same one-line change.
@@ -827,20 +908,26 @@ runs.
    - Covers the stock and embedded paths, started by hand, by the App, by the schedule and by another
      job.
    - Then `SERVICES.md`.
-Slices 1 and 2 are independent. Slice 3 needs both.
+Slices 1 and 2 are independent of each other. Slice 1's CI case needs the stand-in's job execution
+(row 11). Slice 3 needs slices 1 and 2.
 
 ## 12. What remains unproven
 
-- **The token.** Its lifetime, and what a model call and a new database connection do after it
-  **[pending, experiment 3]**.
-- **A refreshing handover** **[pending, experiment 3]**.
-- **Who starts the run.** A run started by the App through batten's jobs path, one fired by the
-  schedule, and one started by another job's child **[pending, experiment 3]**.
+- **The platform's own sign-in over a long run.** How long the platform interpreter's sign-in
+  can mint tokens, and whether it renews inside an 80-minute run. The workspace runs that were read
+  ended within about 70 s. Renewal is shown on this machine only (decision 4).
+- **A model call and a Lakebase connection after a renewal, on the workspace.** On this machine the
+  person read and a plain PostgreSQL connection held across renewals. The Lakebase sign-in, the
+  model call and the secret read were not repeated past a token's expiry.
+- **Whether other machines can reach the container's address** where the token server listens.
+- **The scheduled run's result.** The firing is observed. Its entry point result, final state and
+  audit row are not.
 - **The unchanged install file.** Installing the declared `requirements.txt` from its own folder. The
   experiments used a copy with absolute paths.
 - **The launcher pieces.** `launch.py`, its check in `load`, and `batten.hosting.databricks.entry_point`
-  with its application check. The experiments used `-c`.
-- **The audit record.** It was not read back after the successful run.
+  with its application check, and the token server's unguessable path. The experiments used `-c`.
+- **The audit record of a scheduled run.** It is read back for the App's start and the first job's
+  run, not for a scheduled one.
 - **Restricted egress.** A workspace whose serverless network policy restricts outbound access, with
   an allowance or a mirror.
 - **aarch64.** Behaviour on an aarch64 machine with both retry fields set. None landed there.
@@ -879,7 +966,7 @@ Accepting this record is accepting two readings of accepted sentences:
 **Design decisions, stated with their risks above:**
 - the package source (decision 3);
 - the platform SDK import and the unpinned trust base (decision 2);
-- the token handover in the environment (decision 4);
+- the sign-in served to the child through the launcher's address (decision 4);
 - the documented operator step (decision 7);
 - `--entry-point` kept (decision 5);
 - `job-definitions` as the only writer, and the refusal of `jobs_task` (decision 6);
