@@ -66,6 +66,7 @@ class Readiness:
     ready: bool
     host: str
     audit: str
+    tables: str
     agent_store: str
     identity: str
 
@@ -303,14 +304,16 @@ class EmbeddedHost:
         started = self._started
         token = "token" if self._identities.verifies_tokens else "headers"
         if started is None or started.family is None:
-            return Readiness(False, "closed", "unknown", "unknown", token)
+            return Readiness(False, "closed", "unknown", "unknown", "unknown", token)
         record = PostgresAudit(started.family.source, started.family.scope)
         audit = "ready" if await record.ready() else "unavailable"
         host = "draining" if self._draining else await started.host.readiness()
+        tables = await _tables(started)
         return Readiness(
-            host == "running" and audit == "ready",
+            host == "running" and audit == "ready" and tables in {"ready", "none"},
             host,
             audit,
+            tables,
             "none" if started.agents is None else "open",
             token,
         )
@@ -323,6 +326,15 @@ class EmbeddedHost:
     def serve(self, app: ASGIApp) -> None:
         port = int(os.environ["DATABRICKS_APP_PORT"])
         serve(app, port, self.drain)
+
+
+async def _tables(started: Running) -> str:
+    if started.tables is None:
+        return "none"
+    try:
+        return "ready" if await started.tables() else "changed"
+    except Exception:
+        return "unavailable"
 
 
 def _person(request: Request) -> Actor:
