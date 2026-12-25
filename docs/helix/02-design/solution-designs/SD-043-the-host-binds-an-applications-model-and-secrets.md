@@ -966,15 +966,26 @@ SD-040. That record and draft 315 are amended by their owners now that this reco
    both change the `EmbeddedHost` constructor: this slice makes it private, and 315 adds
    `platform=` to it and makes `from_environment` require the launcher. Whichever lands second
    rebases onto the other.
-2. PR 315, reduced as above.
+2. PR 315, reduced as above, is not a step that slice 3 waits for. Whoever of PR 315 and slice 3
+   lands second moves the three key reads. If slice 3 is first, 315 drops its own reader for
+   them.
 3. SD-043 slice 2 (model), either side of PR 315.
-4. SD-043 slice 3 (secrets, `directory:` included), on top of PR 315's platform field and strict
-   workspace client.
+4. SD-043 slice 3 (secrets, `directory:` included), after PR 317 and slice 1. It does not wait
+   for PR 315. It builds the rule for `directory:` keys, uses that rule on the local host, and
+   the Databricks host refuses `directory:` by name.
 5. SD-038 slices 2 and 3, with slice 3 using the binding.
+
+Without the `platform` field there is only one platform, so nothing has to be asked. When 315
+lands, it connects the refusal of `directory:` to the field. The strict workspace client of 315
+is useful without a container host. If slice 3 needs it to be sure that the App reads the scope
+as its service principal, cut it out of 315 as a small pull request of its own and land it
+first. If it does not need it, leave it where it is.
 
 PR 315's `platform` field and this record's bindings both force a new preparation and a new
 digest. They should ship in one batten release, so that each application prepares and is approved
-once. Guide and example changes in these slices use the launcher's start line.
+once. If 315 is not on main when the release is cut, the release does not wait, and applications
+prepare once more when the platform field comes. Guide and example changes in these slices use
+the launcher's start line.
 
 **The cost to the container host design** (SD-038, on the first-release path of at least one
 application), from its designer's note:
@@ -1164,10 +1175,15 @@ Sizes are rough, including tests.
 
    *An application can then delete:* its endpoint and budget values and environment names, its
    `serving_alias` construction, its workspace host lookups and its second copy of the limits.
-3. **Secrets binding.** After PR 317 and the reduced PR 315.
-   - The `secrets` binding, with `databricks-scope:` or `directory:` as resource and keys as paths
-     below a directory.
-   - The shared parser and the declared-purpose check on both hosts.
+3. **Secrets binding.** After PR 317 and slice 1.
+   - The shared parser, the check of the declared purposes, and `databricks-scope:` for Apps and
+     jobs.
+   - The rule for keys below a directory in `FileSecretSource`, used and tested on the local host.
+   - The host document may name `directory:` as decision 4 says. As long as the Databricks host
+     has no container platform, it refuses a start that names `directory:`, with the reason that
+     this platform reads secrets from a scope. The container host's own slice opens it (SD-038
+     slice 3, "using the binding"). Do not build a branch that opens a directory on a platform
+     that does not exist yet.
    - Batten's keys, and a stored connection address, named in the stores and app-data bindings and
      read through the source in the App and the job, with the environment names refused there.
    - Notify through the same source.
@@ -1175,8 +1191,9 @@ Sizes are rough, including tests.
    - The bound-scope part of `batten.testing.FakeWorkspace`, about 100 lines of the total.
    - `DatabricksBindings.secrets` removed.
 
-   SD-038 was accepted on 2026-12-25, so the `directory:` form is part of this slice, on top of
-   PR 315's platform field.
+   Decision 4 of this record defines the `directory:` form. This slice builds the rule for its
+   keys and uses it on the local host. The Databricks host accepts the form when the container
+   platform of SD-038 exists; until then it refuses it by name.
 
    About 650 lines.
 
