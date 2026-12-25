@@ -195,10 +195,12 @@
   ],
   "batten.asgi": [
     "AppListing",
+    "CorsPolicy",
     "IngressDenials",
     "LocalIdentities",
     "LocalSessions",
     "OperationIngress",
+    "OptionsAnswer",
     "TransferLimits",
     "TransferStores",
     "TransferTicket",

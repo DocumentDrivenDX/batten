@@ -9,6 +9,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
+from batten.asgi import CorsPolicy, OptionsAnswer
 from batten.capabilities import InvocationContext
 from batten.contracts import Actor, OperationCall, OperationOutcome
 from batten.postgres.audit import PostgresAudit
@@ -25,6 +26,7 @@ from ._environment import (
     admit,
     audit_from_environment,
     authors_from_environment,
+    cors_from_environment,
     identity_key_from_environment,
     key_from_environment,
     material_from_environment,
@@ -103,6 +105,7 @@ class EmbeddedHost:
         realtime_keepalive: float = 15.0,
         host_material: bytes | None = None,
         identity_key: str | None = None,
+        cors: CorsPolicy | None = None,
     ) -> None:
         if deployment.mode != EMBEDDED:
             raise ValueError("the deployment was not prepared for an embedded host")
@@ -126,7 +129,9 @@ class EmbeddedHost:
             identity_key,
         )
         self._liveness, self._keepalive = liveness, realtime_keepalive
-        self._gated = self._draining = False
+        self._cors = cors
+        self._front: OptionsAnswer | None = None
+        self._gated = self._fronted = self._draining = False
         self._started: Running | None = None
         self._router: Router | None = None
 
@@ -159,6 +164,7 @@ class EmbeddedHost:
             ),
             host_material=material_from_environment(admitted),
             identity_key=identity_key_from_environment(admitted),
+            cors=cors_from_environment(),
         )
 
     def gate(self, app: ASGIApp) -> ASGIApp:
@@ -174,6 +180,15 @@ class EmbeddedHost:
         )
         return _Front(app, self, gate)
 
+    def front(self, app: ASGIApp) -> ASGIApp:
+        self._front = OptionsAnswer(
+            app,
+            log=lambda: None if self._started is None else self._started.log,
+            policy=self._cors,
+            on_start=lambda: setattr(self, "_fronted", True),
+        )
+        return self._front
+
     def alive(self, scope: Scope) -> bool:
         return scope["path"] == self._liveness and scope["method"] in {"GET", "HEAD"}
 
@@ -185,6 +200,10 @@ class EmbeddedHost:
     async def open(self) -> AsyncGenerator[EmbeddedHost, None]:
         if not self._gated:
             raise RuntimeError("the request gate is not installed on the application")
+        if not self._fronted:
+            raise RuntimeError(
+                "the application is not served through the host's front layer"
+            )
         if self._started is not None:
             raise RuntimeError("the embedded host is already open")
         async with self._serving.running(lambda _log: None) as started:
@@ -317,12 +336,14 @@ class EmbeddedHost:
 
     async def drain(self) -> None:
         self._draining = True
+        if self._front is not None:
+            await self._front.drain()
         if self._started is not None:
             await self._started.drain()
 
     def serve(self, app: ASGIApp) -> None:
         port = int(os.environ["DATABRICKS_APP_PORT"])
-        serve(app, port, self.drain)
+        serve(self.front(app), port, self.drain)
 
 
 def _person(request: Request) -> Actor:

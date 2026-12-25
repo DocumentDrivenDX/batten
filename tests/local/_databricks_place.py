@@ -32,6 +32,7 @@ from batten.umf_postgres.hosted import HostedConnection
 from pgsupport import LOGIN, PgServer
 from starlette.applications import Starlette
 from starlette.routing import Mount
+from starlette.types import ASGIApp
 from test_databricks_capabilities import Provider, approve
 from test_databricks_embedded import KEY, SUBMIT
 from test_databricks_jobs_deployment import build
@@ -154,7 +155,7 @@ class Endpoint(httpx.AsyncBaseTransport):
         }
 
 
-def embedding(host: EmbeddedHost) -> Starlette:
+def embedding(host: EmbeddedHost) -> ASGIApp:
 
     @asynccontextmanager
     async def lifespan(_app: Starlette) -> AsyncGenerator[None]:
@@ -163,7 +164,7 @@ def embedding(host: EmbeddedHost) -> Starlette:
 
     app = Starlette(lifespan=lifespan, routes=[Mount("/api", app=host.api)])
     app.add_middleware(host.gate)
-    return app
+    return host.front(app)
 
 
 class Place:

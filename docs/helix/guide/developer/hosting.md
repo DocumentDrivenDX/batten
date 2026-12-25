@@ -223,6 +223,18 @@ batten.serve(app)
 - **Every route needs a signed-in person**, yours included. A handler reads them from
   `request.state.actor`. The host does not open when the gate is not installed, and WebSockets are
   refused.
+- **`OPTIONS` never reaches your code.** The Databricks Apps proxy passes an anonymous `OPTIONS`
+  request to the App on any path, and returns what the App answers. The host answers every
+  `OPTIONS` itself, before the gate, with an empty `204`. `batten.serve(app)` installs that layer
+  in front of the whole application. If you run the server yourself, give it `batten.front(app)`
+  and not `app`: the host does not open when its lifespan did not pass through the front layer.
+  Answers are counted in one audit row a minute (`ingress:options`, with `answered`), never one
+  row per request. To let a browser on another origin read, the operator sets
+  `BATTEN_CORS_ORIGINS` to a comma-separated list of exact origins and, if the reads carry the
+  person's cookie, `BATTEN_CORS_CREDENTIALS=true`. A preflight from a listed origin for `GET` or
+  `HEAD` is then answered with the allow headers, still without calling your code. Writes from
+  another origin stay refused by the gate. The standalone host and the local host answer the
+  same way.
 - **Your own routes** call an operation with
   `await batten.invoke(request, "submit", {...}, key=<a UUID>)`. An action that changes data needs the
   key; the same key again returns the first result. They use a declared capability with `async with batten.capabilities(request) as context:`. Both act as
