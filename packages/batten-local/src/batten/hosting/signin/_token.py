@@ -110,14 +110,13 @@ def _number(claims: dict[str, Any], name: str) -> float:
 
 def _audience(claims: dict[str, Any], client_id: str) -> None:
     audience = claims.get("aud")
-    if audience == client_id:
-        return
-    if (
-        not isinstance(audience, list)
-        or not audience
-        or any(a != client_id for a in cast(list[Any], audience))
-        or claims.get("azp") != client_id
-    ):
+    if isinstance(audience, list):
+        trusted = bool(audience) and all(
+            a == client_id for a in cast(list[Any], audience)
+        )
+    else:
+        trusted = audience == client_id
+    if not trusted or claims.get("azp", client_id) != client_id:
         raise Refused("token_audience")
 
 

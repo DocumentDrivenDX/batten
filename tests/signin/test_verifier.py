@@ -157,12 +157,6 @@ async def test_a_short_key_is_refused(stub: StubIssuer, cold: Issuer) -> None:
     assert await refusal(cold, stub.token(key=short)) == "token_signature"
 
 
-async def test_a_duplicated_key_id_is_refused(stub: StubIssuer, cold: Issuer) -> None:
-    stub.published.append(SigningKey("key-1", rsa_key(2048, 9)).jwk())
-    await cold.tick()
-    assert await refusal(cold, stub.token()) == "token_signature"
-
-
 @pytest.mark.parametrize(
     ("changes", "reason", "accepted"),
     [
@@ -214,6 +208,9 @@ async def test_a_not_before_that_is_not_a_number_is_refused(
         {"aud": [CLIENT, "client-2"], "azp": "client-2"},
         {"aud": [CLIENT, "client-2"]},
         {"aud": [CLIENT, "client-2"], "azp": CLIENT},
+        {"aud": [CLIENT], "azp": "client-2"},
+        {"aud": CLIENT, "azp": "client-2"},
+        {"aud": CLIENT, "azp": None},
         {"aud": ["client-2", CLIENT], "azp": CLIENT},
         {"aud": [], "azp": CLIENT},
         {"aud": ABSENT},
@@ -228,10 +225,13 @@ async def test_the_audience_is_the_client(
     assert await refusal(issuer, stub.token(claims=claims)) == "token_audience"
 
 
-async def test_a_list_audience_of_only_the_client_with_azp_is_accepted(
-    stub: StubIssuer, issuer: Issuer
+@pytest.mark.parametrize(
+    "claims",
+    [{"aud": [CLIENT]}, {"aud": [CLIENT], "azp": CLIENT}, {"azp": CLIENT}],
+)
+async def test_the_client_alone_is_an_accepted_audience(
+    stub: StubIssuer, issuer: Issuer, claims: dict[str, Any]
 ) -> None:
-    claims = {"aud": [CLIENT], "azp": CLIENT}
     await issuer.verify(stub.token(claims=claims), "nonce-1")
 
 

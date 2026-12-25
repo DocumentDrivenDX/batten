@@ -40,17 +40,15 @@ def _usable(jwk: dict[str, Any]) -> rsa.RSAPublicKey | None:
         return None
 
 
-def key_set(document: object) -> dict[str, rsa.RSAPublicKey | None]:
+def key_set(document: object) -> dict[str, rsa.RSAPublicKey]:
     members = document.get("keys") if isinstance(document, dict) else None
     if not isinstance(members, list):
         raise ValueError("no keys member")
-    keys: dict[str, rsa.RSAPublicKey | None] = {}
-    ambiguous: set[str] = set()
-    for member in members:
-        kid = member.get("kid") if isinstance(member, dict) else None
-        if not isinstance(kid, str):
-            continue
-        if kid in keys:
-            ambiguous.add(kid)
-        keys[kid] = _usable(member)
-    return {kid: None if kid in ambiguous else key for kid, key in keys.items()}
+    named = [
+        m for m in members if isinstance(m, dict) and isinstance(m.get("kid"), str)
+    ]
+    kids = [m["kid"] for m in named]
+    if len(set(kids)) != len(kids):
+        raise ValueError("two keys of one kid")
+    usable = ((m["kid"], _usable(m)) for m in named)
+    return {kid: key for kid, key in usable if key is not None}
