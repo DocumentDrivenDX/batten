@@ -183,7 +183,7 @@ no file outside a `RECORD`, and `-P` held. But uv wrote no hash into `direct_url
 
 | Profile | Lock digest |
 |---|---|
-| `databricks-apps` | `sha256:47d1b991b40b81e46969b4e91cfdffe81d5601f2879ca07cdbc4a1771f3db31f` |
+| `databricks-apps` | `sha256:af2c8fc4b6e348554ee0979c63adf70c52bf79489441e4ea91a81bdf83808ef7` |
 | `local` | `sha256:14cb818cfcba9dda21d63051b029a07d9fa69024909a81880914b1f188dbf13f` |
 
 The `databricks-apps` digest is the one that adds `umf-codegen` 0.10.24 and `umf-weft` 0.4.59, which
