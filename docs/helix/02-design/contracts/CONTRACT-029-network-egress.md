@@ -136,18 +136,22 @@ What the host keeps:
    rate takes effect at the next start, as `methods` on an approved host does. On a
    ledger-bound host the grant is the only approval: `Caps.public_fetch` from the binding is
    replaced.
-2. **An outbound data channel, stated.** The URL's host, path and query are the
-   application's choice, so anything the application can read, a secret it may resolve
+2. **An outbound data channel, stated.** The URL's host, path and query, and the values of
+   the allowed headers, are the application's choice, so anything the application can read, a secret it may resolve
    (`secrets/use/<purpose>`) included, can leave in them to any public host. The pairing of
    secrets with hosts does not confine a revealed secret once this connection is approved.
    The approver's params say so (`sends`). Request headers are limited to `Accept`,
    `Accept-Language`, `User-Agent`, `If-None-Match`, `If-Modified-Since` and `Range`; any
-   other header, `traceparent` included, is `invalid_request`. The audit records the host
-   only, so what left in a path or query cannot be reconstructed from it.
+   other header, `traceparent` included, and a header value over 256 characters, is
+   `invalid_request`. The audit records the host only, so what left in a path, a query or a
+   header cannot be reconstructed from it. Response timing is not hidden: a resolver may
+   answer a missing name and a private one at different speeds, so the single refusal code
+   (rule 5) does not stop a caller that measures time from telling them apart.
 3. **The address rule.** Every fetch resolves the URL's name and applies the public-address
    policy above before connecting, and TLS verifies the certificate against that name.
    Admission refuses the connection (`capability_unavailable`) unless the transport offers
-   `isolated()`, a transport for public fetches whose `address_policy` refuses every kind of
+   `isolated()` (one that raises counts as absent), a transport for public fetches whose
+   `address_policy` has a `check` that refuses every kind of
    private answer (tried with one address of each kind it must refuse). `HttpsTransport`
    returns one with the public-address policy whatever its own setting, so a local
    `allow_private_hosts` never applies to public fetches.

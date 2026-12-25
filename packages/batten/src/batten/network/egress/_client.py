@@ -18,6 +18,7 @@ from batten.secrets import Secrets, SecretsError
 
 from ._public import (
     PATH,
+    PUBLIC_HEADER_LENGTH,
     PUBLIC_HEADERS,
     UNREACHABLE,
     FetchRate,
@@ -303,6 +304,7 @@ class Connection:
                 HEADER_NAME.fullmatch(key) is None
                 or key.lower() in FORBIDDEN_HEADERS
                 or (self._spec.public and key.lower() not in PUBLIC_HEADERS)
+                or (self._spec.public and len(value) > PUBLIC_HEADER_LENGTH)
                 or "\r" in value
                 or "\n" in value
             ):

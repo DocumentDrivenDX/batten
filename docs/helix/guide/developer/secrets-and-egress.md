@@ -206,7 +206,7 @@ page = await context.egress().connection("pages").fetch("https://docs.example.or
 
 It is GET only and carries no credential and no `traceparent`. Only the headers `Accept`,
 `Accept-Language`, `User-Agent`, `If-None-Match`, `If-Modified-Since` and `Range` may be
-set. The URL must be `https` on a DNS name at port 443; an address literal, user
+set, each up to 256 characters. The URL must be `https` on a DNS name at port 443; an address literal, user
 information, another port or a fragment is `invalid_request`. Each fetch resolves the name
 and refuses any non-public answer, on its own threads (`HttpsTransport(public_concurrent=4)`)
 and always with the public-address policy, so `allow_private_hosts` never applies to it and
@@ -216,7 +216,8 @@ redirect comes back to you; following it is another fetch. A compressed body com
 sent, and inflating it, with a limit, is up to you.
 
 Treat the connection as an outbound data channel: whatever the application can read,
-including a secret it may resolve, can leave in a URL's path or query to any public host.
+including a secret it may resolve, can leave in a URL's path or query, or in an allowed
+header, to any public host.
 The approval says so. More fetches than the rate in any 60 seconds are
 `rate_limited`; the count is per host process. Every fetch is audited as
 `egress:pages` with `GET <status> host=<name>`, never the path or query.
