@@ -157,8 +157,9 @@ host.
 2. **A tripwire on the Apps header source** (slice 1). The Apps header source refuses to start unless the
    variables the Apps runtime injects are present (`DATABRICKS_APP_NAME` and `DATABRICKS_APP_PORT`). This
    catches the mistake in layer 1, the App's deployment and entry run on a container platform. It is not
-   a boundary: anyone who sets those variables passes it. Section 3.11 explains why this replaces the
-   stricter lock rule first proposed.
+   a boundary: anyone who sets those variables passes it. It belongs to the Apps header source, not to
+   a profile name, so every Apps-shaped profile gets it, the profile for an App that serves MCP (ADR-027)
+   included. Section 3.11 explains why this replaces the stricter lock rule first proposed.
 3. **What remains is the operator's.** The App's secrets and identity key exist only in the App's
    environment, and the image is built only by the generated `Containerfile` in CI (3.5).
 
@@ -419,8 +420,9 @@ The rule is SD-040's, and it is the same in both records. The container host's s
 batch identity. Its service principal holds the right to run only the jobs that its operation subset
 declares, and none when the subset declares none; with invitations on, that is the `joined` step alone.
 Any job the container host can start treats its parameters as untrusted input (SD-040 says how `joined`
-does). Until the application's planners name another, the first release assumes no other job on this
-host.
+does). The first application's planners confirm that the container host starts no other job in the
+first release. Both hosts create invitations, and one kind of realtime channel crosses hosts with an
+audience of named people on both; SD-040 carries the consequences, and this record agrees with it.
 
 ### 3.11 The tripwire on the Apps header source, against a lock rule
 
@@ -560,7 +562,8 @@ slice 4 needs this record's slice 3.
 
 ## 9. Shared files this changes
 
-Slice 2 starts only after #296 and #299 are merged, and with the coordinator told first.
+Slice 2 starts only after #296 and #299 are merged, and it does not touch `scripts/host_locks.py` until
+the coordinator says so, because another profile (ADR-027) is being built on that file.
 
 - `packages/batten-local/src/batten/hosting/locks/`: new `databricks-container.json` and `.txt`; the
   existing locks unchanged.
