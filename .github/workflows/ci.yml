@@ -157,7 +157,7 @@ jobs:
             echo 'skip-native=false' >> "$GITHUB_OUTPUT"
           else
             echo 'skip-native=true' >> "$GITHUB_OUTPUT"
-            echo '::notice title=Native suite skipped::Documentation-only change; the full suite runs on every code pull request, the nightly schedule and releases.'
+            echo '::notice title=Native suite skipped::Documentation-only change; the full suite runs on every code pull request that is ready for review, the nightly schedule and releases.'
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.classify.outputs.skip-native != 'true'
