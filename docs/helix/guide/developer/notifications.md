@@ -68,10 +68,12 @@ back with `batten.secrets`. Set `format` to `html` or `chat` when the service re
 a refusal will be recorded as accepted. `SmtpBackend` takes `tls="starttls"` or `"implicit"` and
 a `context` for what to trust.
 
-On Databricks the same channel settings go in the `notify` setting of the stores binding in the host document (list `notify` in its `components`); the host builds the ledger, reads credentials from the `secrets` binding and sends through the `egress` transport, and addresses people from the roster. It refuses to start if a credential secret cannot be read.
+On Databricks the same channel settings go in the `notify` setting of the stores binding in the host document (list `notify` in its `components`); the host builds the ledger, reads credentials from the `secrets` binding and sends through the `egress` transport, and addresses people from the roster. A credential is read only for a send the channel's permission allows; one that cannot be read fails that send as `unavailable`, not the host's start.
 
 A local profile can carry the same settings in a `notify` section (`channels` and a `directory`
 of identity to `{email, chat}`); a credential names a purpose from `secrets.purposes`.
+
+To stop a channel, deny or revoke `notify/channel/<id>`, or take its credential out of the source.
 
 ## Limits
 

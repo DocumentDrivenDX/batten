@@ -2,9 +2,6 @@
 one declared, operator-approved connection, GET only, no credential, with the address rule, a
 rate limit and an audit frame naming the host of every fetch."""
 
-import asyncio
-import threading
-
 import pytest
 from batten.network.egress import (
     Caps,
@@ -15,55 +12,9 @@ from batten.network.egress import (
     parse_connections,
 )
 from batten.network.egress import _client as client_module
-from batten.network.egress import _public as public_module
-from batten.network.egress.address import PRIVATE_ALLOWED, PUBLIC_ONLY
 from batten.network.egress.https import HttpsTransport
 from fake_net import PUBLIC, Net, Resolver, reply
-
-PUBLIC_ITEM = {"id": "pages", "public": {"per_minute": 3}, "methods": ["GET"]}
-OPEN = Caps(public_fetch={"pages": 10})
-
-
-class Fake:
-    """A transport that keeps the public-address rule, as a deployed host requires."""
-
-    address_policy = PUBLIC_ONLY
-
-    def __init__(self, response=None):
-        self.calls = []
-        self.response = response or RawResponse(200, {}, b"<html>")
-
-    async def send(self, **kwargs):
-        self.calls.append(kwargs)
-        return self.response
-
-    def isolated(self):
-        return self
-
-
-class Audit:
-    def __init__(self):
-        self.events = []
-
-    async def observe(self, connection, method, status, duration_ms, *, host=None):
-        self.events.append((connection, method, status, host))
-
-
-class Clock:
-    def __init__(self):
-        self.now = 1000.0
-
-    def __call__(self):
-        return self.now
-
-
-def pages(transport=None, item=None, caps=OPEN, **kw):
-    specs = parse_connections([item or PUBLIC_ITEM])
-    return create_egress(specs, transport or Fake(), caps, **kw).connection("pages")
-
-
-def refused(code):
-    return pytest.raises(EgressError, match=code)
+from public_fetch_support import PUBLIC_ITEM, Audit, Clock, Fake, pages, refused
 
 
 def test_the_declaration_is_parsed_with_no_host():
@@ -101,100 +52,6 @@ def test_a_connection_names_a_host_or_is_public_and_only_one_is_public():
         parse_connections([{"id": "x", "methods": ["GET"]}])
     with refused("invalid_requirement"):
         parse_connections([PUBLIC_ITEM, {**PUBLIC_ITEM, "id": "more"}])
-
-
-def test_admission_needs_the_operator_approval_of_that_connection():
-    with refused("capability_unavailable"):
-        pages(caps=Caps())
-    with refused("capability_unavailable"):
-        pages(caps=Caps(public_fetch={"other": 10}))
-    with refused("capability_unavailable"):
-        pages(caps=Caps(approved_hosts=frozenset({"api.example.com"})))
-
-
-def test_admission_needs_a_transport_with_isolated_pools_that_keep_the_address_rule():
-    class Unchecked:
-        address_policy = PUBLIC_ONLY
-
-        async def send(self, **kwargs):
-            raise AssertionError
-
-    with refused("capability_unavailable"):
-        pages(Unchecked())
-    assert pages(HttpsTransport()) is not None
-
-
-class OneThrough:
-    """A policy that refuses every private answer except one."""
-
-    def __init__(self, through):
-        self.through = through
-
-    def check(self, addresses):
-        if list(addresses) == [self.through]:
-            return list(addresses)
-        return PUBLIC_ONLY.check(addresses)
-
-
-@pytest.mark.parametrize("through", public_module.PRIVATE_PROBES)
-def test_a_policy_that_lets_any_one_kind_of_private_answer_through_is_refused(through):
-    class Leaky(Fake):
-        address_policy = OneThrough(through)
-
-    with refused("capability_unavailable"):
-        pages(Leaky())
-
-
-@pytest.mark.parametrize(
-    "probe",
-    ["::1", "fe80::1", "100.64.0.1", "169.254.169.254", "::ffff:10.0.0.1"],
-)
-def test_the_probes_cover_every_kind_the_address_rule_refuses(probe):
-    assert probe in public_module.PRIVATE_PROBES
-    with refused("egress_refused"):
-        PUBLIC_ONLY.check([probe])
-
-
-def test_the_public_fetch_pools_keep_the_address_rule_even_with_private_hosts_allowed():
-    shared = HttpsTransport(allow_private_hosts=True)
-    fetcher = shared.isolated()
-    assert fetcher is not shared and fetcher is shared.isolated()
-    assert fetcher.address_policy is PUBLIC_ONLY
-    assert pages(shared) is not None
-
-
-async def test_stalled_public_fetches_leave_approved_hosts_their_own_threads():
-    release = threading.Event()
-
-    def resolver(host, port):
-        if host != "api.example.com":
-            release.wait(5)
-        return [PUBLIC]
-
-    net = Net(reply(200, b"ok"))
-    transport = HttpsTransport(
-        resolver=resolver, connect=net.connect, wrap=net.wrap, max_concurrent=2
-    )
-    specs = parse_connections([
-        PUBLIC_ITEM,
-        {"id": "crm", "host": "api.example.com", "methods": ["GET"]},
-    ])
-    caps = Caps(
-        approved_hosts=frozenset({"api.example.com"}), public_fetch={"pages": 600}
-    )
-    egress = create_egress(specs, transport, caps)
-    fetch = egress.connection("pages")
-    stalled = [
-        asyncio.ensure_future(fetch.fetch(f"https://slow{i}.example.org/"))
-        for i in range(3)
-    ]
-    try:
-        await asyncio.sleep(0.05)
-        reply_ = await egress.connection("crm").request("GET", "/x")
-        assert reply_.status == 200
-    finally:
-        release.set()
-        await asyncio.gather(*stalled, return_exceptions=True)
 
 
 async def test_a_fetch_goes_to_the_host_and_target_of_the_url():
@@ -470,7 +327,14 @@ async def test_a_url_over_the_length_cap_is_refused():
     assert fake.calls == []
 
 
-def test_the_azure_platform_address_is_refused_by_both_policies():
-    for policy in (PUBLIC_ONLY, PRIVATE_ALLOWED):
-        with refused("egress_refused"):
-            policy.check(["168.63.129.16"])
+async def test_an_allowed_header_value_is_capped():
+    fake = Fake()
+    connection = pages(fake)
+    await connection.fetch(
+        "https://docs.example.org/", headers={"User-Agent": "a" * 256}
+    )
+    with refused("invalid_request"):
+        await connection.fetch(
+            "https://docs.example.org/", headers={"User-Agent": "a" * 257}
+        )
+    assert len(fake.calls) == 1

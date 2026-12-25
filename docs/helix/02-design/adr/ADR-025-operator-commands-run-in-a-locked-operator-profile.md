@@ -25,7 +25,7 @@ deployment on the dev workspace on 2026-12-24 passed the App's start check, stor
 provisioning and the approval of permissions, and then could not install its tables:
 
 - `tables-prepare` needs the `authoring` extra (`umf-codegen`, `umf-weft`). The App's lock
-  holds neither, so the command stops with `umf-codegen 0.10.24 (locked absent), umf-weft
+  held neither then, so the command stopped with `umf-codegen 0.10.24 (locked absent), umf-weft
   ... (locked absent)`.
 - `tables-migrate` needs `umf-migration-runtime`, which UMF publishes only as an asset of its
   GitHub release. It is not in the lock, and it cannot be declared: the one declared
@@ -50,8 +50,8 @@ to the host.
    `hosting/locks/databricks-operator.json`, is resolved by `scripts/host_locks.py` like the
    others: `novirhyza-batten-local[authoring,lakebase,serving]`, constrained to `uv.lock`,
    wheels only, every wheel by hash and every locked wheel's `RECORD` digest. It is the
-   `databricks-apps` set plus three distributions: `umf-codegen` 0.10.24, `umf-weft` 0.4.59
-   and `umf-migration-runtime` 0.10.24. No version of the App's set moves, because both are
+   `databricks-apps` set plus one distribution, `umf-migration-runtime` 0.10.24 (the App's
+   lock carries `umf-codegen` and `umf-weft` itself, see below). No version of the App's set moves, because both are
    constrained to the same `uv.lock`.
    It is resolved for two targets: Linux x86_64 (glibc 2.34 or later) and macOS 14 or later
    on arm64, both CPython 3.11. That covers serverless environment version 2 and the
@@ -77,10 +77,11 @@ to the host.
      an embedding application (`embedded`), `job`, and `lakebase-probe`, which connects as
      the App does. Unchanged from ADR-024.
    - `databricks-operator`: `tables-prepare`, `tables-migrate`, `stores-migrate`,
-     `job-definitions`, `platform`, `receipts-prune`, `person-release` and `--provision`.
+     `job-definitions`, `platform`, `receipts-prune`, `person-release`, `permissions approve-release` and
+     `--provision`.
 
    No setting, variable or document selects a profile; each entry point names its own. The
-   App's lock does not hold `umf-codegen`, `umf-weft` or `umf-migration-runtime`, so an App
+   App's lock does not hold `umf-migration-runtime`, so an App
    environment fails the operator check, and an operator environment fails the App's. An
    operator command therefore cannot run inside an App, and an App cannot start in an
    operator environment.
@@ -125,9 +126,21 @@ Not checked by the operator profile:
 
 | Profile | Lock digest |
 |---|---|
-| `databricks-operator` | `sha256:4b08dabbf274d39ab501159ed27f79f9a40565eda7d29420fe8a3da185228052` |
+| `databricks-operator` | `sha256:203d4141cdd139fb07fd9f1ba0faa4491bc03e7ae3225cae1ad98c143794077c` |
 
-The `databricks-apps` and `local` locks do not change; ADR-024 approves them.
+The `databricks-apps` and `local` digests are approved by ADR-024. All three locks carry `psycopg` and `psycopg-binary` 3.3.10, which `umf-truss` 0.3.0 requires.
+
+The `databricks-apps` lock
+carries `umf-codegen` 0.10.24 and `umf-weft` 0.4.59, because the App imports both itself:
+`umf-codegen` at start, where the table head check calls `umf_codegen.verify_table_deployment`,
+and `umf-weft` on each table call, where it compiles the declared operation. Without them an
+App that serves tables stops at start. The owner accepted this on 2026-12-24 (ADR-023 records the lock).
+
+The two packages can leave the App lock when UMF serves tables from results the operator
+prepared: the operator compiles each operation and verifies the deployment with its own
+`umf-codegen` and `umf-weft`, and the App reads those results at start and on each call without
+importing either package. That is a change to UMF, not to Batten, and it is not built. Until it
+ships, `umf-codegen` and `umf-weft` stay in the App lock.
 
 ## Consequences
 

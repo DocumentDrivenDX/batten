@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 from batten.governed import Executor
+from batten.hosting.local.artifacts import ArgumentParser
 from batten.postgres import (
     Component,
     ConnectionSource,
@@ -184,7 +185,7 @@ async def provision_stores(
 
 
 def migrate_arguments(argv: list[str]) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(prog="batten-databricks stores-migrate")
+    parser = ArgumentParser(prog="batten-databricks stores-migrate")
     parser.add_argument("bundle", type=Path)
     parser.add_argument("deployment", type=Path)
     parser.add_argument("--login", action="append", default=[], required=True)

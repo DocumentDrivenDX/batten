@@ -1,0 +1,174 @@
+---
+ddx:
+  id: SD-041
+  type: solution-design
+  activity: design
+  authoring:
+    home: repo
+  links:
+    - id: batten.prd
+      kind: derived_from
+    - id: CONTRACT-001
+      kind: informed_by
+    - id: SD-022
+      kind: informed_by
+    - id: ADR-024
+      kind: informed_by
+---
+
+# SD-041: The Databricks host answers OPTIONS itself, with no data
+
+**Status**: Accepted, by the owner, 2026-12-25. Slices 1 and 2 are built in the pull request that
+adds this record. It changes no host lock file and no digest table.
+
+## 1. The question
+
+The Databricks Apps proxy handles a request in two ways. It authenticates a person's request
+and adds identity headers. It passes an anonymous `OPTIONS` request to the App as it is, on any
+path, and returns the App's response with its body. This was observed on a workspace.
+
+An App must therefore be safe against an anonymous `OPTIONS` to every path, from its own code
+and not from the proxy. An application framework is not: one that sends `OPTIONS` to the `GET`
+handler, or that has a catch-all route, gives data to someone who never signed in.
+
+In the embedded shape the application is the ASGI root and its routes are its own. Batten's gate
+refuses an anonymous request of any method, `OPTIONS` included, but only when it is the first code
+to see the request. Nothing makes it so: an application that adds a middleware after the gate, or
+wraps the application, puts its own code in front of the gate, and that code is the exposure.
+What the gate does for an `OPTIONS` that reaches it is also not what is wanted: it writes an
+audit row for the refusal and answers with a body.
+
+What is asked:
+
+1. An anonymous `OPTIONS` to any route of a deployed App answers `204` with an empty body, and
+   no handler of the application or of `batten.api` runs.
+2. The answers are counted in the audit without a row per request.
+3. An application cannot start without the layer that gives (1).
+
+There is no cross-origin policy. The request allowed one, declared by the operator, but nothing
+calls a host from a page on another origin, so none is built (3.3).
+
+## 2. What exists today
+
+Paths are in `packages/batten-local/src/batten/`.
+
+- **The embedded host.** `EmbeddedHost.gate` (`hosting/databricks/embedded.py`) is a Starlette
+  middleware the application adds, "last, so that it runs first". It answers `/healthz` and
+  otherwise sends every request to `RequestGate` (`_gate.py`), which refuses a request with no
+  admitted person (403, one `identity:refused` row, at most ten a minute for a reason) and then
+  calls the application. `open()` refuses to run unless `gate` was called.
+- **What that does not cover.** The check proves only that `gate` was called, not that it is
+  first. An application that adds another middleware after `gate`, wraps the application in its
+  own ASGI layer, or runs its own server, puts code in front of the gate. That code sees the
+  anonymous `OPTIONS` first. Starlette's own `CORSMiddleware` answers a preflight itself and
+  passes the other `OPTIONS` requests on, and any middleware that routes `OPTIONS` to the
+  application's handlers gives the application's data away.
+- **The standalone host** (`__main__.create_app`) and the prepared host (`prepared.create_app`)
+  put `RequestGate` first, and Batten owns every route with a method list. An anonymous
+  `OPTIONS` already ends at the gate, with a 403 and an audit row. Neither has a catch-all.
+- **The local host** (`asgi.create_app`) has a loopback guard in front of its routes. It
+  refuses a client that is not loopback, a wrong `Host` and a non-`GET` with a foreign
+  `Origin`, and then reaches the routes. An `OPTIONS` from the UI's own origin reaches them.
+- **Audit.** `IngressDenials` (`asgi/_denials.py`) writes `identity:refused` rows, at most ten
+  a minute for each reason, and the next row says how many it dropped.
+
+## 3. The design
+
+### 3.1 One layer, `OptionsAnswer`
+
+`batten.asgi.OptionsAnswer` is an ASGI layer in the portable package, so the Databricks hosts
+and the local host run one implementation. For an HTTP request whose method is `OPTIONS` it
+sends `204`, `cache-control: no-store` and an empty body, and calls nothing. Every other request
+and every other scope type (lifespan, WebSocket) passes through unchanged. It does not look at
+the path or at who the caller is, so a signed-in person's `OPTIONS` gets the same answer. No
+Batten route and no known application route needs `OPTIONS`, because the host's own gate
+refuses every cross-origin write.
+
+### 3.2 Where it sits, and why it cannot be skipped
+
+The answer must be the outermost layer, so that nothing of the application runs before it.
+
+- **Embedded host.** `EmbeddedHost.front(app)` returns the application wrapped in
+  `OptionsAnswer`. `EmbeddedHost.serve(app)` calls it, so the application changes nothing in
+  the usual start (`batten.serve(app)`). An application that runs its own server passes
+  `batten.front(app)` to it.
+- **The host refuses to open without it.** `open()` already refuses when `gate` was not
+  called. It now also refuses when the lifespan startup did not pass through the object
+  `front` returned. `OptionsAnswer` records that when it sees the lifespan scope. Both checks
+  run in the application's lifespan, before the first request is served, so an application
+  that does not use `front` does not start: it stays unserved and fails closed, because the
+  proxy returns its error page.
+- **What this does not stop.** An application can still put a layer outside `front(app)` on
+  purpose, by wrapping the result again. That is the application's own code subverting its host
+  and is the same case as an application that does not call `open()`. The host's guarantee is
+  that no accidental order, no `add_middleware` after `gate` and no forgotten wrapper, lets an
+  application start without the layer in front. The smallest change that does this is the
+  lifespan check, and it is what this slice adds. An application that adds middleware after
+  the gate does start: its middleware sits inside `front`, so it never sees an `OPTIONS`.
+- **Standalone and prepared hosts.** Batten builds these applications itself, so the layer is
+  added as the last middleware, after `RequestGate`, with `add_middleware`. No application code
+  sits in front of it.
+- **Liveness.** `/healthz` stays inside the gate layer. The Databricks proxy answers it before
+  the App in any case (hosting guide, "Health").
+
+### 3.3 No cross-origin policy
+
+Every `OPTIONS` gets the empty `204`, with no `access-control-*` header and no exception, so a
+browser on another origin cannot make a call that needs a preflight. The gate already refuses
+every cross-origin write.
+
+The last version that had a policy is commit `38c47c2d` of pull request 314. If a consumer
+appears, a policy would be added to `OptionsAnswer` on these terms: declared by the operator in
+the App's environment and by nothing else (no constructor argument), exact `https` origins only
+(no wildcard, no `null`, no `http`), reads (`GET` and `HEAD`) only, and `vary: origin` on every
+response. Whether credentials are allowed stays open until a run on a workspace shows that the
+proxy's session cookie is sent on a cross-site request at all.
+
+### 3.4 What is counted
+
+Each answered `OPTIONS` adds one to a counter in the layer. The layer writes one audit row for
+a window of 60 seconds, not one for each request: operation `ingress:options`, status
+`answered`, actor `unauthenticated`, and the attributes `answered` (the count) and
+`window_seconds`. A flood therefore writes at most one row a minute, and 100 000 requests are
+one row that says 100 000.
+
+- The row is written by the first `OPTIONS` after the window ended, and when the embedded host
+  closes or drains, so a stopped host writes the count it holds. `window_seconds` runs from the
+  first answer to the write, so after an idle hour it says an hour. An idle host writes nothing.
+- Before the host is open, or when the audit cannot be written, the count stays in memory and
+  goes out with the next row; if the write fails, the count of that window is dropped, as an
+  `IngressDenials` row is. Counting never makes a request fail.
+- The row uses the host's own log (`started.log` on the embedded host), so it is exported
+  with the rest of the audit (CONTRACT-001).
+
+### 3.5 The local host
+
+The same layer is added to the local host, **on by default**. Reasons: one code path, so what is tested for Databricks is what runs locally;
+the local UI and its API are one origin and never send a preflight, so nothing legitimate
+changes; and a local application with `additional_routes` can have the same catch-all. The
+effect is that an `OPTIONS` from a foreign origin or a non-loopback client now gets `204`
+and no body, and not the guard's 403. The guard still refuses every other method. The registry (`create_registry`) has no log, so
+it counts and never writes a row.
+
+## 4. Slices
+
+1. `OptionsAnswer`, the embedded host's `front` and its lifespan check, the standalone and
+   prepared hosts, the local host, the counter and the tests. **Built.**
+2. The hosting guide, the example applications and the changelog. **Built.**
+3. A run on a workspace, as a throwaway App, before and after. Its result is in the pull
+   request and not in this record.
+
+## 5. What an application must change
+
+- An application that starts with `batten.serve(app)`: nothing.
+- An application that runs its own server: pass `batten.front(app)` to the server instead of
+  `app`. Without it, `open()` refuses and the application does not start.
+- An application that routes `OPTIONS` itself: it no longer receives any.
+
+## 6. Decisions
+
+| Question | Decision |
+| --- | --- |
+| Is one counter row a window enough? | Yes. A row for each request would let anonymous callers fill the audit. The count is exact; the row comes with the next `OPTIONS` or when the host closes. |
+| A cross-origin policy? | None. No consumer; it would be a security surface that no workspace run has tested. 3.3 says how it would be added. |
+| Do the standalone and prepared hosts get it? | Yes, for one answer on every Databricks host. Their gate already refuses anonymous callers; they now answer `204`, with no row for each request. |

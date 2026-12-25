@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import json
@@ -37,6 +38,7 @@ ENDED = {
     "aborted": "already_aborted",
     "expired": "already_aborted",
 }
+ABANDON_SECONDS = 10.0
 
 
 @dataclass
@@ -350,6 +352,9 @@ class Uploads:
             return session.receipt
         api = await scope.resolve()
         await self.usable(scope, api, session)
+        if session.busy:
+            raise StorageError("upload_conflict")
+        manifest = self._manifest(session, parts)
         sizes = [session.parts[n].size for n, _ in manifest]
         total = sum(sizes)
         bounds = self.core.source.bounds
@@ -431,8 +436,8 @@ class Uploads:
             tag = await native_complete(
                 scope, api, path, upload_id, manifest, condition, key
             )
-        except StorageError as error:
-            if error.effect != "unknown":
+        except BaseException:
+            if attempt.effect != "unknown":
                 await self._abandon(scope, api, path, upload_id, entry.id)
             raise
         info = ObjectInfo(key, total, None, mint(key, tag), "content")
@@ -473,9 +478,15 @@ class Uploads:
     ) -> None:
         attempt = CURRENT.get()
         saved = attempt.effect if attempt else "none"
+        budget = min(scope.timeout, ABANDON_SECONDS)
+        if attempt is not None:
+            attempt.renew(budget)
+            if attempt.limit is not None and not attempt.limit.expired():
+                attempt.limit.reschedule(None)
         try:
-            if await native_abort(scope, api, path, upload_id):
-                await self.core.journal.forget(self._call(scope, api), entry_id)
+            async with asyncio.timeout(budget):
+                if await native_abort(scope, api, path, upload_id):
+                    await self.core.journal.forget(self._call(scope, api), entry_id)
         except Exception:
             return
         finally:

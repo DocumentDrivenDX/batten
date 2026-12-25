@@ -87,7 +87,9 @@ class Echo:
         return None
 
 
-def application_client(tmp_path: Path, *, api_digest: str | None = None) -> TestClient:
+def application_client(
+    tmp_path: Path, *, api_digest: str | None = None, max_body_bytes: int = 96
+) -> TestClient:
     (tmp_path / "index.html").write_text("<h1>app</h1>")
     host = create_host(
         HostConfig(ARTIFACT, (Operation("echo", False),), 2, 1.0),
@@ -98,7 +100,7 @@ def application_client(tmp_path: Path, *, api_digest: str | None = None) -> Test
         Sessions(),
         tmp_path,
         origin=ORIGIN,
-        max_body_bytes=96,
+        max_body_bytes=max_body_bytes,
         api_digest=api_digest,
     )
     return TestClient(app, base_url=ORIGIN, client=("127.0.0.1", 1))
@@ -116,6 +118,21 @@ def login(http: TestClient) -> None:
         ).status_code
         == 200
     )
+
+
+def test_over_nested_json_is_an_invalid_request(tmp_path: Path) -> None:
+    http = application_client(tmp_path, max_body_bytes=16384)
+    nested = "[" * 1500 + "]" * 1500
+    headers = {**JSON, "content-type": "application/json"}
+    refused = http.post(
+        "/api/local-session", content=f'{{"actor": {nested}}}', headers=headers
+    )
+    assert refused.status_code == 400
+    login(http)
+    refused = http.post(
+        "/api/operations/echo", content=f'{{"inputs": {nested}}}', headers=headers
+    )
+    assert (refused.status_code, refused.json()) == (400, {"status": "invalid"})
 
 
 def test_create_app_requires_a_loopback_origin_and_a_body_bound(tmp_path: Path) -> None:
@@ -285,3 +302,16 @@ def test_a_hooked_operation_is_refused_over_http_without_a_scope(
         outcome = http.post("/api/operations/echo", json={"inputs": {}}, headers=JSON)
         assert (outcome.status_code, outcome.json()["code"]) == (403, "no_scope")
         assert seen == []
+
+
+@pytest.mark.parametrize(
+    "headers", [{}, {"origin": "https://elsewhere.example.test"}, JSON]
+)
+def test_the_local_host_answers_options_itself_on_every_path(
+    http: TestClient, headers: dict[str, str]
+) -> None:
+    with http:
+        login(http)
+        for path in ("/", "/api/session", "/api/operations/echo", "/nowhere"):
+            found = http.options(path, headers=headers)
+            assert (found.status_code, found.content) == (204, b""), path

@@ -60,6 +60,15 @@ Place the settings at `CapabilityRequirement.settings` with parent interface
 `binding.settings` through CONTRACT-004; the application never names a backend,
 address or credential.
 
+`function` is the id of an operation the application declares ([SD-045](../solution-designs/SD-045-a-job-function-is-a-declared-operation-id.md)).
+Both hosts refuse at load a function the application does not declare. On the Databricks host,
+a release that declares its own operations must also mark the operation `job: true`. The local
+host invokes the function as that operation, as the job subject's batch identity. The Databricks
+host passes it as a job parameter and invokes it as that operation inside the job; it is in no
+Databricks job name, which is built from `id`. Its one shape rule is that it holds no
+whitespace, because the permission request `jobs/run-as/<function>` carries it. The earlier
+pattern `[a-z][a-z0-9-]{0,62}` had no recorded reason; `id` keeps it.
+
 ### Client
 
 `batten.jobs.schedules.schedule(context, id)` returns a `Schedule` with `pause`, `resume`, `next_firings(n)` and `history(limit)`. Context is host-authenticated invocation context; a client cannot supply an actor.

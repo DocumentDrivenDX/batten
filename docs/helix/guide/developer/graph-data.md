@@ -76,10 +76,12 @@ HostCapabilities(gate, capture, settings, graph=GraphBindingConfig(SqliteGraphSt
 ## Truss on PostgreSQL
 
 `batten.truss.graph` stores the graph in Truss (`umf-truss`), in the `truss` schema of the
-application's PostgreSQL database. Truss is an optional dependency (`novirhyza-batten-local[truss]`: `umf-truss==0.0.58` with `umf-weft==0.4.59`), imported when first used,
+application's PostgreSQL database. Truss is an optional dependency (`novirhyza-batten-local[truss]`: `umf-truss==0.3.0` with `umf-weft==0.4.59`; Truss 0.3.0 admits only psycopg 3.3.10 with libpq 180007), imported when first used,
 and runs its catalog preparation with Bun, which must be on the host's path. Each node type
 becomes a UMF record keyed `id` and each edge type an association relationship between its
 declared types, so the declaration is the catalog.
+
+A Truss store installed by `umf-truss` 0.2.0 or earlier is refused by 0.3.0 (its baseline digest changed). Batten ships no persistent Truss store, so there is no migration: drop the `truss` schema and its roles in a development database and run `provision_graph` again, which reloads the store from the graph declaration. The tests do this on every run, each on a new database.
 
 ```python
 from batten.graph import parse_graph

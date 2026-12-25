@@ -21,6 +21,7 @@ from batten.umf_postgres.signing import (
     batch_identity,
     check_shared,
     identity_signer,
+    observe_head,
     person,
     shared_profile,
 )
@@ -123,7 +124,7 @@ class LocalTables:
         return self._signer is not None
 
     async def open(self, identify: Callable[[Actor], Any] | None = None) -> None:
-        from umf_access.unified import SessionIdentity, observe_table_head_async
+        from umf_access.unified import SessionIdentity
 
         await settled(self._open)
         if self._signer is not None:
@@ -138,11 +139,12 @@ class LocalTables:
             if self._signer is not None
             else SessionIdentity("person", next(iter(self.metadata["people"])))
         )
-        await observe_table_head_async(
+        await observe_head(
             self._session,
             identity,
             self.metadata["bundle"],
             self.metadata["reference"],
+            self._signer is not None,
         )
 
     def _open(self) -> None:

@@ -59,6 +59,7 @@ DEPENDENCIES = [
     "psycopg[binary]",
     "psycopg-pool",
     "databricks-sdk>=0.81.0",
+    "certifi",
     "starlette>=1.10,<2",
     "uvicorn>=0.54,<1",
     "opentelemetry-sdk>=1.45,<2",

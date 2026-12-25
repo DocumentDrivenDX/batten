@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import threading
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
+from dataclasses import replace
 
 import pytest
 from batten.databricks.volumes import (
@@ -16,7 +17,7 @@ from batten.databricks.volumes import (
     create_provider,
 )
 from batten.databricks.volumes.fake import FakeFilesApi, FakeResponse, Switches
-from batten.storage import Limits, StorageError
+from batten.storage import Any, Limits, ObjectInfo, StorageError
 from conftest import ASSUMED, ROOT, Clock, Grant
 
 
@@ -104,6 +105,10 @@ def make(
 
 def sent(fake: FakeFilesApi, action: str) -> int:
     return sum(1 for r in fake.requests if r.query.get("action") == action)
+
+
+def journaled(fake: FakeFilesApi) -> int:
+    return sum(1 for path in fake.files if ".batten-uploads" in path)
 
 
 async def test_an_abort_during_completion_reports_unknown_and_lets_it_finish(
@@ -281,4 +286,190 @@ async def test_a_completion_cancelled_after_dispatch_is_unknown(limits: Limits) 
     assert (await store.upload_status(session.upload)).state == "unknown"
     assert (await store.abort_upload(session.upload)).outcome == "unknown"
     assert sent(fake, "abort-upload") == 0
+    await provider.aclose()
+
+
+@pytest.mark.parametrize("status", [500, 503, 200])
+async def test_a_streamed_write_with_an_indefinite_completion_answer_is_not_aborted(
+    limits: Limits, status: int
+) -> None:
+    fake = FakeFilesApi()
+    provider = make(fake, limits, source=AppSource(AnswerApi(fake, status)))
+    await provider.prepare()
+    store = provider.bind(Grant())
+    size = limits.max_part_bytes + 1
+    with pytest.raises(StorageError) as failed:
+        await store.write("streamed", bytes(size), condition=Any())
+    assert failed.value.effect == "unknown"
+    assert sent(fake, "complete-upload") == 1
+    assert sent(fake, "abort-upload") == 0
+    assert (await store.stat("streamed")).size_bytes == size
+    assert journaled(fake) == 1
+    await provider.aclose()
+
+
+async def test_a_refused_streamed_write_abandons_its_upload(limits: Limits) -> None:
+    fake = FakeFilesApi()
+    provider = make(fake, limits)
+    await provider.prepare()
+    store = provider.bind(Grant())
+    await store.write("taken", b"first")
+    with pytest.raises(StorageError) as refused:
+        await store.write("taken", bytes(limits.max_part_bytes + 1))
+    assert (refused.value.code, refused.value.effect) == ("precondition_failed", "none")
+    assert sent(fake, "complete-upload") == 1
+    assert sent(fake, "abort-upload") == 1
+    assert not fake.uploads
+    assert journaled(fake) == 0
+    await provider.aclose()
+
+
+async def test_a_streamed_write_cancelled_before_its_completion_is_abandoned(
+    limits: Limits,
+) -> None:
+    fake = FakeFilesApi()
+    held = HeldApi(fake)
+    provider = make(fake, limits, source=AppSource(held))
+    await provider.prepare()
+    store = provider.bind(Grant())
+    await store.write("warm", b"warm")
+    staged, resume, ended = (asyncio.Event() for _ in range(3))
+
+    async def body() -> AsyncIterator[bytes]:
+        yield bytes(2 * limits.max_part_bytes)
+        staged.set()
+        await resume.wait()
+        ended.set()
+
+    writing = asyncio.create_task(store.write("streamed", body(), condition=Any()))
+    await asyncio.wait_for(staged.wait(), 10)
+    readers = [
+        asyncio.create_task(store.stat("warm"))
+        for _ in range(limits.max_active_transfers)
+    ]
+    try:
+        for _ in range(400):
+            if len(held.pinned) >= limits.max_active_transfers:
+                break
+            await asyncio.sleep(0.005)
+        else:
+            pytest.fail("no reader reached the service")
+        resume.set()
+        await asyncio.wait_for(ended.wait(), 10)
+        writing.cancel()
+    finally:
+        held.gate.set()
+    with pytest.raises(asyncio.CancelledError):
+        await writing
+    await asyncio.gather(*readers)
+    assert sent(fake, "complete-upload") == 0
+    assert sent(fake, "abort-upload") == 1
+    assert not fake.uploads
+    assert journaled(fake) == 0
+    await provider.aclose()
+
+
+async def test_a_streamed_write_timed_out_before_its_completion_is_abandoned(
+    limits: Limits,
+) -> None:
+    fake = FakeFilesApi()
+    held = HeldApi(fake)
+    limits = replace(limits, operation_timeout_ms=1000)
+    provider = make(fake, limits, source=AppSource(held))
+    await provider.prepare()
+    store = provider.bind(Grant())
+    await store.write("warm", b"warm")
+    readers: list[asyncio.Task[ObjectInfo]] = []
+    staged = asyncio.Event()
+
+    async def body() -> AsyncIterator[bytes]:
+        yield bytes(2 * limits.max_part_bytes)
+        readers.extend(
+            asyncio.create_task(store.stat("warm"))
+            for _ in range(limits.max_active_transfers)
+        )
+        staged.set()
+        while len(held.pinned) < limits.max_active_transfers:
+            await asyncio.sleep(0.005)
+
+    writing = asyncio.create_task(store.write("streamed", body(), condition=Any()))
+    try:
+        await asyncio.wait_for(staged.wait(), 10)
+        with pytest.raises(StorageError, match="timeout"):
+            await store.stat("later")
+    finally:
+        held.gate.set()
+    with pytest.raises(StorageError) as expired:
+        await writing
+    await asyncio.gather(*readers, return_exceptions=True)
+    assert (expired.value.code, expired.value.effect) == ("timeout", "none")
+    assert sent(fake, "complete-upload") == 0
+    assert sent(fake, "abort-upload") == 1
+    assert not fake.uploads
+    assert journaled(fake) == 0
+    await provider.aclose()
+
+
+async def test_a_completion_is_refused_while_a_part_is_being_written(
+    limits: Limits,
+) -> None:
+    """CONTRACT-006: during completion no part may change."""
+    fake = FakeFilesApi()
+    provider = make(fake, limits)
+    await provider.prepare()
+    store = provider.bind(Grant())
+    session = await store.begin_upload("rewritten")
+    first = await store.write_part(session.upload, 1, b"first")
+    reading, resume = asyncio.Event(), asyncio.Event()
+
+    async def body() -> AsyncIterator[bytes]:
+        reading.set()
+        await resume.wait()
+        yield b"replacement"
+
+    writing = asyncio.create_task(store.write_part(session.upload, 1, body()))
+    try:
+        await asyncio.wait_for(reading.wait(), 10)
+        with pytest.raises(StorageError, match="upload_conflict"):
+            await store.complete_upload(session.upload, [first])
+        assert sent(fake, "complete-upload") == 0
+        assert (await store.upload_status(session.upload)).state == "open"
+    finally:
+        resume.set()
+    second = await writing
+    done = await store.complete_upload(session.upload, [second])
+    assert done.info.size_bytes == len(b"replacement")
+    await provider.aclose()
+
+
+async def test_a_part_replaced_while_completion_resolves_makes_its_receipt_stale(
+    limits: Limits, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = FakeFilesApi()
+    source = SlowSource(fake, 0)
+    resolving, resume = asyncio.Event(), asyncio.Event()
+
+    async def held(subject: str, kind: str) -> FilesApi | None:
+        resolving.set()
+        await resume.wait()
+        return fake
+
+    provider = make(fake, limits, source=source)
+    await provider.prepare()
+    store = provider.bind(Grant())
+    session = await store.begin_upload("replaced")
+    first = await store.write_part(session.upload, 1, b"first")
+    with monkeypatch.context() as patch:
+        patch.setattr(source, "files_api", held)
+        finishing = asyncio.create_task(store.complete_upload(session.upload, [first]))
+        await asyncio.wait_for(resolving.wait(), 10)
+    try:
+        second = await store.write_part(session.upload, 1, b"replacement")
+    finally:
+        resume.set()
+    with pytest.raises(StorageError, match="upload_conflict"):
+        await finishing
+    assert sent(fake, "complete-upload") == 0
+    done = await store.complete_upload(session.upload, [second])
+    assert done.info.size_bytes == len(b"replacement")
     await provider.aclose()

@@ -49,6 +49,7 @@ from ._authority import (
     NoSource,
     ScopeGate,
     SecretsAuthority,
+    provider_secrets,
 )
 from ._bindings import (
     EgressBinding,
@@ -273,6 +274,7 @@ class HostCapabilities:
 
     def _admit(self) -> None:
         self.permissions.require(self._required)
+        self.permissions.check_browser(self.browser.hosts)
         binding = self._secrets_binding
         probe = create_secrets(
             self._requirements,
@@ -479,6 +481,7 @@ __all__ = [
     "ScopeGate",
     "SecretsBinding",
     "permission_drafts",
+    "provider_secrets",
     "VectorBindingConfig",
     "with_hooks",
 ]

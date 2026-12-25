@@ -24,7 +24,8 @@
           },
           "function": {
             "type": "string",
-            "pattern": "^[a-z][a-z0-9-]{0,62}$"
+            "pattern": "^\\S+$",
+            "description": "The id of a declared application operation; the host refuses at load one it does not declare"
           },
           "when": {
             "type": "string",

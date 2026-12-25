@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 
 from batten.jobs import ScheduleSpec
@@ -245,6 +245,18 @@ class PermissionRuntime:
             public_fetch=_public(approved, declared),
         )
         return replace(binding, caps=caps)
+
+    def check_browser(self, bound: Mapping[str, Sequence[str]]) -> None:
+        if self._binding is None:
+            return
+        items = {i.key: i for i in self._binding.grants.items if i.status == "approved"}
+        for source, hosts in sorted(bound.items()):
+            item = items.get(f"browser/source/{source}")
+            if item is None:
+                continue
+            granted = item.params.get("hosts")
+            if not isinstance(granted, list) or not set(hosts) <= set(granted):
+                raise PermissionsError("permission_denied", f"hosts of {source}")
 
     def require(self, declared_keys: dict[str, bool]) -> None:
         if self._binding is None:

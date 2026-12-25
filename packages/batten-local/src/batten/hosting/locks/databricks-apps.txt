@@ -79,10 +79,10 @@ protobuf==7.36.2 \
     --hash=sha256:bdb3a345d48db958e6ce1f18e508beb0cc981d64f24088427549c866cd039f1e
 psutil==7.2.2 \
     --hash=sha256:076a2d2f923fd4821644f5ba89f059523da90dc9014e85f8e45a5774ca5bc6f9
-psycopg==3.3.7 \
-    --hash=sha256:d592e88a077e01ff57f22d59f16e828b92f2b2d9f439b6679d582b48d74cf306
-psycopg-binary==3.3.7 \
-    --hash=sha256:652a6029e53635ef3106c726ef3b4c01429a586372dd516fc56e75ab8a2bd934
+psycopg==3.3.10 \
+    --hash=sha256:a0c6910e905c0bf28ece8a5c6374ecacdb21c32938dc376090add4b59b433440
+psycopg-binary==3.3.10 \
+    --hash=sha256:5fdac5a2f25f9d9909a3056ef0e9c8fe42b6d56f718845cda225de2c1a9c4121
 psycopg-pool==3.3.3 \
     --hash=sha256:9b9cd6a4fcec47a410f7e82d408540e7f77b478509e91b44c1a5457a13e5ff37
 pyasn1==0.6.5 \
@@ -121,8 +121,12 @@ typing-inspection==0.4.4 \
     --hash=sha256:65b8397ba37ccbce054456aaccddfc91e6e3083c92824df348d96ca832f3f147
 umf-access==0.10.24 \
     --hash=sha256:8c7c8c58c43bafa2e6485b7149349d7c6bbe908abd1cbadf2d1ef79cb5e15610
+umf-codegen==0.10.24 \
+    --hash=sha256:801f6d140f112bb43c72fcd27ad023945e138e6f3b070d928998838a9c2566ab
 umf-core==0.10.24 \
     --hash=sha256:697e5f7641af58dee17edb75d2981fed3bc4ba3fcc85832cc7d324c8281ba47d
+umf-weft==0.4.59 \
+    --hash=sha256:c0b5acdbcc57e8c007e73382cf8a391ae89fa6a46ac9278785759d538de21a04
 urllib3==2.8.0 \
     --hash=sha256:0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3
 uvicorn==0.54.0 \

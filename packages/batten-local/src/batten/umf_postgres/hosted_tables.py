@@ -20,7 +20,13 @@ from . import Identify, NativeBinding, UmfTableProvider, create_umf_provider
 from .batch import UmfBatchTables
 from .entitlement_rows import APPLICATION, read_as_batch
 from .hosted import HostedConnection
-from .signing import batch_identity, check_shared, fingerprint, shared_profile
+from .signing import (
+    batch_identity,
+    check_shared,
+    fingerprint,
+    observe_head,
+    shared_profile,
+)
 
 if TYPE_CHECKING:
     from umf_access.unified import AsyncSession, SessionIdentity
@@ -33,7 +39,6 @@ UNSIGNED = "a shared installation needs the host's identity key"
 NOT_SHARED = "an identity key applies to a shared installation only"
 READS_KEY = "the runtime login can reach the identity keys; it must not"
 OTHER_LOGIN = "the runtime login is not the installation's identity host login"
-WRONG_KEY = "the identity key is not one of the installation's"
 KEY_PRIVILEGE = (
     "SELECT pg_catalog.has_table_privilege(c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')"
     " OR pg_catalog.has_any_column_privilege(c.oid, 'SELECT, INSERT, UPDATE')"
@@ -88,6 +93,10 @@ async def _settled(work: Callable[[], T]) -> T:
         raise
 
 
+def _installed(metadata: dict[str, Any]) -> tuple[Any, Any]:
+    return metadata["bundle"]["bundleDigest"], metadata["reference"]["headDigest"]
+
+
 class HostedTables:
     def __init__(
         self,
@@ -120,12 +129,7 @@ class HostedTables:
         )
 
     async def open(self) -> None:
-        from umf_access.unified import (
-            SessionError,
-            SessionIdentity,
-            observe_table_head_async,
-        )
-        from umf_access.unified.shared_session import refused
+        from umf_access.unified import SessionIdentity
 
         await _settled(self._open)
         if self._added is not None:
@@ -139,18 +143,20 @@ class HostedTables:
             identity = SessionIdentity("person", next(iter(self.metadata["people"])))
         else:
             identity = SessionIdentity("batch", APPLICATION)
-        try:
-            await observe_table_head_async(
-                self._session,
-                identity,
-                self.metadata["bundle"],
-                self.metadata["reference"],
-            )
-        except SessionError as error:
-            cause = error.__cause__
-            if self._signer is None or cause is None or not refused(cause):
-                raise
-            raise ValueError(WRONG_KEY) from None
+        await observe_head(
+            self._session,
+            identity,
+            self.metadata["bundle"],
+            self.metadata["reference"],
+            self._signer is not None,
+        )
+
+    async def installed_unchanged(self) -> bool:
+        def read() -> bool:
+            with self.connection.session() as db:
+                return _installed(read_installation(db)) == _installed(self.metadata)
+
+        return await _settled(read)
 
     def _open(self) -> None:
         with self.connection.connect() as db:

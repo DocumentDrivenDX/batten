@@ -23,6 +23,7 @@ API = "a" * 64
 class Probe:
     def __init__(self) -> None:
         self.calls: list[OperationCall] = []
+        self.captured: list[str] = []
 
     async def prepare(self) -> None:
         pass
@@ -39,7 +40,7 @@ class Probe:
     async def capture(
         self, actor: Actor, operation: str, invocation: str, status: str, mutation: bool
     ) -> None:
-        pass
+        self.captured.append(operation)
 
     async def invoke(self, call: OperationCall) -> OperationOutcome:
         self.calls.append(call)
@@ -104,3 +105,31 @@ def test_apps_dispatches_only_the_verified_scoped_operation() -> None:
         assert call.scope is not None and call.scope.api_digest == API
         assert call.confirmation == "yes"
         assert not host.scope_active(call.scope)
+
+
+def test_the_prepared_host_answers_options_before_the_gate() -> None:
+    auth = DatabricksPersonIdentities(
+        {f"user:{USERNAME}": {"id": "91@42", "email": USERNAME, "roles": ["writer"]}},
+        {"save": frozenset({"writer"})},
+        verify,
+    )
+    probe = Probe()
+    host = create_host(
+        HostConfig(ArtifactRef("app", "model"), (Operation("save", True),), 1, 1.0),
+        HostServices(auth, probe, probe, "owned"),
+    )
+    app = create_app(host, auth, origin=ORIGIN, api_digest=API, max_body_bytes=128)
+    signed_in = {
+        "x-forwarded-host": "app.example.test",
+        "x-forwarded-email": USERNAME,
+        "x-forwarded-user": "91@42",
+        "x-forwarded-access-token": "fixture-token",
+        "origin": ORIGIN,
+    }
+    with TestClient(app, base_url=ORIGIN) as client:
+        for headers in ({}, signed_in):
+            for path in ("/api/operations/save", "/nowhere"):
+                found = client.options(path, headers=headers)
+                assert (found.status_code, found.content) == (204, b""), path
+    assert probe.calls == []
+    assert probe.captured == ["ingress:options"]

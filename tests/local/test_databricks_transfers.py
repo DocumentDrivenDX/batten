@@ -25,8 +25,9 @@ from batten.permissions import PermissionsError
 from batten.postgres import ConnectionSource, SourceSettings
 from batten.postgres.permissions import LedgerKeys, PostgresEventStore
 from batten.storage.local import create_store, initialize
+from lifespan_driver import lifespan_of
 from pgsupport import LOGIN, PgServer, q
-from starlette.applications import Starlette
+from starlette.types import ASGIApp
 from test_databricks_capabilities import Provider, approve
 from test_databricks_embedded import KEY, example
 from test_databricks_files import BINDING, LIMITS, Served
@@ -143,7 +144,7 @@ class Place:
             ledger_key=KEY,
             **more,
         )
-        return example().create_app(host)
+        return host.front(example().create_app(host))
 
     async def approved(self, deployment: Deployment) -> None:
         with pytest.raises(PermissionsError, match="permission_pending"):
@@ -173,10 +174,9 @@ class Place:
 
 
 @asynccontextmanager
-async def started(app: Starlette) -> AsyncGenerator[httpx.AsyncClient]:
-    app.middleware_stack = app.build_middleware_stack()
+async def started(app: ASGIApp) -> AsyncGenerator[httpx.AsyncClient]:
     async with (
-        app.router.lifespan_context(app),
+        lifespan_of(app),
         httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url=ORIGIN
         ) as client,

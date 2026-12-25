@@ -29,6 +29,7 @@ from batten.contracts import ArtifactRef, Execution, Operation
 from batten.realtime import Audience
 from batten.tables import TablePort
 
+from ._bundle import refuse_table_name
 from .graphql import GraphqlExposure
 
 if TYPE_CHECKING:
@@ -81,3 +82,7 @@ class LocalApplication:
     agent_client_limits: ClientLimits | None = None
     roles: frozenset[str] = frozenset()
     invitations: LocalInvitations | None = None
+
+    def __post_init__(self) -> None:
+        for operation in self.operations:
+            refuse_table_name(operation.id)

@@ -19,6 +19,7 @@ from batten.permissions import (
     default_allow,
 )
 from batten.permissions.sqlite import SqliteEventStore
+from conftest import browser_hosts
 
 ROOT = Path(__file__).resolve().parents[2]
 LAB = ROOT / "examples/capability-lab/capability-lab.settings.json"
@@ -146,7 +147,7 @@ async def test_admission_waits_for_approval_and_default_allow_grants_it(
     ledger = Ledger(
         SqliteEventStore(tmp_path / "p.db"), LOCAL_POLICY, lambda: datetime.now(UTC)
     )
-    drafts = permission_drafts(SETTINGS)
+    drafts = permission_drafts(SETTINGS, browser_hosts(bindings))
     await ledger.submit("capability-lab", "r1", SHA, drafts, requested_by="author")
     pending = await ledger.grants("capability-lab", "r1")
     with pytest.raises(PermissionsError) as waiting:

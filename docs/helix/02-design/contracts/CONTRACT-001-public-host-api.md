@@ -479,6 +479,8 @@ admission by invitation.
    the store in the stores schema and the host's entitlements; a job host binds it without a
    caller, so a job may revoke, list and remove but not create.
 
+**Table commands on the local host.** `LocalApplication` refuses an operation whose id starts with `tables.` (`operation <id> has a name of the table port`), as CONTRACT-015 does for a bundle; a call names only a declared operation, so a table command is never called directly, and the table port still checks the caller's `tables.<command>` grant.
+
 **Admission by invitation on the local host ([SD-034](../solution-designs/SD-034-people-admitted-by-invitation.md) slice 7).** Fixture outside
 people are entries of `LocalApplication.people` with `"outside": true` and an `email`; an entry
 that also names roles or operations, or that a group in `memberships` lists, refuses
