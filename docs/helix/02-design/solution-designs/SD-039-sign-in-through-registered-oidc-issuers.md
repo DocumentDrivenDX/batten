@@ -53,7 +53,8 @@ What is asked:
 4. **The subject is `(issuer, subject)`, never an email.** The verified email is read only for the invitation
    match of SD-034.
 5. **Platform headers are never trusted** unless the operator selects them. There is no such choice in this
-   design: which identity source runs is fixed by the platform the host is prepared for (3.1).
+   design: which identity source runs is fixed by the launcher the host is started with, and the deployment must
+   agree (3.1).
 6. **The operator declares which issuers may hold which roles**, so a staff role can never be held by a subject of a
    customer tenant.
 
@@ -117,8 +118,9 @@ that door. One code path runs from the source to `Identity.check`.
 gate removes the token header today, so an application's own routes cannot trust them by mistake either.
 
 **There is no operator option to trust platform headers**, although the request allowed for one. Which source runs
-is fixed by the platform the deployment is prepared for (SD-038): the Apps host runs the Apps headers source, the
-container host runs `OidcSignIn`, and no setting moves either onto the other. `OidcSignIn` never reads a platform
+is fixed by the Batten launcher the process is started with, and the deployment must agree with it; there is no
+default platform (SD-038 3.1). The Apps launcher runs the Apps headers source, the container launcher runs
+`OidcSignIn`, and no setting moves either onto the other. `OidcSignIn` never reads a platform
 header. No other platform's headers (for example a container platform's built-in sign-in) are offered: each would be
 one more source and one more path to keep, for nothing this design cannot already do.
 
@@ -188,15 +190,16 @@ second is added.
 
 Every route answers with `Cache-Control: no-store`.
 
-0. **Entry**: `GET /_batten/sign-in/?return=<path>`, the source's `sign_in` path (3.1). With one registered
-   issuer it answers `303` to that issuer's start, keeping `return`. With more, it answers a static page with one
-   link per issuer, each to that issuer's start with the same `return`, labelled with the issuer's `id`. It writes
+0. **Entry**: `GET /_batten/sign-in/?return=<path>`, the source's `sign_in` path (3.1). It applies the return rule
+   below first, so a `return` that fails it is `/` from here on. With one registered issuer it answers `303` to that
+   issuer's start, keeping `return`. With more, it answers a static page with one link per issuer, each to that
+   issuer's start with `return` percent-encoded in the query and the issuer's `id` escaped as HTML text. It writes
    nothing.
 1. **Start**: `GET /_batten/sign-in/{id}?return=<path>`.
-   - `return` must be a path on this host: its first character is `/` and its second character is neither `/` nor
-     `\`; it has no control characters and at most 1024 bytes. So `/a/b` is kept, and `//elsewhere` and
-     `/\elsewhere` are not. Anything else becomes `/`. It is the only redirect target batten ever takes from a
-     request.
+   - `return` must be a path on this host (the **return rule**, applied at the entry and again here): its first
+     character is `/` and its second character is neither `/` nor `\`; it has no control characters and at most 1024
+     bytes. So `/a/b` is kept, and `//elsewhere` and `/\elsewhere` are not. Anything else becomes `/`. It is the
+     only redirect target batten ever takes from a request.
    - The host makes a 256-bit `state`, a 256-bit `nonce` and a PKCE verifier (43 to 128 characters; method `S256`
      only), and stores one **attempt**: the SHA-256 of `state`, the nonce, the verifier, the issuer, the return
      path, and an expiry 10 minutes ahead.
@@ -238,9 +241,9 @@ verifies is the one it fetched itself over TLS from the issuer's token endpoint.
 - The row holds the SHA-256 of the id (never the id), the issuer, the subject, the verified email or none, the
   creation time, the last-seen time, the idle and absolute expiry, and when and why it ended.
 - `identify` hashes the cookie and reads the row by its key, **in one statement with SD-040's removal read and
-  table-model digest read** (SD-040 3.6 and 3.8): one round trip per request, on every instance. A row that has ended or expired, or is not
-  there, is `session_ended`, `session_expired` or `no_session`. A cookie that is not 43 URL-safe characters is
-  `malformed` and reads nothing.
+  table-model digest read** (SD-040 3.6 and 3.8): one round trip per request, on every instance. A row that has
+  ended or expired, or is not there, is `session_ended`, `session_expired` or `no_session`. A cookie that is not 43
+  URL-safe characters is `malformed` and reads nothing.
 - The last-seen time is written at most once a minute per session, so the idle expiry moves without a write per
   request.
 - A subject holds at most 20 live sessions. The 21st ends the oldest.
@@ -248,8 +251,10 @@ verifies is the one it fetched itself over TLS from the issuer's token endpoint.
   `revoked_at` and `removed_at` (SD-034 5.5). The sweep, as the operator's login, deletes rows that ended or
   expired more than 30 days ago.
 - **Grants.** The stores schema is shared by both hosts on one database (SD-040). Only the container host's login
-  is granted anything on the sign-in tables, through the outside runtime role that `stores-migrate
-  --person-only-login` makes (SD-040 3.9), in addition to SD-040 3.5's grants on `identity`: `SELECT` and `INSERT`
+  is granted anything on the sign-in tables. That login is the container host's service principal's role, which
+  the operator makes with `databricks_create_role`; `stores-migrate --person-only-login` makes no login and only
+  makes it a member of the second runtime role and grants that role (SD-040 3.3, 3.9). The sign-in grants go to that
+  second runtime role, in addition to SD-040 3.5's grants on `identity`: `SELECT` and `INSERT`
   on `sign_in_sessions` and `UPDATE` of `last_seen` and `ended_at` only; `SELECT`, `INSERT` and `DELETE` on
   `sign_in_attempts`; `SELECT` and `INSERT` on `sign_in_issuers`. The App's login is granted nothing on them, so a
   staff host cannot create a session for an outside subject.
@@ -271,23 +276,36 @@ commands, as every stores migration is (SD-038). The container host never migrat
 
 The verifier is about 150 lines over `cryptography`, and accepts exactly one algorithm.
 
-1. The token has three base64url parts, at most 16 KiB in all; anything else is `token_malformed`.
+1. The token has three base64url parts, at most 16 KiB in all, each canonical (re-encoding the decoded bytes gives
+   the same text); anything else is `token_malformed`. Header and claims are parsed by the strict JSON rule below.
 2. The header is JSON with `alg` equal to `RS256` and a `kid`; any other `alg`, `none` included, or a `jku`, `jwk`,
    `x5u`, `x5c` or `crit` header is `token_alg`. The algorithm is never chosen from the header: the header is only
    compared with the one the verifier knows.
 3. The key is the issuer's JWK with that `kid`: `kty` `RSA`, `use` `sig` or absent, `alg` `RS256` or absent,
-   modulus at least 2048 bits. Keys that fail these are left out of the set when it is read; a set with two keys of
-   one `kid` is refused whole. The signature is checked with PKCS#1 v1.5 and SHA-256. A failure is `token_signature`.
+   modulus from 2048 to 8192 bits, exponent odd and from 65537 to 2^32, `n` and `e` canonical base64url. A key that
+   fails any of these, or whose numbers cannot be decoded, is left out of the set when it is read; a set with two
+   keys of one `kid` is refused whole. A key without a `kid` is never used, so **an issuer that publishes keys
+   without a `kid` is not supported**. The signature is checked with PKCS#1 v1.5 and SHA-256. A failure, and a
+   `kid` the set does not hold after the one refetch below, is `token_signature`; no key set held yet is
+   `issuer_keys`.
 4. The claims: `iss` equals the registered issuer; `aud` is the client id, or a list whose only member is the
    client id, since batten trusts no other audience and OIDC Core 3.1.3.7 says to reject a token that lists one;
    `azp`, if present, is the client id; `exp` is in the future and `iat` not in the future, each within the skew;
    `nbf`, if present, is past; `iat` is at most 10 minutes old; `nonce` equals the attempt's, in constant time; `sub` is
    1 to 255 printable characters. The failures are `token_issuer`, `token_audience`, `token_expired`,
-   `token_not_yet`, `token_nonce` and `token_subject`.
+   `token_not_yet`, `token_nonce` and `token_subject`. A claim of the wrong type, for example a time that is not a
+   finite number within float range or a string where a number belongs, is `token_claims`.
 5. **Clock skew is 60 seconds**, both ways. The host's clock is the platform's.
 
 Every failure refuses the sign-in with the uniform refusal and creates nothing; the reason goes to the audit record
-only, at most ten times a minute each, as the gate's other reasons.
+only, at most ten times a minute each, as the gate's other reasons. **No input makes `verify` raise**: any other
+error while parsing or checking is a refusal (`token_malformed`), never an exception, so a caller never answers
+`500` and no error report carries the token.
+
+**One strict JSON rule** for the token's header and claims, the discovery document and the key set: no duplicate
+members, no `NaN` or infinity, nesting at most 32 deep, numbers within float range, and every string valid Unicode
+that encodes to UTF-8 (a lone surrogate is refused). A discovery document or key set that breaks it is a failed
+fetch.
 
 **Why a second line of defence is enough.** The only token batten verifies is one the host fetched itself, over
 TLS, from the token endpoint; OIDC Core 3.1.3.7 lets TLS stand in for the signature check in this flow. So algorithm
@@ -304,17 +322,31 @@ library, each with a 10-second time-out and a 64 KiB answer limit.
   code and operator guides already read it. There is no reason for two: both are public endpoints, and an
   operator who must add a root (for example behind an inspecting egress proxy) needs it for both.
 - **No redirects** are followed on any of the three calls; a `3xx` is a failure.
+- **Proxies from the environment are honoured**: `HTTPS_PROXY` and `NO_PROXY`, through the standard library's
+  proxy handler. HTTPS goes through a proxy as a `CONNECT` tunnel, and TLS is checked end to end against the bundle
+  above, so a proxy cannot alter discovery, keys or tokens; a proxy that inspects TLS works only with an operator
+  bundle that trusts it. Both variables are tested.
 - **Every endpoint the discovery document names** (`authorization_endpoint`, `token_endpoint`, `jwks_uri`,
-  `end_session_endpoint`) must be `https`. A document that names another scheme is refused whole.
+  `end_session_endpoint`) must be `https`. A document that names another scheme is refused whole. **The endpoints
+  may be on other hosts than the issuer, and private addresses are not filtered.** That rests on the operator's
+  choice of issuer, on TLS against public roots, and on the calls being a `GET` whose answer is only parsed as a
+  document or keys, and a token exchange with the client's own secret; it is accepted.
 
 **Issuer keys and readiness.** From start, the source fetches each issuer's discovery document and key set in the
-background, retrying with backoff (from 1 second, doubling, at most 60 seconds). **`ready()` is true once every
-issuer has been fetched once, and stays true.** A later outage at an issuer stops new sign-ins from that issuer and
-nothing else: sessions do not depend on the issuer. Until the first fetch succeeds the host is not ready, so the
-platform sends it no traffic (SD-038 3.8).
+background, retrying with backoff (from 1 second, doubling, at most 60 seconds). **Every failure of a fetch, of any
+kind, is a failed fetch with backoff**; the background task ends only when the host stops. **`ready()` is true once
+every issuer has been fetched once, and stays true.** A later outage at an issuer stops new sign-ins from that
+issuer and nothing else: sessions do not depend on the issuer. Until the first fetch succeeds the host is not ready,
+so the platform sends it no traffic (SD-038 3.8).
 
 - The key set is kept for the answer's `max-age`, held between 5 minutes and 24 hours, 1 hour if none is given, and
   fetched again in the background when it lapses; a failed fetch keeps the old set.
+- The discovery document is fetched again daily. When the endpoints it names change, the change is taken up and
+  audited (`issuer_endpoints` with the old and new values). **A failed rediscovery does not stop key refresh**: the
+  key set is fetched from the endpoints already held.
+- **A sign-in never waits on a background fetch.** Fetches run outside the lock that guards the held set, one at a
+  time per issuer, and the lock is taken only to swap the set in. The one exception is the refetch for an unknown
+  `kid`, which that sign-in waits for, bounded by the 10-second time-out.
 - A token whose `kid` is not in the set causes one fetch of the set, at most once every 5 minutes per issuer. So
   an issuer's key rotation is taken up at the first sign-in that uses the new key, and a stream of made-up `kid`s
   causes at most one fetch per 5 minutes.
@@ -340,8 +372,10 @@ platform sends it no traffic (SD-038 3.8).
   through two registrations (section 6, run A). This design does not read a tenant-wide id (for example `oid`) in
   place of `sub`; offboarding at the identity provider (a later request) may store one beside the admission.
 - **The email** is read only when the registration's `email` allows (3.2), only into `SignedIn.email`, and only the
-  invited door reads it, to compare with the invitation's address (SD-034 5.2, lowercased). The gate, the doors and
-  the audit never key on it. A test checks that no other code reads it.
+  invited door reads it, at joining: to compare with the invitation's address (SD-034 5.2, lowercased), to store
+  with the admission, and to look for an earlier person with the same address, for the `known_email` mark of 3.10.
+  The gate, the other doors and the session never key on it, and no later sign-in finds a person by it. A test
+  checks that no other code reads it.
 
 ### 3.7 Which issuers may hold which roles
 
@@ -398,7 +432,8 @@ SD-034's invitation, link and door are unchanged; this is its slice 5b, "the inv
 
 1. The link is `<origin>/_batten/join#<id>.<secret>`. The join page is static and served to anybody; it reads the
    fragment into the tab's `sessionStorage` and drops it from the address bar.
-2. With no session, the page goes to `/_batten/sign-in/{id}?return=/_batten/join`. The person signs up or signs in
+2. With no session, the page goes to the entry, `/_batten/sign-in/?return=/_batten/join`, so it needs no issuer id
+   and the one-or-many rule stays in one place. The person signs up or signs in
    at the issuer and comes back in the same tab, and the page takes the fragment from `sessionStorage`. **SD-034's
    open question, whether the fragment survives a first sign-in, falls away here**: batten owns the redirect. If the
    person finishes in another tab, the page asks them to open the link again, as SD-034 2.3 already does.
@@ -422,11 +457,15 @@ that the signed subject is never an address.
 A person signed in with no admission passes no gate: every call is the uniform `403` with `not_invited` in the
 audit, the same refusal as anybody else.
 
-**A known address under a new pair.** At joining, when the verified email is already held by a person admitted
-under another pair, the join is refused, `merge_refused`, and nothing is written (section 9 recommends this). The
-operator can then run the audited command `person-link <permanent id> <issuer id> <subject>`, which binds the new
-pair to the existing permanent id and writes `identity:linked` with both pairs; the next join, or the next call,
-finds the person by the new pair. A link is never removed by the host's login.
+**A known address under a new pair.** A new pair is admitted only by an invitation of its own, as a new person
+with a new permanent id, as every first join is. Nothing is inherited from anybody: admissions are never matched by
+email (step 3). When its verified email is already held by a person admitted under another pair, the join goes
+ahead and its `identity:admitted` audit row carries `known_email` naming the earlier permanent id. There is no
+refusal for this case. If it is the same human, the operator runs the audited command `person-link <earlier
+permanent id> <issuer id> <subject>`: the new pair then signs in as the earlier permanent id, the new id's
+admissions are moved to it, the new id is never signed again, and `identity:linked` records both ids and the count
+moved. Rows the application wrote under the new id stay under it. A link is never removed by the host's login. The
+column grant for the admission's `email` and the table and grants for the link bindings are SD-040 3.9's.
 
 **SD-034's owner questions in this form:**
 
@@ -446,12 +485,13 @@ The HTTP calls use the standard library.
 
 | Lock | Change | Why |
 | --- | --- | --- |
-| The container profile (SD-038, approved by ADR-026) | Name `cryptography` as a direct requirement of `batten-local`'s sign-in extra, and the extra in the profile's roots. No distribution is added if the profile also holds the Lakebase extra, since `cryptography`, `cffi` and `pycparser` are already in its closure | So the verifier's library is in the lock deliberately, not because `google-auth` happens to need it |
+| The container profile (SD-038, approved by ADR-026) | `batten-local`'s `sign-in` extra names `cryptography` and `certifi` as direct requirements, and the profile's roots name the extra (SD-038 3.4). Both are already in the Apps closure, so no distribution or version changes; `batten-local`'s `pyproject.toml` and `uv.lock` change, and the container lock and its ADR-026 digest are made with them in SD-038's slice 2 | So the verifier's library and its trust roots are in the lock deliberately, not because `google-auth` and `requests` happen to need them |
 | `databricks-apps` | None. The Databricks host does not load the sign-in extra | — |
 | `local` | None. The local host keeps its fixture people; the sign-in is tested in the development environment | — |
 
-The ADR digest table changes only with SD-038's lock slice. None of the lock files, `scripts/host_locks.py` or the
-digest tables change in this design.
+The package `batten.hosting.signin` imports both, so it cannot be imported from an install of the `local` lock
+alone; nothing on the local host imports it. The ADR digest table changes only with SD-038's lock slice. None of the
+lock files, `scripts/host_locks.py` or the digest tables change in this design.
 
 **Decided: no JOSE library.** PyJWT 2.15.1 (one pure-Python wheel of 34 KB, using `cryptography`) would add one
 distribution to the container lock. It handles many algorithms and key formats this design refuses, so it adds
@@ -484,7 +524,16 @@ Every refusal is a test:
 | A roster in the environment of the container host | Start refused |
 | A `GET` with no session preferring `text/html`; the same preferring JSON | `303` to `/_batten/sign-in/` with the path as `return`; the uniform `403` |
 | The entry with one issuer; with two | `303` to that issuer's start; a page with one link per issuer |
-| An invitation's address redeemed earlier under another pair; then `person-link` | `merge_refused`; then admitted under the existing permanent id |
+| A new pair whose verified email an earlier person holds, with its own invitation; then `person-link` | Admitted as a new person, audit row with `known_email`; then signs in as the earlier permanent id |
+| The entry with two issuers and `return` holding `"><script>` | The page's links carry `return=%2F` (the rule failed); no markup from the request appears in the page |
+| A key set or discovery document 60,000 `[` deep; with duplicate members; with `NaN` | A failed fetch with backoff; the background task keeps running |
+| An `exp` of 400 digits; a `nonce` or `email` holding a lone surrogate | `token_claims`; `token_malformed` |
+| Real key pairs with `e=3`, an even exponent, a 9000-bit modulus; an `n` of one character | Each key left out of the set; the other keys kept |
+| A signature with non-canonical base64url padding bits | `token_malformed` |
+| A slow refresh in flight while a sign-in's key is held | The sign-in does not wait |
+| Discovery answering `503` past its daily refetch while keys answer | Keys still refreshed from the held endpoints |
+| Rediscovery naming new endpoints | Taken up and audited |
+| `HTTPS_PROXY` set; the issuer in `NO_PROXY` | Calls tunnel through the proxy; calls go direct |
 | `person-end` with a stream open on another instance | Every session and admission ended; the stream ends at its next heartbeat |
 | No issuer reachable at start; then reachable; then unreachable again | Not ready; ready; still ready, new sign-ins refused, existing sessions served |
 | The App's login inserting a session row | Refused by the grants |
@@ -549,7 +598,7 @@ Working days for one engineer, including tests and review rounds. None starts be
 | 3 | `sign_in_attempts`, `sign_in_sessions` and `sign_in_issuers`: the stores migration, the grants, the store port, an in-memory store, the PostgreSQL store, the set-once rule, the sweep, and a conformance suite | — | 2 |
 | 4 | `OidcSignIn`: the entry route and `sign_in`, the routes with a callback per issuer, PKCE, `state` and `nonce`, the return path rule, the cookies, a new sign-in ending the old row, the code exchange with the secret from CONTRACT-028, `access.signIn` and its start checks (roster refused, `clientId` against the record, and `sign-in-client`), the per-issuer `email` setting with `"issuer"`, `ready`, forged headers ignored; contract text in CONTRACT-001 and CONTRACT-004, and the operator guide's page on registering an issuer, with the warning of 3.6 | 1, 2, 3, SD-038's host | 6 |
 | 5 | Issuer per role, and the invited door over this sign-in (SD-034 slice 5b): `Person` from `SignedIn`, `issuer_role`, the join page across the sign-in | 4 | 3 |
-| 5a | The verified email stored with every admission, `email_unverified` for a shared link, the `merge_refused` check at joining and the `person-link` command, as section 9 recommends | 5, the owner's answer | 1.5 |
+| 5a | The verified email stored with every admission, `email_unverified` for a shared link, the `known_email` mark at joining and the `person-link` command, as section 9 recommends | 5, SD-040 3.9's grants | 1.5 |
 | 6 | Streams and agent turns end at sign-out and expiry; the session read folded with SD-040's removal and digest reads; `person-end` and the offboarding runbook; the tests of 3.8 | 4, SD-040 slice 3 | 2.5 |
 | 7 | The browser test on the local cluster with the test issuer as a process | 4, 5 | 2 |
 | 8 | Run B of section 6, then this record and the guide updated with its findings | 5, SD-038 deployed, the tenant of run A | 1 |
@@ -595,21 +644,22 @@ person?
 
 **How this differs from SD-034's question 4.** The owner answered that one: merge, the verified email is the merge
 key, and no account is made without email validation. But there the two identities are tied by more than the email:
-SD-034 5.11 merges only when the platform user id also agrees, or when an operator links the two, and refuses a
-known email with another user id (`merge_refused`). Here the platform user id is exactly what differs, so nothing
-but the email ties the new pair to the old person. That is why the recommendation is to refuse.
+SD-034 5.11 merges only when the platform user id also agrees, or when an operator links the two. Here the platform
+user id is exactly what differs, so nothing but the email ties the new sign-in identity to the old person. That is
+why the recommendation is not to merge.
 
 - **Merge automatically on the verified email.** Whoever controls the mailbox later inherits everything the earlier
   holder of that email was ever admitted to, with no invitation: an address passed to someone new, a hijacked
   mailbox, or an issuer whose verification is weaker than believed. The harm is unbounded, because one mailbox
   proof unlocks every scope and all history, where an invitation unlocks only the one scope someone chose to grant.
-- **Refuse until an operator links them.** Nothing is taken over automatically; what remains is someone talking an
-  operator into running the link command, and the command's audit row is the control on that. The cost is lockout:
-  a real person who recreated their account waits for an operator, or takes a new invitation and starts as a new
-  person.
+- **Treat the new sign-in identity as a new person unless an operator links them.** It is admitted only by an
+  invitation of its own, as a new person, and inherits nothing; the admission is audited as a known email, so an
+  operator can link the two with `person-link` (3.10). Nothing is taken over automatically; what remains is someone
+  talking an operator into running the link command, whose audit row is the control on that. The cost: the person's
+  earlier history, admissions and rows stay under the old id and are not visible to the new account unless an
+  operator links them, and until then they need a new invitation to each scope they want.
 
-**Recommended: refuse**, `merge_refused`, until the operator links the two with `person-link` (3.10); a new
-invitation to the new account admits them as a new person. Batten never joins two identities on an email alone.
+**Recommended: a new person unless an operator links them.** Batten never joins two identities on an email alone.
 
 **Decided in this record, open to the owner at acceptance:**
 
@@ -621,3 +671,6 @@ invitation to the new account admits them as a new person. Batten never joins tw
   run A confirms the claim is missing (3.2).
 - No JOSE library: the verifier is batten's own, over `cryptography` (section 4).
 - No roster on the container host in the first release (3.1).
+- A known email under a new sign-in identity is never refused: it is admitted only by its own invitation, as a new
+  person, audited as a known email, and nothing is inherited unless an operator links the two (3.10). Refusing would
+  add no safety, since nothing is inherited either way, only lockout.
