@@ -389,13 +389,26 @@ application cannot turn the export on or off. If the collector fails, calls cont
 `audit.jsonl` gains a frame with `"type": "export"` that states the failure and the number of
 frames lost.
 
-**Operator-trusted destinations.** The collector address above and the Files API host that
-Databricks Volumes reach are set by the operator alone: no application and no end user can
-choose either destination. Neither connection passes through the resolved-address rule that
-capability egress applies; the always-on address policy of `batten.hosting.databricks._egress`
-covers application egress only. A deployer must therefore point the OTLP endpoint and the Files
-API host only at destinations they trust, because nothing on these two paths refuses an address
+**Operator-trusted destinations.** The operator alone sets the addresses below: no application
+and no end user can name or change one. These connections do not pass through the
+resolved-address rule that capability egress applies; the always-on address policy of
+`batten.hosting.databricks._egress` covers application egress only. A deployer must therefore
+point them only at destinations they trust, because nothing on these paths refuses an address
 that resolves to a private, loopback or link-local range.
+
+- **The OTLP collector** (`BATTEN_OTLP_ENDPOINT`). The headers are sent only over HTTPS with a
+  verified certificate, or over HTTP to a collector on loopback.
+- **The Files API host** that Databricks Volumes reach. The token is sent only over HTTPS with a
+  verified certificate, or over HTTP on loopback when the operator's code allows it.
+- **The model serving workspace** (`workspace` of `serving_alias`). The token is sent only over
+  HTTPS with a verified certificate. A workspace reached over a private link resolves to a
+  private address.
+- **The email relay** (`host` of an `smtp` notification channel). The user name and password are
+  sent only after STARTTLS or implicit TLS with a verified certificate. An internal relay on a
+  private address is the common case.
+
+If anyone but the operator can ever set one of these addresses, through a declaration, a request
+or a stored record, the address checks of application egress apply to it.
 
 A Databricks App can send the copy to Unity Catalog. Turn on the App's telemetry export and choose
 its tables; Databricks then runs a collector inside the App that speaks gRPC only. Set

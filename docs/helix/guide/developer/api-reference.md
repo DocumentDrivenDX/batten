@@ -354,6 +354,15 @@ def resource_id(resource: Resource, inputs: object) -> str | None
 ```
 
 
+### `running_authority`
+
+*function.* The authority of the capability call `recorded` is running, or None outside one. A host provider records what it does for that call through it.
+
+```python
+def running_authority() -> EffectAuthority | None
+```
+
+
 ### `SelectedCallSpec`
 
 *frozen dataclass.* An owned, immutable pairing of one `OperationCall` and one `Selection`. Construction validates both and raises `ValueError` for anything but contract values, more than 1024 selected fields or more than 4096 keys and parents together.

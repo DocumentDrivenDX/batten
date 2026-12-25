@@ -109,6 +109,8 @@ async def test_the_lab_ontology_features_pass_through_the_host_construction(
     headers = fake.headers()
     assert headers["Authorization"] == "Bearer gw-1"
     assert headers["x-arras-person"] == "tok-sam"
+    reads = [("secret:gateway:host:ontology", "resolved")] * 2
+    assert [f[1:] for f in log.frames if f[1].startswith("secret:")] == reads
     before = len(fake.requests)
     with pytest.raises(OntologyError) as refused:
         await onto.read("shop", "select id from Order")
@@ -122,6 +124,16 @@ async def test_the_lab_ontology_features_pass_through_the_host_construction(
         ("ontology:read:shop", "started"),
         ("ontology:read:shop", "permission_denied"),
     ]
+    ledger = Ledger(store, Policy())
+    grant = next(
+        item.grant
+        for item in await ledger.listing(host_deployment.artifact.id)
+        if item.grant and item.request.key == "ontology/read/shop"
+    )
+    await ledger.revoke(grant, "stopped", OPS)
+    with vault.hold(SAM, "tok-sam"), pytest.raises(OntologyError):
+        await onto.read("shop", "select id from Order")
+    assert [f[1:] for f in log.frames if f[1].startswith("secret:")] == reads
 
 
 def test_the_host_refuses_a_transport_without_the_public_address_policy() -> None:
