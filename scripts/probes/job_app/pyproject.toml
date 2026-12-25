@@ -1,0 +1,17 @@
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "batten-probe-job"
+version = "0.1.0a5"
+description = "A fabricated embedded application: one declared job, for the dev workspace probe"
+requires-python = ">=3.11,<3.14"
+license = "MIT OR Apache-2.0"
+dependencies = []
+
+[project.scripts]
+batten-probe-job = "batten_probe_job:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/batten_probe_job"]

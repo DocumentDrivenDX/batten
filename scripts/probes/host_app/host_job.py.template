@@ -10,7 +10,8 @@ operator runs these commands.
 Argument: a JSON file (in the synced workspace folder) with `host`, `database`, `endpoint`,
 `user`, `schema`, `components`, `logins` and `steps`. A step is `provision` (create or upgrade
 the store schema and let `logins` run it) or `cli` with `argv` for
-`batten-databricks permissions`. The ledger key comes from the secret scope. Output is the CLI's
+`batten-databricks permissions`; either may name its own `schema` and, for `provision`,
+`components`. The ledger key comes from the secret scope. Output is the CLI's
 own JSON lines, so the operator reads what the command printed."""
 
 from __future__ import annotations
@@ -63,14 +64,25 @@ def main() -> int:
                 async def password() -> str:
                     return token()
 
-                found = [COMPONENTS[name] for name in task["components"]]
+                found = [
+                    COMPONENTS[name]
+                    for name in step.get("components", task["components"])
+                ]
                 return await migrate(
-                    dsn, task["schema"], task["logins"], found, password=password
+                    dsn,
+                    step.get("schema", task["schema"]),
+                    task["logins"],
+                    found,
+                    password=password,
                 )
 
             print(json.dumps(aio(go())), flush=True)
         else:
-            args = parser().parse_args(["--schema", task["schema"], *step["argv"]])
+            args = parser().parse_args([
+                "--schema",
+                step.get("schema", task["schema"]),
+                *step["argv"],
+            ])
             code = code or aio(run(args, make_conninfo(dsn, password=token()), keys))
     return code
 
