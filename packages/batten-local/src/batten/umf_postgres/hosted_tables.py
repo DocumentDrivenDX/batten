@@ -33,7 +33,12 @@ UNSIGNED = "a shared installation needs the host's identity key"
 NOT_SHARED = "an identity key applies to a shared installation only"
 READS_KEY = "the runtime login can reach the identity keys; it must not"
 OTHER_LOGIN = "the runtime login is not the installation's identity host login"
-WRONG_KEY = "the identity key is not one of the installation's"
+REFUSED = "umf identity refused: "
+STARTUP_REFUSALS = {
+    "not-signed": "the identity key is not one of the installation's",
+    "expired": "the database refused the host's signed identity as expired; "
+    "check that the host's clock agrees with the database's",
+}
 KEY_PRIVILEGE = (
     "SELECT pg_catalog.has_table_privilege(c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')"
     " OR pg_catalog.has_any_column_privilege(c.oid, 'SELECT, INSERT, UPDATE')"
@@ -125,7 +130,6 @@ class HostedTables:
             SessionIdentity,
             observe_table_head_async,
         )
-        from umf_access.unified.shared_session import refused
 
         await _settled(self._open)
         if self._added is not None:
@@ -147,10 +151,13 @@ class HostedTables:
                 self.metadata["reference"],
             )
         except SessionError as error:
-            cause = error.__cause__
-            if self._signer is None or cause is None or not refused(cause):
+            said = getattr(
+                getattr(error.__cause__, "diag", None), "message_primary", ""
+            )
+            reason = said.removeprefix(REFUSED) if said.startswith(REFUSED) else None
+            if self._signer is None or reason not in STARTUP_REFUSALS:
                 raise
-            raise ValueError(WRONG_KEY) from None
+            raise ValueError(STARTUP_REFUSALS[reason]) from None
 
     def _open(self) -> None:
         with self.connection.connect() as db:

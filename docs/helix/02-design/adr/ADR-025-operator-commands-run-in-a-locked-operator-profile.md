@@ -125,9 +125,9 @@ Not checked by the operator profile:
 
 | Profile | Lock digest |
 |---|---|
-| `databricks-operator` | `sha256:4b08dabbf274d39ab501159ed27f79f9a40565eda7d29420fe8a3da185228052` |
+| `databricks-operator` | `sha256:203d4141cdd139fb07fd9f1ba0faa4491bc03e7ae3225cae1ad98c143794077c` |
 
-The `databricks-apps` and `local` locks do not change; ADR-024 approves them.
+The `databricks-apps` and `local` digests are approved by ADR-024. All three locks carry `psycopg` and `psycopg-binary` 3.3.10, which `umf-truss` 0.3.0 requires.
 
 ## Consequences
 

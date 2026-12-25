@@ -310,7 +310,8 @@ client is tested on every run.
    it does not admit or whose check fails (`test_server.py`, `test_http.py`).
 9. The local host serves a bundle's operations over stdio to the official client, and refuses
    `--mcp-catalog` beside `--operation` (`tests/local/test_local_mcp.py`, the stdio case on
-   PostgreSQL in the nightly job, the refusal on every change).
+   PostgreSQL in the nightly job, and `tests/local/test_local_mcp_arguments.py`, the refusal, on
+   every change).
 10. A Tether tool's call is marked `via: tether` (`tests/agent/test_operation_tools.py`), and a
    local frame carries `via`, `client` and `batten.via` on its span
    (`tests/local/test_audit_export.py`).
