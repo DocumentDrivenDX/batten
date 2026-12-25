@@ -18,8 +18,7 @@ ddx:
 
 # SD-045: A job's function is a declared operation id
 
-**Status**: Proposed. The change is built in the same pull request, which does not merge until
-the owner accepts this record.
+**Status**: Accepted, by the owner, 2026-12-25.
 
 ## 1. What was found
 
@@ -105,3 +104,5 @@ No public name changes.
 May a job's or schedule's `function` be any declared operation id, including one with
 underscores, with the local host now refusing at start a function the application does not
 declare?
+
+The owner answered yes on 2026-12-25.
