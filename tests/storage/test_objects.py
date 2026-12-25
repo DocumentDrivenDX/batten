@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import os
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from batten.storage import Absent, Any, Digest, Matches, StorageError
 from batten.storage.local import LocalProvider, create_store, initialize
+from batten.storage.local._filesystem import load, save
 from conftest import Grant, process_results
 
 WRONG_DIGEST = Digest("sha256", hashlib.sha256(b"wrong").hexdigest())
@@ -214,3 +216,17 @@ async def test_transfer_verification_ranges_and_limits(
     async with store.open_read("small") as stream:
         assert b"".join([part async for part in stream]) == b"old"
     await bounded.aclose()
+
+
+def test_a_metadata_record_is_read_to_its_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    record = {"key": "reviews/demo.txt"}
+    parent = os.open(tmp_path, os.O_RDONLY)
+    try:
+        save(parent, "record", record, 4096)
+        read = os.read
+        monkeypatch.setattr(os, "read", lambda fd, size: read(fd, min(size, 8)))
+        assert load(parent, "record", 4096) == record
+    finally:
+        os.close(parent)

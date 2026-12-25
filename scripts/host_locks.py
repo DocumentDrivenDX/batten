@@ -100,7 +100,9 @@ UMF_RUNTIME = Released(
 PROFILES = {
     "databricks-apps": Profile(
         ("lakebase", "serving"),
-        (("authoring", "umf-access"),),
+        tuple(
+            ("authoring", name) for name in ("umf-access", "umf-codegen", "umf-weft")
+        ),
         LINUX,
         (
             (
