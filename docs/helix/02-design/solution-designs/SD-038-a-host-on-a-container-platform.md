@@ -229,9 +229,29 @@ the refusal with one uniform 403.
   operator profile (ADR-025).
 - The container host runs as its own service principal, so it is its own login in the database. Its
   grants are SD-040's.
-- **Database login.** The container host logs in only with the minted credential. If the principal's
-  role fails UMF's login checks, the host refuses to start; it has no static-password path. If SD-040
-  concludes that a password login is unavoidable, that is a change to this record.
+- **Database login: the principal's own role, made with the SQL function.** The container host logs in
+  only with the credential minted for its service principal, as the role whose name is the principal's
+  application id. It has no password login. How the role is made is the whole difference, because UMF
+  refuses a host login with `REPLICATION` (`identity-login-invalid`):
+  - **Made with the SQL function**, as the project's owner: `CREATE EXTENSION IF NOT EXISTS
+    databricks_auth; SELECT databricks_create_role('<application id>', 'service_principal');`. The
+    role has `LOGIN`, no `REPLICATION`, no other power and no memberships, and the owner holds `ADMIN` on
+    it. UMF's login check accepts it.
+  - **Never with the role API**, and **never by attaching the database to an App** as a resource. Both
+    give the role `REPLICATION`, which the owner cannot remove, and UMF refuses it.
+
+  The dev workspace showed this on 2026-12-25 (probe, scratch project, PostgreSQL 18.7): the SQL-made role
+  passed UMF's check before and after two sign-ins with two minted credentials over TLS, from inside a
+  scratch App with no database resource, and the platform did not change the role at sign-in; roles made
+  the other two ways had `REPLICATION`. The test principal was a scratch App's own; a standalone principal,
+  restarts and longer periods are left to the workspace run (section 7).
+
+  The operator's `stores-migrate` and `tables-migrate`, which name this login, refuse it through UMF's
+  check. The container host also runs the same conditions on its own session at start (its login and
+  every role it reaches: no superuser, `BYPASSRLS`, `CREATEROLE` or `REPLICATION`), and refuses with the
+  likely cause in plain words: "the database login <name> has REPLICATION; on Lakebase that happens when
+  the role was made with the role API or by attaching the database to an App; drop it and make it with
+  databricks_create_role".
 
 ### 3.4 The profile and its lock
 
@@ -240,7 +260,7 @@ A third host profile, `databricks-container`, in ADR-024's one check path (`_loc
 - **Resolution.** `scripts/host_locks.py` resolves `novirhyza-batten-local[lakebase,serving,sign-in]`,
   constrained to `uv.lock`, wheels only, every wheel by hash and every locked wheel's `RECORD` digest,
   for one target: Linux x86_64 with glibc 2.34 or later, CPython 3.11. The `sign-in` extra is SD-039's
-  and names `cryptography`, which the Apps lock already holds, so the distributions and versions are
+  and names `cryptography` and `certifi` as direct requirements, both of which the Apps lock already holds, so the distributions and versions are
   those of `databricks-apps`. SD-039's extra changes `batten-local`'s `pyproject.toml` and `uv.lock`.
 - **No tooling.** The lock has no `pip` and no `setuptools`, so an environment holding either is
   refused. This drops the seeded `setuptools` and its `distutils-precedence.pth`, which on Apps runs
@@ -378,7 +398,8 @@ the operator guides.
   flight, then closes the stores. The operator gives the container a termination grace period of at least
   20 seconds and routes only to ready replicas. Batten adds no delay before it stops accepting; whether a
   platform's ingress needs one is for the real platform run (section 7).
-- **Removal** follows SD-040 3.6: every instance of every host reads the identity generation at each
+- **Removal** follows SD-040 3.6: every write that ends or narrows an admission appends a row to the
+  append-only removals table, and every instance of every host reads the scope's latest removal at each
   admitted call, so a removal acts at the next call. The 60-second window of SD-022 applies only to the
   Apps host's reads of a person's workspace groups; the container host has none.
 - **Several replicas** work as several App instances do; realtime goes through the polled table.
@@ -536,12 +557,16 @@ The stand-in and the test issuer are test code under `tests/`, not a second impl
 
 On the dev workspace (profile `ashlar-dev`), with a service principal made for the run and deleted after:
 
-- the principal mints a credential and connects, and which grants that needed;
+- a standalone principal (not an App's) whose role was made with `databricks_create_role` mints a
+  credential from the image with its secret, connects, and passes UMF's check; which grants that needed;
+- the role keeps no `REPLICATION` across a compute restart and over days;
 - a connection held open past the token's hour keeps working, and one closed by a compute suspend opens
   again with a new token;
 - `verify-full` with the locked `certifi` bundle against Lakebase's certificate chain;
 - a job started by the principal runs, and one outside its rights is refused;
-- whether the workspace's IP access list also limits Lakebase connections (question 1);
+- whether the workspace's IP access list limits where the principal's token requests and its Lakebase
+  connections are accepted from (question 1). The probe's profile could not read the list, and the
+  documentation neither says nor denies it, so its effect is unknown until this run;
 - the image runs `lakebase-probe` with the principal's secret from a mounted file.
 
 None of this needs the sign-in source, so it runs before it lands.
@@ -564,8 +589,8 @@ Working days for one engineer, including tests and review rounds.
 | --- | --- | --- | --- |
 | 0 | This record | — | 1 |
 | 1 | The identity source interface; the Apps headers and the local fixture people moved behind it; the platform part with `apps` only; both launchers, no default platform and the agreement check (3.11); `platform` in the deployment, written by the preparation; the start lines of the examples, `workspace_host_build.py` and the hosting guide; a test that the pinned SDK offers the credential strategies question 1 and section 5 rely on; the secret reader; the workspace client built one way; `/readyz`. No request-level change; every deployment is prepared again and its environment digest changes, which the consumer is told. SD-039 builds on it | — | 5 |
-| 2 | The `databricks-container` lock with no tooling, ADR-026 with its digest, the per-platform check in `check_installed`, the writable-environment check, `container_profile.py` in CI | 1; #296 and #299 merged; SD-039's `sign-in` extra named | 2.5 |
-| 3 | The `container` platform: `Host` check, no person token, the refusals of 3.9, the `certifi` default, `BATTEN_PORT`, the HTML redirect, readiness from the source and the table model | 1 | 2.5 |
+| 2 | The `databricks-container` lock with no tooling, resolved with SD-039's `sign-in` extra naming `cryptography` and `certifi` as direct requirements, ADR-026 with its digest, the per-platform check in `check_installed`, the writable-environment check, `container_profile.py` in CI | 1; #296 and #299 merged; SD-039's `sign-in` extra named | 2.5 |
+| 3 | The `container` platform: the start check of the login's attributes with its plain refusal, `Host` check, no person token, the refusals of 3.9, the `certifi` default, `BATTEN_PORT`, the HTML redirect, readiness from the source and the table model | 1 | 2.5 |
 | 4 | The preparation for `container`: the generated `Containerfile` and its hash check; the example built as an image in CI | 2, 3 | 2 |
 | 5 | The workspace run of section 7, with the image and `lakebase-probe` | 4 | 1.5 |
 | 6 | The acceptance test in containers (section 6) | 4, SD-039's slices 2 to 5 | 3.5 |
@@ -608,20 +633,28 @@ the coordinator says so, because another profile (ADR-027) is being built on tha
 
 ## 11. Question for the owner
 
-1. **May the container host hold a service principal's client secret, or must it use a federated
-   identity with no stored secret?** Recommended: the secret, read from a mounted file, rotated by the
-   operator, for the first release; federation (form b below) after it, as hardening.
+1. **May the container host hold its service principal's client secret, or must it use a federated
+   identity with no stored secret for the principal?** Recommended: the secret, read from a mounted file,
+   rotated by the operator, for the first release; federation (form b below) after it, as hardening.
 
-   **What a leaked secret gives.** Its holder can, from anywhere on the internet, get workspace tokens as
-   the principal, mint database credentials and connect over Lakebase's public path with the principal's
-   database grants, start the jobs the principal may run, and call any workspace API it is granted
-   (Volumes, the model endpoint). It works until the secret is deleted or reaches the lifetime set when it
-   was made (Databricks allows up to two years; recommended 90 days). Workspace tokens and database
-   credentials already minted keep working until they lapse, at most an hour, and a database connection
-   already open stays open. A workspace IP access list limits where the workspace API accepts it from;
-   whether it also limits Lakebase connections is checked on the workspace (section 7). Rotation: make a
-   second secret on the principal, replace the mounted file, restart the replicas one by one, delete the
-   old secret.
+   **The long-lived secrets this host holds.** There is no database password (3.3). The grants are this
+   release's (SD-040 3.9: `CAN_USE` on the Lakebase project, a role on the release's database, run rights
+   on `joined` only, no secret scope, Volumes or model). The rows are those of SD-040 4.1.
+
+   | Secret | What it gives alone | From where | Until when | How a leak is noticed | Rotation and its cost |
+   | --- | --- | --- | --- | --- | --- |
+   | The service principal's client secret | Workspace tokens as the principal, so database credentials, so the database login. With that login, rows 2 to 12 of SD-040 4.1 without running code on the host: write invitations and admissions for any outside identity in any outside-invitable role and scope, read every invitation, the permission ledger and 30 seconds of realtime events, revoke invitations and remove outside people, append audit rows naming any actor, insert events on shared channels, and start `joined`. So its holder can admit an account of their own into any outside role and scope, then sign in through the issuer as that person. It cannot reach a staff role, a staff-only scope kind, the staff key, a secret scope or the batch key | Anywhere on the internet: the workspace API and Lakebase's public path. Whether the workspace's IP access list narrows either is unknown and checked in the workspace run (section 7) | Until the secret is deleted, or reaches the lifetime set when it was made (Databricks allows up to two years; recommended 90 days). Tokens and database credentials already minted keep working up to an hour | The workspace's audit log of the principal's token and credential requests from addresses other than the platform's egress; database connections as the principal's role from other addresses | Make a second secret on the principal, replace the mounted file, restart the replicas one by one, delete the old secret. No outage |
+   | The identity key (`BATTEN_IDENTITY_KEY`) | Nothing alone. With the database login above, row 1 of SD-040 4.1: act in the application tables as any outside person, with any role its issuers may hold, across every scope. Never a staff subject, staff role or the batch identity | Wherever a database login is | Until it is changed in the installation (SD-040) | Not by itself | As SD-040 says for a signer's key |
+   | The sign-in client secret (SD-039) | Little: exchanging a stolen authorization code still needs the PKCE verifier and the attempt row on this host. The registration allows no client-credentials grant | Anywhere the issuer accepts it | Until the issuer revokes it | The issuer's sign-in and token logs | A second secret at the issuer, then swap the file and restart. No outage |
+
+   **Open connections after a leak.** Deleting the secret stops new tokens; it does not close database
+   connections already open with an earlier credential. The leak runbook ends them: as the project's
+   owner, terminate every backend of the principal's role (`pg_terminate_backend` over `pg_stat_activity`
+   where `usename` is the role), then restart the container host's replicas with the new secret.
+
+   **What federation removes.** Exactly the service principal's client secret, the one that gives the
+   database login. It leaves the identity key, which gives nothing alone, and the sign-in client secret,
+   which gives little. With federation the host stores no secret that reaches the database.
 
    | | (a) Azure managed identity as the workspace service principal | (b) Databricks OAuth token federation from the platform's workload identity |
    | --- | --- | --- |
@@ -632,3 +665,24 @@ the coordinator says so, because another profile (ADR-027) is being built on tha
    | "Any container platform" | broken | kept, with one fetcher per platform that serves tokens over HTTP |
 
    Both need an account administrator, as making the principal does. (a) is not recommended (section 5).
+
+## 12. A follow-up for the owner after the first application: one database login form on both hosts
+
+The route the probe showed would let the Apps host drop its stored database password too: give the App no
+database resource, give the App's own principal a role made with `databricks_create_role`, and log in with
+the credential minted for it, as the container host does. Both hosts would then log in one way, and
+neither would hold a database password.
+
+It is not in this release's slices. It reverses a choice the owner made for the Apps host (a separate
+password login, SD-035 5.2 and the hosting guide), so it goes to the owner as its own decision, after the
+first application runs.
+
+- **Cost:** about 1.5 working days: the Apps host's DSN-and-password path for shared installations gives
+  way to the minted path it already has for other bindings (half a day), the hosting guide's steps change
+  (half a day), and one run on the dev workspace with an App's principal (half a day).
+- **What a deployed App changes:** the operator makes the App principal's role with the SQL function,
+  grants it as the password login was granted (`stores-migrate` and `tables-migrate` name it as the host
+  login), removes the `BATTEN_DATABASE_URL` secret resource, sets the Lakebase variables in `app.yaml`
+  (`PGHOST`, `PGDATABASE`, `PGUSER`, `ENDPOINT_NAME`), deploys again, then drops the password login. The
+  App's rotation outage goes away, because no password is rotated. While SD-040's signer allows one login,
+  the change of login is itself one short outage.
