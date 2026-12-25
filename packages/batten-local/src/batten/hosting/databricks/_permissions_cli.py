@@ -25,6 +25,11 @@ def parser() -> argparse.ArgumentParser:
     listing = sub.add_parser("list")
     listing.add_argument("--application")
     listing.add_argument("--status")
+    listing.add_argument(
+        "--unenforced",
+        action="store_true",
+        help="only approved grants with a narrowed field that no check enforces",
+    )
     for name in ("approve", "reject"):
         decide = sub.add_parser(name)
         decide.add_argument("request", help="a request id or a unique prefix of one")
@@ -61,6 +66,7 @@ def row(item: Listed) -> dict[str, object]:
         "version": item.version,
         "grant": item.grant,
         "valid_until": item.valid_until,
+        "unenforced": list(item.unenforced),
         "requested_by": r.requested_by,
     }
 
@@ -116,6 +122,8 @@ async def find(ledger: Ledger, reference: str, *, grants: bool = False) -> Liste
 async def apply(ledger: Ledger, args: argparse.Namespace) -> list[dict[str, object]]:
     if args.command == "list":
         items = await ledger.listing(args.application)
+        if args.unenforced:
+            items = [i for i in items if i.status == "approved" and i.unenforced]
         return [row(i) for i in items if args.status in (None, i.status)]
     if args.command in {"approve", "reject"}:
         item, who = await find(ledger, args.request), operator(args.person)

@@ -217,6 +217,39 @@ async def test_a_stale_status_read_keeps_a_successful_completion(
     assert (await store.upload_status(upload.upload)).state == "complete"
 
 
+async def test_a_completion_cancelled_while_saving_keeps_its_receipt(
+    local: tuple[LocalProvider, Grant], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider, grant = local
+    store = provider.bind(grant)
+    upload = await store.begin_upload("saved")
+    part = await store.write_part(upload.upload, 1, b"fabricated")
+    saving, resume = threading.Event(), threading.Event()
+    real_save = UploadState.save
+
+    def save(self: UploadState, ref: UploadRef, value: JSONMap) -> None:
+        if value["state"] == "complete":
+            saving.set()
+            assert resume.wait(10)
+        real_save(self, ref, value)
+
+    monkeypatch.setattr(UploadState, "save", save)
+    completion = asyncio.create_task(store.complete_upload(upload.upload, [part]))
+    try:
+        assert await asyncio.to_thread(saving.wait, 10)
+        completion.cancel()
+        await asyncio.sleep(0)
+    finally:
+        resume.set()
+    with pytest.raises(asyncio.CancelledError):
+        await completion
+    status = await store.upload_status(upload.upload)
+    assert status.state == "complete"
+    assert status.receipt is not None
+    assert await store.complete_upload(upload.upload, [part]) == status.receipt
+    assert (await store.abort_upload(upload.upload)).outcome == "already_complete"
+
+
 async def test_a_completion_cancelled_while_claiming_stays_open(
     local: tuple[LocalProvider, Grant], monkeypatch: pytest.MonkeyPatch
 ) -> None:

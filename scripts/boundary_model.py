@@ -293,7 +293,7 @@ VENDORS = {
     },
     "asgi": {"starlette", "uvicorn"},
     "lintel": {"lintel", "starlette", "umf_access", "umf_access_generated_executor"},
-    "umf_postgres.hosted": {"psycopg"},
+    "umf_postgres.hosted": {"psycopg", "certifi"},
     "umf_postgres": {
         "umf_access",
         "umf_codegen",

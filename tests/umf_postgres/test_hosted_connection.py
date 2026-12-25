@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
+import certifi
 import psycopg
 import pytest
+from batten.hosting.databricks._unreached import unreached
 from batten.lakebase import LakebaseCredentials, LakebaseEndpoint, LakebaseError
 from batten.umf_postgres.hosted import (
     HostedConnection,
     NotConnected,
+    connection_failure,
     dsn_connection,
     lakebase_connection,
 )
@@ -176,10 +180,46 @@ def test_the_lakebase_conninfo_has_verify_full_and_no_password() -> None:
         "appdb",
         "client-1",
     )
-    pinned = conninfo_to_dict(
-        lakebase_connection(endpoint, credentials, root_cert="/etc/ca.pem").conninfo
-    )
-    assert pinned["sslrootcert"] == "/etc/ca.pem"
+    assert options["sslrootcert"] == certifi.where()
+
+
+ENDPOINT = LakebaseEndpoint("db.example.net", 5432, "appdb", "client-1", "projects/p")
+CREDENTIALS = LakebaseCredentials("projects/p", generate=lambda _e: "tok")
+
+
+def test_the_operators_ca_file_replaces_the_default_roots(tmp_path: Path) -> None:
+    bundle = tmp_path / "ca.pem"
+    bundle.write_text("fabricated\n")
+    pinned = lakebase_connection(ENDPOINT, CREDENTIALS, root_cert=str(bundle))
+    assert conninfo_to_dict(pinned.conninfo)["sslrootcert"] == str(bundle)
+
+
+def test_a_missing_or_unreadable_bundle_refuses_and_never_falls_back(
+    tmp_path: Path,
+) -> None:
+    missing = tmp_path / "absent.pem"
+    with pytest.raises(ValueError, match=rf"bundle {missing} cannot be read"):
+        lakebase_connection(ENDPOINT, CREDENTIALS, root_cert=str(missing))
+    with pytest.raises(ValueError, match="cannot be read"):
+        lakebase_connection(ENDPOINT, CREDENTIALS, root_cert=str(tmp_path))
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "SSL error: certificate verify failed",
+        'root certificate file "/x.pem" does not exist',
+        "could not load system root certificate paths: no such file",
+    ],
+)
+def test_a_certificate_that_does_not_verify_is_named_in_the_start_refusal(
+    said: str,
+) -> None:
+    error = psycopg.OperationalError(f"connection to server failed: {said}")
+    assert connection_failure(error).startswith("database_certificate_unverified: ")
+    assert unreached(error).startswith("stopped: database_certificate_unverified: ")
+    plain = psycopg.OperationalError("connection to server failed: timeout expired")
+    assert connection_failure(plain) == "database_unavailable (no SQLSTATE)"
 
 
 def test_a_failed_connect_in_a_session_is_not_connected() -> None:
