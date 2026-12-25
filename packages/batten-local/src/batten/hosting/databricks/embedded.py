@@ -308,7 +308,7 @@ class EmbeddedHost:
         record = PostgresAudit(started.family.source, started.family.scope)
         audit = "ready" if await record.ready() else "unavailable"
         host = "draining" if self._draining else await started.host.readiness()
-        tables = await _tables(started)
+        tables = await _tables(started, audit == "ready")
         return Readiness(
             host == "running" and audit == "ready" and tables in {"ready", "none"},
             host,
@@ -328,9 +328,11 @@ class EmbeddedHost:
         serve(app, port, self.drain)
 
 
-async def _tables(started: Running) -> str:
+async def _tables(started: Running, reachable: bool) -> str:
     if started.tables is None:
         return "none"
+    if not reachable:
+        return "unavailable"
     try:
         return "ready" if await started.tables() else "changed"
     except Exception:

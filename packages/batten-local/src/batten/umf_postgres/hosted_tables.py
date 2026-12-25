@@ -153,7 +153,7 @@ class HostedTables:
 
     async def installed_unchanged(self) -> bool:
         def read() -> bool:
-            with self.connection.connect() as db:
+            with self.connection.session() as db:
                 return _installed(read_installation(db)) == _installed(self.metadata)
 
         return await _settled(read)

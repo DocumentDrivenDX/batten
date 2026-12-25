@@ -38,4 +38,4 @@ wheels, write `identities.json` and upload the source. An embedded deployment ha
      --provision RUNTIME_ROLE
    ```
 
-4. Deploy the App. `GET /api/readiness`, signed in, says whether the host can record a call.
+4. Deploy the App. `GET /api/readiness`, signed in, says whether the host can record a call and, with UMF tables, whether the installed tables are still the ones the host started with.
