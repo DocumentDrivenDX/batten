@@ -73,7 +73,9 @@ class Ledger:
         for event in events:
             if event.seq <= self._state.version:
                 continue
-            if event.seq != self._state.version + 1:
+            if event.seq != self._state.version + 1 or not chain(
+                [event], self._state.head
+            ):
                 raise PermissionsError("ledger_unavailable", "integrity")
             apply(self._state, event)
 
