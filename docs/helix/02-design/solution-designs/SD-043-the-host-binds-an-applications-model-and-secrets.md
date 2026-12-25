@@ -65,7 +65,8 @@ in the documents the operator approves?
 
 ## 2. What batten does today
 
-The facts below were read in the code at `main` (`b67cfe60`), and checked again at `f7f2ad86`. `databricks/` means
+The facts below were read in the code at `main` (`b67cfe60`), and checked again at `f7f2ad86`
+and `45f10743`. `databricks/` means
 `packages/batten-local/src/batten/hosting/databricks/`. Tether means the version that batten pins
 (0.4.2).
 
@@ -80,21 +81,29 @@ runs `_job_command.py:job_command` in this order:
      the client id, `ENDPOINT_NAME` (the Lakebase endpoint) and `PG*`.
    - A name that holds a secret is refused, because anyone who can see a job can read its
      parameters.
-2. `_environment.admit`. It loads the documents against `BATTEN_ENVIRONMENT_SHA256` and compares
-   `BATTEN_POSTGRES_RESOURCE` with the document.
-   - With a Lakebase pin it also compares `PGHOST`, `PGDATABASE` and `ENDPOINT_NAME` with the
-     approved pin, and refuses `PGPASSWORD` and `BATTEN_DATABASE_URL`
-     (`lakebase/_endpoint.py:from_environment`).
-   - It then checks the installed environment against the `databricks-apps` lock, the declared
-     wheels and the declared install file (ADR-024).
+2. `_environment.admit`. It loads the documents against `BATTEN_ENVIRONMENT_SHA256`, compares
+   `BATTEN_POSTGRES_RESOURCE` with the document, and checks the installed environment against the
+   `databricks-apps` lock, the declared wheels and the declared install file (ADR-024).
 3. The run request, the audit directory, and `check_entry`.
 4. `_job_principal.check_principal`. The workspace must say that the process is the service
    principal in the host document's jobs binding (`runAs`).
 5. `bindings()`, the application's factory, called with no arguments. It must set `jobs_api` and
    `jobs_task`.
-6. The ledger key, the manifest authors, the host material and the identity key are read from the
-   environment **after** the factory returns. That is why the jobs guide tells the factory to put
-   them into `os.environ` itself.
+6. After the factory returns, the call to `execute_job` (`_job_command.py`) evaluates
+   `connection_for` and reads four values from the environment. With a Lakebase pin,
+   `connection_for` calls `LakebaseEndpoint.from_environment` (`lakebase/_endpoint.py`). That
+   compares `PGHOST`, `PGDATABASE` and `ENDPOINT_NAME` with the approved pin, refuses
+   `PGPASSWORD` and `BATTEN_DATABASE_URL`, requires `PGPORT` to be an integer, and requires
+   `PGUSER` to equal `DATABRICKS_CLIENT_ID`.
+   - The four values are the ledger key, the manifest authors, the host material and the
+     identity key.
+   - The factory in the jobs guide sets only `BATTEN_LEDGER_KEY`. The hosting guide, under
+     "Jobs over UMF tables", also asks that factory to set `BATTEN_HOST_MATERIAL`. A name that
+     holds a secret is not a task parameter, which is why those two are set in the factory.
+   - Authors are a job `--setting` (`BATTEN_MANIFEST_AUTHORS`), applied by `_job_settings.apply`
+     before `admit` and before the factory.
+   - The identity key is not a `--setting`, and the jobs guide's factory does not set it. The
+     hosting guide says a job needs it from the same secret as the App.
 7. `execute_job`. It builds the bindings through the same functions the App uses
    (`effective_bindings`, `with_ledger`, `with_realtime`, `with_settings`, `compose_capabilities`).
 
@@ -187,7 +196,8 @@ runs `_job_command.py:job_command` in this order:
 - **The environment's author list.** `BATTEN_MANIFEST_AUTHORS` is read at start in the App, the
   job and the standalone App (`_environment.py:authors_from_environment`), and
   `_capabilities.py:effective_bindings` applies it:
-  - with no bindings, it is the authors when the deployment composes permissions and has no hooks;
+  - with no bindings, it is the authors when the deployment composes permissions, has no hooks,
+    and a stores plan lists `permissions`;
   - with bindings that set no authors, it fills them;
   - with bindings that set authors too, the two lists must name the same principals, compared
     without letter case, or the start is refused;
@@ -938,7 +948,10 @@ release builder's binding inputs, its App's build split, and its tests.
 
 These are requests to each owner. This record edits none of them.
 
-**SD-038 and draft 315 are amended by their owners now that this record is accepted (2026-12-25).**
+**SD-038 is proposed, not accepted.** It is not on `main`. Pull request 304 is an open draft;
+its status line says proposed, nothing in it is built, and its acceptance depends on SD-039 and
+SD-040. That record and draft 315 are amended by their owners now that this record is accepted
+(2026-12-25).
 
 | Pull request | Bearing | Request |
 |---|---|---|
@@ -946,7 +959,7 @@ These are requests to each owner. This record edits none of them.
 | 315 (draft, SD-038 slice 1) | Adds `batten.lakebase.read_secret` (`NAME` or `NAME_FILE`) for the same three keys and for the workspace client's secret. Adds a required `platform` field to the host document. Changes the `EmbeddedHost` constructor that slice 1 makes private, and touches the same files as slices 2 and 3 | Return the three key reads to `main`'s plain reads, so that slice 3 moves them into the binding. Keep the reader private, for the bootstrap workspace credential only, and out of `public-api.json` |
 | 304 (draft, SD-038) | The design behind 315 | Amend the record as section 10 says |
 | 303 (draft, SD-040, one release on two hosts) | A second host for the same release needs the same model and secrets shapes | Please take the shapes of decisions 3 and 4 for the second host's document, rather than define new ones |
-| 327 (ready, approve a release's expected requests) | Authors decide who may approve | No change needed. After slice 1, which goes first, the authors it checks against come from an approved document |
+| 327 (merged, approve a release's expected requests) | Authors decide who may approve | No change needed. After slice 1, which goes first, the authors it checks against come from an approved document |
 
 **Order:**
 1. SD-043 slice 1 (authors and policy), at once. It is independent of PR 317. It and draft 315
@@ -1096,6 +1109,9 @@ Sizes are rough, including tests.
    - The variable also leaves `scripts/boundary_checks.py` and `scripts/workspace_host_build.py`.
      The runtime reads are exactly the three entries: the embedded App, the job and the standalone
      App.
+   - It also leaves the no-self-approval rule in `permission-requests.md`, and
+     `examples/time-tracker` (`databricks/README.md` and `databricks/permissions.json`), which
+     tell the operator to set `BATTEN_MANIFEST_AUTHORS`.
    - The `EmbeddedHost` constructor becomes private, because its `authors` argument is a route
      around this slice.
    - This slice creates `novirhyza-batten-testing` (decision 2):
@@ -1116,7 +1132,8 @@ Sizes are rough, including tests.
      - its App calls `from_environment` with its bindings;
      - its tests use the test host entries.
 
-     Batten's own tests that construct the host move the same way: about nine test files.
+     Batten's own tests that construct the host move the same way: eight test files call
+     `EmbeddedHost(`.
 
    About 1,600 lines, most of them moved rather than new:
    - authors and policy, with tests, about 300;
