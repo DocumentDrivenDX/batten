@@ -222,6 +222,29 @@ def test_a_certificate_that_does_not_verify_is_named_in_the_start_refusal(
     assert connection_failure(plain) == "database_unavailable (no SQLSTATE)"
 
 
+@pytest.mark.parametrize(
+    "said",
+    [
+        'server certificate for "db.example.net" does not match host name "db.example.org"',
+        'server certificate for "a.example.net" (and 2 other names) does not match host '
+        'name "db.example.org"',
+        "could not get server's host name from server certificate",
+    ],
+)
+def test_a_certificate_for_another_host_is_named_without_the_names(said: str) -> None:
+    error = psycopg.OperationalError(f"connection to server failed: {said}")
+    named = connection_failure(error)
+    assert named.startswith("database_certificate_host_mismatch: ")
+    assert "example" not in named and "example" not in unreached(error)
+
+
+def test_other_certificate_messages_are_not_taken_for_a_host_mismatch() -> None:
+    error = psycopg.OperationalError(
+        'certificate does not match private key file "/k.pem": key values mismatch'
+    )
+    assert connection_failure(error) == "database_unavailable (no SQLSTATE)"
+
+
 def test_a_failed_connect_in_a_session_is_not_connected() -> None:
     opener = Opener("57P01")
     connection, _ = hosted(opener)

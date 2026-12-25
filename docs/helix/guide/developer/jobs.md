@@ -178,8 +178,10 @@ operations and marks the ones a job may run. See
 `job-definitions` writes the approved values into the task's parameters as
 `--setting NAME=VALUE`: the environment SHA-256, the PostgreSQL resource, the audit directory
 (`/tmp/batten-audit`) and, for a deployment pinned to a Lakebase endpoint, its connection with
-the service principal as the login. Add or replace one with `--setting` on `job-definitions`, for
-example `--setting BATTEN_LAKEBASE_CA_FILE=/etc/ssl/certs/ca-certificates.crt` on serverless.
+the service principal as the login. Add or replace one with `--setting` on `job-definitions`.
+Lakebase's certificate verifies against the `certifi` bundle batten ships, so serverless needs no
+setting for it; `--setting BATTEN_LAKEBASE_CA_FILE=PATH` is for an operator's own certificate
+authority.
 Anyone who can see a job can read its parameters, so a name that holds a secret is refused. A
 deployment that uses `BATTEN_DATABASE_URL` or the permission ledger's key therefore needs compute
 that sets those variables, not serverless, or an entry point of its own that reads them.
