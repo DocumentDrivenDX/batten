@@ -330,7 +330,9 @@ library, each with a 10-second time-out and a 64 KiB answer limit.
   `end_session_endpoint`) must be `https`. A document that names another scheme is refused whole. **The endpoints
   may be on other hosts than the issuer, and private addresses are not filtered.** That rests on the operator's
   choice of issuer, on TLS against public roots, and on the calls being a `GET` whose answer is only parsed as a
-  document or keys, and a token exchange with the client's own secret; it is accepted.
+  document or keys, and a token exchange with the client's own secret; it is accepted. **The condition that makes
+  it safe: a failed fetch audits only its reason and the answer's status, never the answer's body**, so an
+  unexpected endpoint reflects nothing into the audit or the logs. A test asserts it.
 
 **Issuer keys and readiness.** From start, the source fetches each issuer's discovery document and key set in the
 background, retrying with backoff (from 1 second, doubling, at most 60 seconds). **Every failure of a fetch, of any
@@ -462,9 +464,22 @@ with a new permanent id, as every first join is. Nothing is inherited from anybo
 email (step 3). When its verified email is already held by a person admitted under another pair, the join goes
 ahead and its `identity:admitted` audit row carries `known_email` naming the earlier permanent id. There is no
 refusal for this case. If it is the same human, the operator runs the audited command `person-link <earlier
-permanent id> <issuer id> <subject>`: the new pair then signs in as the earlier permanent id, the new id's
-admissions are moved to it, the new id is never signed again, and `identity:linked` records both ids and the count
-moved. Rows the application wrote under the new id stay under it. A link is never removed by the host's login. The
+permanent id> <issuer id> <subject>`. In one transaction it writes:
+
+- a row in `identity_links` binding the new pair to the earlier permanent id, so the pair signs in as that id and
+  the new id is never signed again;
+- `removed_at` on each live admission of the new id, and a new admission for the earlier id with the same
+  invitation, role and scope;
+- a row in `identity_removals` (SD-040 3.6) for each scope it touches, so both hosts drop the admissions they hold
+  at the next call;
+- the required audit row `identity:linked`, with both ids and the number of admissions moved.
+
+**Rows the application wrote under the new id become unreachable once the two are linked**: nobody is signed as
+that id again, so whatever the person did under the new account before the link drops out of their view. The record
+moves no data. The operator guide's runbook therefore tells operators to link promptly, as soon as a `known_email`
+admission is confirmed to be the same human. The cheap way to make the loss rare is to tell the operator at the
+moment of such a join, by a notification on the `known_email` audit row, so the link can come before the person
+writes anything; that is about half a day and is not in the slices. A link is never removed by the host's login. The
 column grant for the admission's `email` and the table and grants for the link bindings are SD-040 3.9's.
 
 **SD-034's owner questions in this form:**
@@ -524,9 +539,10 @@ Every refusal is a test:
 | A roster in the environment of the container host | Start refused |
 | A `GET` with no session preferring `text/html`; the same preferring JSON | `303` to `/_batten/sign-in/` with the path as `return`; the uniform `403` |
 | The entry with one issuer; with two | `303` to that issuer's start; a page with one link per issuer |
-| A new pair whose verified email an earlier person holds, with its own invitation; then `person-link` | Admitted as a new person, audit row with `known_email`; then signs in as the earlier permanent id |
+| A new pair whose verified email an earlier person holds, with its own invitation; then `person-link` | Admitted as a new person, audit row with `known_email`; then signs in as the earlier permanent id, with an `identity_removals` row for each scope touched and the new id's held admissions dropped on both hosts at the next call |
 | The entry with two issuers and `return` holding `"><script>` | The page's links carry `return=%2F` (the rule failed); no markup from the request appears in the page |
 | A key set or discovery document 60,000 `[` deep; with duplicate members; with `NaN` | A failed fetch with backoff; the background task keeps running |
+| A failed fetch whose answer body holds a marker string | The audit row has the reason and status only; the marker appears in no audit row or log |
 | An `exp` of 400 digits; a `nonce` or `email` holding a lone surrogate | `token_claims`; `token_malformed` |
 | Real key pairs with `e=3`, an even exponent, a 9000-bit modulus; an `n` of one character | Each key left out of the set; the other keys kept |
 | A signature with non-canonical base64url padding bits | `token_malformed` |
@@ -565,7 +581,8 @@ passcode, and records:
 1. **Which email claims the issuer sends**, for a person who signs up with an emailed code and for a personal
    Microsoft account: whether `email` is present with the `email` scope, and whether `email_verified` is. A test
    tenant already showed `email` without `email_verified` for the first kind (3.2).
-2. The discovery document's `issuer` equals the token's `iss`, byte for byte, and every endpoint is `https`.
+2. The discovery document's `issuer` equals the token's `iss`, byte for byte, every endpoint is `https`, and
+   **every key in the key set has a `kid`** (keys without one are not supported, 3.5).
 3. Whether discovery advertises `authorization_response_iss_parameter_supported`.
 4. **Which claim stays the same for one person across two client registrations**: register two clients and sign
    one person in through both. If `sub` differs and only a tenant-wide claim agrees, the operator guide says so,
@@ -652,12 +669,16 @@ why the recommendation is not to merge.
   holder of that email was ever admitted to, with no invitation: an address passed to someone new, a hijacked
   mailbox, or an issuer whose verification is weaker than believed. The harm is unbounded, because one mailbox
   proof unlocks every scope and all history, where an invitation unlocks only the one scope someone chose to grant.
+  The benefit: no operator step, and no lost continuity for a person who signs in under a new identity with the
+  same verified email; they keep their history and scopes at once.
 - **Treat the new sign-in identity as a new person unless an operator links them.** It is admitted only by an
   invitation of its own, as a new person, and inherits nothing; the admission is audited as a known email, so an
   operator can link the two with `person-link` (3.10). Nothing is taken over automatically; what remains is someone
   talking an operator into running the link command, whose audit row is the control on that. The cost: the person's
   earlier history, admissions and rows stay under the old id and are not visible to the new account unless an
-  operator links them, and until then they need a new invitation to each scope they want.
+  operator links them, and until then they need a new invitation to each scope they want. Once an operator links
+  them, the earlier history comes back, but whatever they wrote under the new account becomes unreachable, so
+  operators are told to link promptly.
 
 **Recommended: a new person unless an operator links them.** Batten never joins two identities on an email alone.
 
