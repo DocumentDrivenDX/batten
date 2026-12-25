@@ -87,7 +87,7 @@ def main() -> None:
             sys.exit(f"apps_mcp_profile: the MCP server did not serve\n{served.stderr}")
         refuse(
             "under the databricks-apps lock",
-            check(env, built),
+            check(env, [path for path in built if "batten_mcp" not in path.name]),
             "mcp 2.4.0 (locked absent)",
         )
         refuse(

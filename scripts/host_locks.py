@@ -88,6 +88,7 @@ class Profile:
     released: tuple[Released, ...] = ()
     application: bool = True
     own: dict[str, str] = field(default_factory=dict)
+    decision: str = DECISION
 
 
 UMF_RUNTIME = Released(
@@ -122,6 +123,7 @@ PROFILES = {
             ),
         ),
         own=MCP,
+        decision="ADR-027",
     ),
     "databricks-operator": Profile(
         ("authoring", "lakebase", "serving"),
@@ -441,7 +443,9 @@ def main() -> None:
     for name, profile in PROFILES.items():
         path = LOCKS / f"{name}.json"
         decision = (
-            json.loads(path.read_bytes())["decision"] if path.exists() else DECISION
+            json.loads(path.read_bytes())["decision"]
+            if path.exists()
+            else profile.decision
         )
         fresh = resolve(name, profile, decision)
         if args.command == "write":

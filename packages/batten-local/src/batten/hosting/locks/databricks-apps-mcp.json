@@ -1,6 +1,6 @@
 {
   "profile": "databricks-apps-mcp",
-  "decision": "ADR-024",
+  "decision": "ADR-027",
   "python": "3.11",
   "excludeNewer": "2026-12-23T12:00:00Z",
   "roots": [
