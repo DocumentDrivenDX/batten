@@ -15,7 +15,7 @@ from batten.asgi.approval import Identify, StaticRoles, approval_app
 from batten.contracts import Actor
 from batten.hosting.local.artifacts import LocalObservations, parse_json
 from batten.hosting.sources import SignedIn
-from batten.lakebase import LakebasePin
+from batten.lakebase import LakebasePin, serve_as_service_principal
 from batten.permissions import Ledger, Policy
 from batten.postgres import ConnectionSource, SourceSettings
 from batten.postgres.permissions import COMPONENT, LedgerKeys, PostgresEventStore
@@ -23,11 +23,11 @@ from batten.umf_postgres.hosted import HostedConnection, connected
 from starlette.applications import Starlette
 from starlette.requests import Request
 
+from ._admission import rostered
 from ._apps_headers import (
     AppsHeaders,
     apps_token,
     forwarded_host,
-    rostered,
 )
 from ._environment import required_secret
 from ._relational import PREPARED_LAKEBASE, DataBinding, connection_for, lakebase_pin
@@ -157,6 +157,7 @@ def create_approval_app(
 
 def main() -> None:
     try:
+        serve_as_service_principal()
         host = os.environ["DATABRICKS_HOST"].removeprefix("https://").rstrip("/")
         mode = os.environ["BATTEN_IDENTITY_VERIFICATION"]
         if mode not in {"headers", "token"}:

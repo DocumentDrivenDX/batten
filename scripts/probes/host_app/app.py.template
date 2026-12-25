@@ -74,7 +74,7 @@ def log_tokens(original):
         result = await original(self, request)
         if result[0] is None:
             identities = self._identities
-            token = identities.token_of(request)
+            token = identities.platform.token_of(request)
             found = await identities._verifier(token) if token and identities._verifier else None
             roster = next(iter(identities.people.values()))
             raw = request.headers.getlist("x-forwarded-access-token")

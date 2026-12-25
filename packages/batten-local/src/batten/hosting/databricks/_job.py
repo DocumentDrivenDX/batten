@@ -21,6 +21,7 @@ from batten.runtime import create_host
 from ._capabilities import DatabricksBindings, effective_bindings
 from ._composition import hosted_execution
 from ._deployment import EMBEDDED, Deployment
+from ._platforms import platform_named
 from ._stage import entitlement_source
 from .identity import DatabricksIdentities
 
@@ -121,7 +122,8 @@ async def run_job(
         raise ValueError("function is not declared as a job or schedule")
     warn_refused(deployment.operation_names, deployment.grants)
     identity = DatabricksIdentities(
-        replace(deployment, group_roles={}, admitting=frozenset(), group_names=None)
+        replace(deployment, group_roles={}, admitting=frozenset(), group_names=None),
+        platform=platform_named(deployment.platform),
     )
     execution, gate = await hosted_execution(
         deployment, bindings, identity.credentials, observations, provider, family

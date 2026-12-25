@@ -79,7 +79,7 @@ def test_the_forwarded_token_is_not_carried_by_the_source() -> None:
 async def test_the_host_maps_a_signed_in_person_to_an_actor_or_a_reason(
     deployment: Deployment,
 ) -> None:
-    identity = DatabricksIdentities(deployment)
+    identity = DatabricksIdentities(deployment, platform=APPS_PLATFORM)
     found = await identity.identify(request(EMAIL, USER))
     assert (found.subject, found.session) == ("user:person@example.org", "123@456")
     cases = {
@@ -172,7 +172,73 @@ def test_the_apps_launcher_runs_a_script_and_a_module_as_main(
     assert ran == ["apps"]
 
 
-def test_the_pinned_sdk_offers_oauth_machine_to_machine() -> None:
-    from databricks.sdk.credentials_provider import oauth_service_principal
+def test_the_pinned_sdk_offers_the_credential_strategies_the_record_names() -> None:
+    from databricks.sdk import credentials_provider as sdk
 
-    assert oauth_service_principal.auth_type() == "oauth-m2m"
+    assert sdk.oauth_service_principal.auth_type() == "oauth-m2m"
+    assert sdk.env_oidc.auth_type() == "env-oidc"
+    assert sdk.file_oidc.auth_type() == "file-oidc"
+    assert sdk.azure_cli.auth_type() == "azure-cli"
+    offered = [p.auth_type() for p in sdk.DefaultCredentials()._auth_providers]
+    assert {"oauth-m2m", "env-oidc", "file-oidc", "azure-cli"} <= set(offered)
+    assert not [name for name in offered if "managed" in name or "msi" in name]
+
+
+def test_no_identity_class_has_a_default_platform() -> None:
+    import inspect
+
+    from batten.hosting.databricks.identity import (
+        DatabricksIdentities,
+        DatabricksPersonIdentities,
+    )
+
+    for cls in (DatabricksIdentities, DatabricksPersonIdentities):
+        assert inspect.signature(cls).parameters["platform"].default is inspect._empty
+
+
+def test_an_embedded_host_does_not_start_without_a_launcher(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from batten.hosting.databricks.embedded import EmbeddedHost
+
+    monkeypatch.setattr(_platforms, "_STARTED", [])
+    with pytest.raises(ValueError, match="no launcher named the host platform"):
+        EmbeddedHost.from_environment(
+            Path("missing-bundle"), Path("missing-deployment")
+        )
+
+
+def test_a_host_builds_its_workspace_client_from_the_service_principal_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from batten.lakebase import _workspace
+
+    built: list[dict[str, object]] = []
+
+    class Client:
+        def __init__(self, **given: object) -> None:
+            built.append(given)
+
+    monkeypatch.setattr("databricks.sdk.WorkspaceClient", Client)
+    monkeypatch.setattr(_workspace, "_HOST", [])
+    for name in ("DATABRICKS_HOST", "DATABRICKS_CLIENT_ID", "DATABRICKS_CLIENT_SECRET"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv("DATABRICKS_CLIENT_SECRET_FILE", raising=False)
+    monkeypatch.setenv("DATABRICKS_TOKEN", "fabricated-token")
+    _workspace.workspace_client()
+    assert built == [{}]
+    _workspace.serve_as_service_principal()
+    with pytest.raises(ValueError, match="DATABRICKS_HOST"):
+        _workspace.workspace_client()
+    monkeypatch.setenv("DATABRICKS_HOST", "workspace.example.invalid")
+    monkeypatch.setenv("DATABRICKS_CLIENT_ID", "fabricated-client")
+    with pytest.raises(ValueError, match="DATABRICKS_CLIENT_SECRET"):
+        _workspace.workspace_client()
+    monkeypatch.setenv("DATABRICKS_CLIENT_SECRET", "fabricated-secret")
+    _workspace.workspace_client()
+    assert built[-1] == {
+        "host": "workspace.example.invalid",
+        "client_id": "fabricated-client",
+        "client_secret": "fabricated-secret",
+        "auth_type": "oauth-m2m",
+    }

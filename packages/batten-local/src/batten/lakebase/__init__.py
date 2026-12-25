@@ -1,6 +1,6 @@
 from ._credentials import LakebaseCredentials, LakebaseError
 from ._endpoint import LakebaseEndpoint, LakebasePin
-from ._workspace import read_secret, workspace_client
+from ._workspace import read_secret, serve_as_service_principal, workspace_client
 
 __all__ = [
     "LakebaseCredentials",
@@ -8,5 +8,6 @@ __all__ = [
     "LakebaseError",
     "LakebasePin",
     "read_secret",
+    "serve_as_service_principal",
     "workspace_client",
 ]

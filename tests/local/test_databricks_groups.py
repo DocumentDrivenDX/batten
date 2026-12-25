@@ -16,6 +16,7 @@ from batten.contracts import Actor, OperationCall
 from batten.hosting.databricks import _deployment
 from batten.hosting.databricks.__main__ import session
 from batten.hosting.databricks._deployment import Deployment, load
+from batten.hosting.databricks._platforms import APPS_PLATFORM
 from batten.hosting.databricks.identity import (
     DatabricksIdentities,
     TokenVerifier,
@@ -91,15 +92,17 @@ def test_the_environment_names_groups_by_id_and_only_declared_roles(
 
 def test_group_roles_need_a_verifier(deployment: Deployment) -> None:
     with pytest.raises(ValueError, match="need token verification"):
-        DatabricksIdentities(deployment)
-    DatabricksIdentities(deployment, Workspace(frozenset()).verifier())
+        DatabricksIdentities(deployment, platform=APPS_PLATFORM)
+    DatabricksIdentities(
+        deployment, Workspace(frozenset()).verifier(), platform=APPS_PLATFORM
+    )
 
 
 def test_a_job_deployment_with_group_roles_builds_identities_with_no_verifier(
     deployment: Deployment,
 ) -> None:
     assert deployment.group_roles
-    DatabricksIdentities(replace(deployment, group_roles={}))
+    DatabricksIdentities(replace(deployment, group_roles={}), platform=APPS_PLATFORM)
 
 
 async def test_a_group_grant_allows_and_removal_revokes_within_the_window(
@@ -108,7 +111,7 @@ async def test_a_group_grant_allows_and_removal_revokes_within_the_window(
     now = [0.0]
     workspace = Workspace(frozenset({GROUP}))
     identity = DatabricksIdentities(
-        deployment, workspace.verifier(), clock=lambda: now[0]
+        deployment, workspace.verifier(), clock=lambda: now[0], platform=APPS_PLATFORM
     )
     assert not await identity.check(PERSON, "run")
     assert await enter(identity)
@@ -124,7 +127,7 @@ async def test_a_group_grant_allows_and_removal_revokes_within_the_window(
 
 async def test_groups_not_mapped_grant_nothing(deployment: Deployment) -> None:
     identity = DatabricksIdentities(
-        deployment, Workspace(frozenset({"1", "2"})).verifier()
+        deployment, Workspace(frozenset({"1", "2"})).verifier(), platform=APPS_PLATFORM
     )
     assert await enter(identity)
     assert not await identity.check(PERSON, "run")
@@ -135,7 +138,10 @@ async def test_a_grant_lapses_when_the_window_does_even_without_a_new_request(
 ) -> None:
     now = [0.0]
     identity = DatabricksIdentities(
-        deployment, Workspace(frozenset({GROUP})).verifier(), clock=lambda: now[0]
+        deployment,
+        Workspace(frozenset({GROUP})).verifier(),
+        clock=lambda: now[0],
+        platform=APPS_PLATFORM,
     )
     assert await enter(identity) and await identity.check(PERSON, "run")
     now[0] = 61.0
@@ -148,7 +154,7 @@ async def test_a_failed_group_read_refuses_and_drops_the_grant(
     now = [0.0]
     workspace = Workspace(frozenset({GROUP}))
     identity = DatabricksIdentities(
-        deployment, workspace.verifier(), clock=lambda: now[0]
+        deployment, workspace.verifier(), clock=lambda: now[0], platform=APPS_PLATFORM
     )
     assert await enter(identity) and await identity.check(PERSON, "run")
     workspace.groups = None
@@ -166,13 +172,15 @@ async def test_another_persons_token_never_carries_groups_to_this_person(
     async def other(token: str) -> Verified | None:
         return "555", "other@example.org", frozenset({GROUP})
 
-    identity = DatabricksIdentities(deployment, other)
+    identity = DatabricksIdentities(deployment, other, platform=APPS_PLATFORM)
     assert not await identity.verified(PERSON, "tok-other")
     assert not await identity.check(PERSON, "run")
 
 
 async def test_a_client_sent_group_header_is_ignored(deployment: Deployment) -> None:
-    identity = DatabricksIdentities(deployment, Workspace(frozenset()).verifier())
+    identity = DatabricksIdentities(
+        deployment, Workspace(frozenset()).verifier(), platform=APPS_PLATFORM
+    )
     log = Log()
     app, _ = app_for(identity, log)
     claim = ((b"x-forwarded-groups", GROUP.encode()), (b"x-groups", GROUP.encode()))
@@ -185,7 +193,7 @@ async def test_the_last_verified_token_sets_the_persons_groups(
     deployment: Deployment,
 ) -> None:
     identity = DatabricksIdentities(
-        deployment, Workspace(frozenset({GROUP})).verifier()
+        deployment, Workspace(frozenset({GROUP})).verifier(), platform=APPS_PLATFORM
     )
     app, _ = app_for(identity, Log())
     assert (await call(app, headers()))[0] == 200
@@ -284,7 +292,7 @@ async def test_the_worker_the_receipt_and_session_see_the_effective_roles(
     now = [0.0]
     workspace = Workspace(frozenset({GROUP}))
     identity = DatabricksIdentities(
-        deployment, workspace.verifier(), clock=lambda: now[0]
+        deployment, workspace.verifier(), clock=lambda: now[0], platform=APPS_PLATFORM
     )
     worker = hosted_worker(tmp_path, identity.effective_people)
     call = OperationCall(operation="submit", inputs={}, actor=PERSON, key="k1")

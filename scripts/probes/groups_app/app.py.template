@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 
 import uvicorn
 from batten.hosting.databricks._gate import RequestGate
+from batten.hosting.databricks._platforms import APPS_PLATFORM
 from batten.hosting.databricks.identity import DatabricksPersonIdentities, WorkspaceMe
 from starlette.applications import Starlette
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -36,6 +37,7 @@ identities = DatabricksPersonIdentities(
     WorkspaceMe(HOST),
     verification_ttl=float(os.environ["BATTEN_PROBE_TTL"]),
     group_roles={os.environ["BATTEN_PROBE_GROUP"]: frozenset({"admin"})},
+    platform=APPS_PLATFORM,
 )
 
 

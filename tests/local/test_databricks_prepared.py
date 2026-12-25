@@ -10,6 +10,7 @@ from batten.contracts import (
     OperationCall,
     OperationOutcome,
 )
+from batten.hosting.databricks._platforms import APPS_PLATFORM
 from batten.hosting.databricks.identity import DatabricksPersonIdentities
 from batten.hosting.databricks.prepared import create_app
 from batten.runtime import create_host
@@ -55,6 +56,7 @@ def test_apps_dispatches_only_the_verified_scoped_operation() -> None:
         {f"user:{USERNAME}": {"id": "91@42", "email": USERNAME, "roles": ["writer"]}},
         {"save": frozenset({"writer"})},
         verify,
+        platform=APPS_PLATFORM,
     )
     probe = Probe()
     host = create_host(

@@ -250,14 +250,18 @@ def effects(tree: ast.AST, name: str) -> None:
 APPS_SOURCE = "batten.hosting.databricks._apps_headers"
 
 
+def _text(value: str | bytes) -> str:
+    return value if isinstance(value, str) else value.decode("latin-1")
+
+
 def platform_headers(tree: ast.AST, name: str) -> None:
     if not name.startswith("batten.") or name == APPS_SOURCE:
         return
     for node in ast.walk(tree):
         if (
             isinstance(node, ast.Constant)
-            and isinstance(node.value, str)
-            and "x-forwarded-" in node.value.lower()
+            and isinstance(node.value, (str, bytes))
+            and "x-forwarded-" in _text(node.value).lower()
         ):
             raise ValueError(f"{name}: a platform header outside the Apps source")
 

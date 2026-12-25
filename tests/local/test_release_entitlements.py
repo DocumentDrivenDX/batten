@@ -228,6 +228,7 @@ async def test_groups_outlive_the_check_by_one_window(tmp_path: Path) -> None:
         workspace,
         verification_ttl=60.0,
         clock=lambda: now[0],
+        platform=APPS_PLATFORM,
     )
     person = await found.resolve(_request())
     assert person is not None and found.groups(person) is None

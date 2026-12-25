@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-import hmac
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 
-from batten.contracts import Actor
 from batten.hosting.sources import SignedIn
 from starlette.requests import Request
 from starlette.routing import BaseRoute
@@ -51,15 +49,3 @@ class AppsHeaders:
 
     def ready(self) -> bool:
         return True
-
-
-def rostered(
-    people: Mapping[str, Mapping[str, object]], found: SignedIn
-) -> Actor | str:
-    user = f"user:{found.email}"
-    entry = people.get(user)
-    if entry is None:
-        return "unknown"
-    if not hmac.compare_digest(found.subject.encode(), str(entry["id"]).encode()):
-        return "mismatch"
-    return Actor(user, session=found.session)

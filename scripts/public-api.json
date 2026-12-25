@@ -1054,6 +1054,7 @@
     "LakebaseError",
     "LakebasePin",
     "read_secret",
+    "serve_as_service_principal",
     "workspace_client"
   ],
   "batten.nodehook": [

@@ -23,15 +23,15 @@ from ._admission import (
     enter,
     guest,
     refuse_reused_logins,
+    rostered,
 )
-from ._apps_headers import rostered
 from ._credentials import CEILING_SECONDS, ForwardedCredentials, TokenVault
 from ._deployment import IDENTITY, Deployment
 from ._documents import identity_form, user_id, workspaces
 from ._group_names import EffectivePeople, GroupNames, worker_groups
 from ._invited import UNAVAILABLE, InvitedPeople
 from ._job_identity import JobIdentity
-from ._platforms import APPS_PLATFORM, Platform
+from ._platforms import Platform
 from ._workspace_me import TokenVerifier, Verified, WorkspaceMe
 
 INTERFACE = {"id": "batten.identity", "version": "1"}
@@ -67,7 +67,7 @@ class DatabricksPersonIdentities:
         token_ceiling: float = CEILING_SECONDS,
         group_names: GroupNames = None,
         inviting: bool = False,
-        platform: Platform = APPS_PLATFORM,
+        platform: Platform,
     ) -> None:
         if (group_roles or admitting) and verifier is None:
             raise ValueError("group roles need token verification")
@@ -352,7 +352,7 @@ class DatabricksIdentities(DatabricksPersonIdentities):
         verification_ttl: float = 60.0,
         clock: Callable[[], float] = time.monotonic,
         token_ceiling: float = CEILING_SECONDS,
-        platform: Platform = APPS_PLATFORM,
+        platform: Platform,
     ) -> None:
         if deployment.platform != platform.name:
             raise ValueError("the deployment was prepared for another host platform")

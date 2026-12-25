@@ -10,6 +10,7 @@ from _ungated import cli_args
 from batten.contracts import Actor, OperationCall, OperationOutcome
 from batten.hosting.databricks import _deployment, _stage
 from batten.hosting.databricks._deployment import Deployment, load
+from batten.hosting.databricks._platforms import APPS_PLATFORM
 from batten.hosting.databricks.identity import (
     DatabricksIdentities,
     TokenVerifier,
@@ -62,7 +63,7 @@ async def seen(
     tmp_path: Path, names: object, groups: dict[str, str]
 ) -> tuple[list[str], object]:
     identity = DatabricksIdentities(
-        deploy(tmp_path, names), Workspace(groups).verifier()
+        deploy(tmp_path, names), Workspace(groups).verifier(), platform=APPS_PLATFORM
     )
     assert await identity.verified(PERSON, TOKEN)
     worker = hosted_worker(tmp_path, identity.effective_people)
@@ -104,7 +105,9 @@ async def test_the_workspace_form_passes_display_names_it_can_tell_from_an_id(
 async def test_without_group_names_the_worker_and_the_receipt_are_as_before(
     tmp_path: Path,
 ) -> None:
-    identity = DatabricksIdentities(deploy(tmp_path, None), Workspace(NAMED).verifier())
+    identity = DatabricksIdentities(
+        deploy(tmp_path, None), Workspace(NAMED).verifier(), platform=APPS_PLATFORM
+    )
     assert await identity.verified(PERSON, TOKEN)
     worker = hosted_worker(tmp_path, identity.effective_people)
     call = OperationCall(operation="submit", inputs={}, actor=PERSON, key="k1")
@@ -114,7 +117,7 @@ async def test_without_group_names_the_worker_and_the_receipt_are_as_before(
 
 async def test_a_stored_id_matches_on_both_hosts(tmp_path: Path) -> None:
     identity = DatabricksIdentities(
-        deploy(tmp_path, LISTED), Workspace(NAMED).verifier()
+        deploy(tmp_path, LISTED), Workspace(NAMED).verifier(), platform=APPS_PLATFORM
     )
     assert await identity.verified(PERSON, TOKEN)
     stored = identity.groups(PERSON)
@@ -158,7 +161,10 @@ async def test_a_retry_after_any_group_change_is_invocation_conflict(
     workspace = Workspace({EDITORS: "Editors"})
     now = [0.0]
     identity = DatabricksIdentities(
-        deploy(tmp_path, LISTED), workspace.verifier(), clock=lambda: now[0]
+        deploy(tmp_path, LISTED),
+        workspace.verifier(),
+        clock=lambda: now[0],
+        platform=APPS_PLATFORM,
     )
     worker = hosted_worker(tmp_path, identity.effective_people)
     receipts = Receipts()
@@ -186,25 +192,29 @@ async def test_a_failed_read_refuses_where_the_worker_sees_groups(
 ) -> None:
     deployment = deploy(tmp_path, LISTED)
     workspace = Workspace(None)
-    identity = DatabricksIdentities(deployment, workspace.verifier())
+    identity = DatabricksIdentities(
+        deployment, workspace.verifier(), platform=APPS_PLATFORM
+    )
     assert not await identity.verified(PERSON, TOKEN)
     assert not await identity.check(PERSON, "submit")
 
     async def no_groups(token: str) -> Verified | None:
         return "123", "person@example.org"
 
-    unread = DatabricksIdentities(deployment, no_groups)
+    unread = DatabricksIdentities(deployment, no_groups, platform=APPS_PLATFORM)
     assert await unread.verified(PERSON, TOKEN)
     assert not await unread.check(PERSON, "submit")
     (tmp_path / "plain").mkdir()
-    plain = DatabricksIdentities(deploy(tmp_path / "plain", None), no_groups)
+    plain = DatabricksIdentities(
+        deploy(tmp_path / "plain", None), no_groups, platform=APPS_PLATFORM
+    )
     assert await plain.verified(PERSON, TOKEN)
     assert await plain.check(PERSON, "submit")
 
 
 def test_group_names_need_token_verification(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="group names need token verification"):
-        DatabricksIdentities(deploy(tmp_path, "workspace"))
+        DatabricksIdentities(deploy(tmp_path, "workspace"), platform=APPS_PLATFORM)
 
 
 @pytest.mark.parametrize(
@@ -279,7 +289,7 @@ async def test_a_call_past_two_windows_reads_the_groups_again_without_group_role
     assert not deployment.group_roles
     workspace, now = Workspace(NAMED), [0.0]
     identity = DatabricksIdentities(
-        deployment, workspace.verifier(), clock=lambda: now[0]
+        deployment, workspace.verifier(), clock=lambda: now[0], platform=APPS_PLATFORM
     )
     assert await identity.verified(PERSON, TOKEN)
     now[0] = 2 * 60.0 + 10

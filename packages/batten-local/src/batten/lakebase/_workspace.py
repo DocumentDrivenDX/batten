@@ -22,15 +22,29 @@ def read_secret(name: str, environ: Mapping[str, str] | None = None) -> str | No
         raise ValueError(f"{name}_FILE cannot be read") from None
 
 
+_HOST: list[bool] = []
+
+
+def serve_as_service_principal() -> None:
+    _HOST[:] = [True]
+
+
 def workspace_client() -> WorkspaceClient:
     from databricks.sdk import WorkspaceClient
 
-    secret = read_secret("DATABRICKS_CLIENT_SECRET")
-    if secret is None:
+    if not _HOST:
         return WorkspaceClient()
+    secret = read_secret("DATABRICKS_CLIENT_SECRET")
+    try:
+        host, client = os.environ["DATABRICKS_HOST"], os.environ["DATABRICKS_CLIENT_ID"]
+    except KeyError:
+        raise ValueError(
+            "a host needs DATABRICKS_HOST and DATABRICKS_CLIENT_ID"
+        ) from None
+    if secret is None:
+        raise ValueError(
+            "a host needs DATABRICKS_CLIENT_SECRET or DATABRICKS_CLIENT_SECRET_FILE"
+        )
     return WorkspaceClient(
-        host=os.environ["DATABRICKS_HOST"],
-        client_id=os.environ["DATABRICKS_CLIENT_ID"],
-        client_secret=secret,
-        auth_type="oauth-m2m",
+        host=host, client_id=client, client_secret=secret, auth_type="oauth-m2m"
     )

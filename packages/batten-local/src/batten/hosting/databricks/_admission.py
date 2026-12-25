@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hmac
 import uuid
 from collections.abc import Mapping
 from dataclasses import replace
@@ -18,6 +19,7 @@ from batten.hosting.invited import AUDIT_UNAVAILABLE, Guest
 from batten.hosting.invited import FirstAdmissions as FirstAdmissions
 from batten.hosting.invited import Guests as Guests
 from batten.hosting.invited import Seen as Seen
+from batten.hosting.sources import SignedIn
 
 from ._documents import GROUP_KEY, user_id
 from ._stores_binding import StoresPlan
@@ -127,3 +129,15 @@ class Door:
 
     async def refused(self, actor: Actor, reason: str) -> None:
         await self._denials.refuse(reason, actor)
+
+
+def rostered(
+    people: Mapping[str, Mapping[str, object]], found: SignedIn
+) -> Actor | str:
+    user = f"user:{found.email}"
+    entry = people.get(user)
+    if entry is None:
+        return "unknown"
+    if not hmac.compare_digest(found.subject.encode(), str(entry["id"]).encode()):
+        return "mismatch"
+    return Actor(user, session=found.session)

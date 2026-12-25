@@ -14,6 +14,7 @@ from types import ModuleType
 
 import uvicorn
 from batten.contracts import Actor
+from batten.hosting.databricks._platforms import APPS_PLATFORM
 from batten.hosting.databricks.identity import (
     DatabricksPersonIdentities,
     TokenVerifier,
@@ -85,6 +86,7 @@ async def serve(data: Path, verifier: TokenVerifier | None = None) -> None:
         dict.fromkeys(OPERATIONS, frozenset({"fixture"})),
         verifier or WorkspaceMe(workspace_host, require_active=True),
         verification_ttl=0,
+        platform=APPS_PLATFORM,
     )
     args = host_app.parser().parse_args([
         "--umf-artifact",

@@ -18,6 +18,7 @@ from batten.asgi import LocalIdentities
 from batten.contracts import Actor, Identity
 from batten.hosting.databricks import _deployment
 from batten.hosting.databricks._deployment import Deployment, load, pin
+from batten.hosting.databricks._platforms import APPS_PLATFORM
 from batten.hosting.databricks.identity import DatabricksIdentities
 from prepare_databricks_app import prepare
 
@@ -104,7 +105,7 @@ def release(tmp_path: Path) -> Deployment:
 
 def databricks(tmp_path: Path) -> Subject:
     deployment = release(tmp_path)
-    identities = DatabricksIdentities(deployment)
+    identities = DatabricksIdentities(deployment, platform=APPS_PLATFORM)
     person = Actor("user:person@example.org", session="123@456")
 
     def revoke() -> None:

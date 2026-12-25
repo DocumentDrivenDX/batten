@@ -11,6 +11,7 @@ from batten.hosting.databricks import _deployment
 from batten.hosting.databricks._admission import Door
 from batten.hosting.databricks._deployment import Deployment, load
 from batten.hosting.databricks._people import PinnedRoster
+from batten.hosting.databricks._platforms import APPS_PLATFORM
 from batten.hosting.databricks.identity import DatabricksIdentities, Verified
 from table_deployment import table_deployment
 from test_databricks_groups import GROUP, hosted_worker
@@ -101,7 +102,7 @@ class Place:
         }
         self.log, self.pins = Log(), Pins()
         self.identity = DatabricksIdentities(
-            deployment, self.verify, clock=lambda: self.now
+            deployment, self.verify, clock=lambda: self.now, platform=APPS_PLATFORM
         )
         self.identity.open_door(Door(self.pins, cast(Observations, self.log)))
         self.app, self.seen = app_for(self.identity, cast(Any, self.log))
@@ -356,7 +357,7 @@ def test_a_roster_key_cannot_be_one_a_group_gives_somebody_else(tmp_path: Path) 
 
 def test_admission_needs_the_workspace_to_verify_tokens(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="need token verification"):
-        DatabricksIdentities(deploy(tmp_path, [ADMITS]))
+        DatabricksIdentities(deploy(tmp_path, [ADMITS]), platform=APPS_PLATFORM)
 
 
 async def test_a_job_never_reads_somebody_a_group_may_admit_as_not_admitted(

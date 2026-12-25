@@ -22,6 +22,7 @@ from batten.hosting.databricks import _deployment
 from batten.hosting.databricks.__main__ import create_app
 from batten.hosting.databricks._deployment import load
 from batten.hosting.databricks._environment import material_from_environment
+from batten.hosting.databricks._platforms import APPS_PLATFORM
 from batten.hosting.databricks._stage import ServedApplication, ServedTables, stage
 from batten.hosting.databricks.identity import DatabricksIdentities
 from batten.runtime import create_host
@@ -66,7 +67,7 @@ async def test_the_bundle_says_who_may_call_each_table_operation(
         "edit_request": True,
         "decide_request": True,
     }
-    people = DatabricksIdentities(deployment)
+    people = DatabricksIdentities(deployment, platform=APPS_PLATFORM)
     for prefix in ("", "tables."):
         assert await people.check(person(ANA), prefix + "submit_request")
         assert await people.check(person(BEN), prefix + "decide_request")
@@ -182,7 +183,7 @@ async def test_a_denied_snapshot_never_reaches_its_hook(tmp_path: Path) -> None:
     host = create_host(
         HostConfig(deployment.artifact, deployment.operations, 1, 5),
         HostServices(
-            DatabricksIdentities(deployment),
+            DatabricksIdentities(deployment, platform=APPS_PLATFORM),
             log,
             with_hooks(
                 inner,

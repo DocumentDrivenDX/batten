@@ -201,7 +201,7 @@ class Deployment:
     invitations: InvitationsPlan | None = None
     wheels: tuple[_declared.Wheel, ...] = ()
     install: _declared.Install | None = None
-    platform: str = APPS
+    platform: str = field(kw_only=True)
 
     def __post_init__(self) -> None:
         for function in sorted(self.jobs.functions if self.jobs else ()):
@@ -439,7 +439,7 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
         invited,
         _declared.declared_wheels(app.get("wheels")),
         _declared.declared_install(app.get("install"), directory),
-        host["platform"],
+        platform=host["platform"],
     )
 
 

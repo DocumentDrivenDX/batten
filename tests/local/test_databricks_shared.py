@@ -100,7 +100,7 @@ def test_a_person_is_signed_by_workspace_user_id_with_their_roles(
     tmp_path: Path,
 ) -> None:
     deployment = table_deployment(tmp_path, SHARED, stores=STORES)[0]
-    identities = DatabricksIdentities(deployment, None)
+    identities = DatabricksIdentities(deployment, None, platform=APPS_PLATFORM)
     identify = signed_person(identities)
     for who in (ANA, BEN, CAM):
         signed = identify(Actor(who, session=SUBJECTS[who]))
@@ -116,7 +116,7 @@ def test_a_person_is_signed_by_workspace_user_id_with_their_roles(
 
 def test_an_invited_person_is_signed_by_the_id_minted_for_them(tmp_path: Path) -> None:
     deployment = table_deployment(tmp_path, SHARED, stores=STORES)[0]
-    identities = DatabricksIdentities(deployment, None)
+    identities = DatabricksIdentities(deployment, None, platform=APPS_PLATFORM)
     held = Guests(60.0, lambda: 0.0)
     key = "invited:" + "e" * 32
     guest = Actor("user:guest@example.org", session="77@456")

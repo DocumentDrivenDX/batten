@@ -99,7 +99,7 @@ async def test_the_release_declares_exactly_the_applications_operations(
         "edit": True,
         "decide": True,
     }
-    people = DatabricksIdentities(deployment)
+    people = DatabricksIdentities(deployment, platform=APPS_PLATFORM)
     ana, ben = (Actor(name, session=SUBJECTS[name]) for name in (ANA, BEN))
     assert await people.check(ana, "submit") and await people.check(ben, "decide")
     assert not await people.check(ana, "decide")
@@ -114,7 +114,7 @@ async def test_snapshot_is_only_a_name_without_a_worker(tmp_path: Path) -> None:
     operations = (*DECLARED, Operation("snapshot", False))
     given = {**MAY_CALL, "snapshot": ["reviewer"]}
     people = DatabricksIdentities(
-        deploy(tmp_path, operations=operations, may_call=given)
+        deploy(tmp_path, operations=operations, may_call=given), platform=APPS_PLATFORM
     )
     assert not await people.check(Actor(ANA, session=SUBJECTS[ANA]), "snapshot")
     assert await people.check(Actor(BEN, session=SUBJECTS[BEN]), "snapshot")
@@ -231,7 +231,7 @@ async def test_only_an_operation_declared_as_a_job_runs_as_one(tmp_path: Path) -
         "operations"
     ]
     assert [o["id"] for o in declared if o.get("job")] == ["submit", "edit", "decide"]
-    identity = DatabricksIdentities(deployment)
+    identity = DatabricksIdentities(deployment, platform=APPS_PLATFORM)
     batch = identity.batch_actor()
     assert batch == Actor(SP, session=SP_ID, kind="batch")
     assert await identity.check(batch, "submit")
