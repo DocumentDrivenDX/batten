@@ -14,7 +14,7 @@ ddx:
 
 # ADR-025: Operator commands run in a locked operator profile, never in the App's
 
-**Status**: Proposed, 2026-12-24. It amends ADR-024 decision 6: the operator commands check
+**Status**: Accepted, 2026-12-24. The owner accepted this record as proposed on 2026-12-24. It amends ADR-024 decision 6: the operator commands check
 their own profile, not the App's.
 
 ## Problem
