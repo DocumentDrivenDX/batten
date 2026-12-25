@@ -1114,7 +1114,10 @@ earlier migration too, and UMF compares them with the history in the database.
    ```
 
    It prints `digest`, `head` and `tolerated`, which is empty here. `digest` must be the `approve-digest` of step 3. If it is not, stop.
-6. Upgrade. `A`, `B` and `D` are from step 3, and `H` is the `head` of step 5.
+6. Take a physical restore point: a Lakebase branch or point-in-time restore, and on a local PostgreSQL a
+   physical base backup, for example with `pg_basebackup`. A logical dump (`pg_dump`) and restore cannot
+   be started: the start check of the head view fails with `head-view-catalog-mismatch`.
+7. Upgrade. `A`, `B` and `D` are from step 3, and `H` is the `head` of step 5.
 
    ```sh
    batten-databricks tables-migrate BUNDLE DEPLOYMENT --login ROLE \
@@ -1122,16 +1125,11 @@ earlier migration too, and UMF compares them with the history in the database.
      --binding-sha256 B --approve-digest D --expected-head H
    ```
 
-7. Deploy the new release. From step 6 until then the old one answers table calls with `unavailable`,
+8. Deploy the new release. From step 7 until then the old one answers table calls with `unavailable`,
    and does not start again.
 
 `tables-prepare` refuses the same things as for an install, and a previous migration that does not end
 at the previous model. This ran on local PostgreSQL 18 only, with two upgrades in a row.
-
-**Take the restore point before an upgrade as a physical one**, such as a Lakebase branch or point-in-time
-recovery, not a `pg_dump`. The installation records the object id of the head view, and a logical
-restore creates the view again under a new id. A database restored that way does not start a host:
-it fails with `head-view-catalog-mismatch`.
 
 ### Serve UMF tables
 

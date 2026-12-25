@@ -312,10 +312,11 @@ def prepare(
         for entry in identities["identityBindings"]
         if entry["principal"].startswith("service-principal:")
     ]
-    if extras and not services:
+    if extras and len(services) != 1:
         raise ValueError(
-            "the release declares jobs but identityBindings has no service principal "
-            'to run them as: add one whose principal starts with "service-principal:"'
+            "the release declares jobs, so identityBindings needs exactly one service "
+            'principal to run them as, one starting with "service-principal:"; '
+            f"found {len(services)}"
         )
     settings = {
         "prefix": declared.get("prefix"),

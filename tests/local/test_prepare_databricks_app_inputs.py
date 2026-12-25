@@ -53,6 +53,8 @@ def test_jobs_without_a_service_principal_name_what_is_missing(
     with pytest.raises(ValueError) as refused:
         build(tmp_path, JOBS, identities(service=False))
     message = str(refused.value)
+    assert "exactly one service principal" in message
+    assert "found 0" in message
     assert "service-principal:" in message
     assert "run" in message
     assert "identityBindings" in message
