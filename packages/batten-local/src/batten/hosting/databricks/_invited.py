@@ -79,8 +79,8 @@ def invitations_plan(
         return InvitationsPlan(declaration, None)
     if tables:
         raise ValueError(
-            "invitations are refused with UMF tables until the shared database role "
-            "with a signed person is built (SD-034 5.9)"
+            "invitations are refused with UMF tables installed per person; "
+            "install them on the shared profile (SD-034 5.9)"
         )
     if stores is None or not {"audit", "identity"} <= set(stores.components):
         raise ValueError(

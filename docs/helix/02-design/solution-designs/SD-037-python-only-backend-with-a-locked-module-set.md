@@ -56,12 +56,13 @@ documents edited with it and the ones that still need an edit.
 | Subject | Ruling |
 | --- | --- |
 | Headless Chromium (`batten.chromium`, ADR-019) | Barred from hosts. No host starts a browser process. |
-| `mini-racer`, an embedded V8 engine | Barred from hosts. It is in `uv.lock` as a dependency of `umf-truss`, which the `truss` extra installs. Truss must drop it. Truss stays the graph provider (ADR-017). |
+| `mini-racer`, an embedded V8 engine | Barred from hosts. `umf-truss` 0.3.0 dropped it, so it is no longer in `uv.lock`. Truss stays the graph provider (ADR-017). |
 | Pinned executables (CONTRACT-040) | Not planned for hosts. No host builds a binding today, and none is to be built. |
 | Compiled extension modules | Allowed, as in rule 5. |
 
-Until a Truss release without `mini-racer` exists, a host installed with the `truss` extra
-does not meet rule 3. That gap is known and is recorded here.
+`umf-truss` 0.3.0 still runs `bun` to prepare its catalog, so a host installed with the
+`truss` extra still does not meet rule 3. That gap is known and is recorded here; the `truss`
+extra stays out of every host lock (ADR-023 rule 8).
 
 How an application gets a rendered page without a browser on the host is not decided
 here. An outside rendering service reached through egress is the option the reports name.
