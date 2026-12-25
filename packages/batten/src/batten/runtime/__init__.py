@@ -357,7 +357,7 @@ class Host:
         self, call: OperationCall, selection: Selection | None
     ) -> OperationOutcome:
         call = replace(
-            call, person=permanent_person(self.services.identity, call.actor)
+            call, person_id=permanent_person(self.services.identity, call.actor)
         )
         invocation = call.key or uuid.uuid4().hex
         if selection is not None and not valid_selection(selection):

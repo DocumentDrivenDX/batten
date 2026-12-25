@@ -195,7 +195,7 @@ class OperationCall:
     issued_at: str | None = None
     cursor: str | None = None
     presence: Mapping[str, object] | None = field(default=None, repr=False)
-    person: str | None = field(default=None, repr=False)
+    person_id: str | None = field(default=None, repr=False)
 
     def snapshot(self) -> OperationCall:
         return replace(self, inputs=snapshot_transport(self.inputs, SelectedKey))

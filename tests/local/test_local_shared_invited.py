@@ -140,9 +140,14 @@ async def test_an_invited_person_reads_and_writes_only_their_notes_on_their_firs
         dana_id = str(held["key"])
         assert dana_id.startswith(INVITED_PERSON)
         assert [str(j["person"]) for j in opened.hooks.joined] == [dana_id]
+        named = await dana.post("api/operations/whoami", json={"inputs": {}})
+        assert named.json()["result"]["id"] == dana_id, named.text
         added = await dana.post(
             "api/operations/add_note",
-            json={"inputs": note_inputs("d1", dana_id), "key": opened.key()},
+            json={
+                "inputs": note_inputs("d1", named.json()["result"]["id"]),
+                "key": opened.key(),
+            },
         )
         assert added.is_success, added.text
         listed = await dana.post("api/operations/list_notes", json={"inputs": {}})
@@ -158,6 +163,8 @@ async def test_an_invited_person_reads_and_writes_only_their_notes_on_their_firs
         assert await opened.notes("rowan") == ["r1"]
         assert (await opened.add("sasha", "s1")).status == "succeeded"
         assert await opened.notes("sasha") == ["s1"]
+        sasha = await opened.call("sasha", "whoami")
+        assert sasha.result["id"] == local.identities.ids["sasha"]
     kept = json.loads((local.settings.data / "deployment.json").read_text())
     assert set(kept["permanentIds"]) == {"rowan", "sasha", "worker"}
     assert dana_id not in kept["permanentIds"].values()
