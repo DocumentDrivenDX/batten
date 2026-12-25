@@ -27,7 +27,8 @@ ddx:
 # SD-035: A person added while the host runs, through UMF's shared person role
 
 **Status**: Slices 0 to 6 are built and merged on UMF 0.10.24, and slice 6 ran on the workspace on
-2026-12-23 with one person (5.2); slice 7 is not started. The text below section 5.1 was written before
+2026-12-23 with one person (5.2); slice 7 is not started. The Databricks sign-in changed on 2026-12-25
+(question 16): the host signs in as the App itself; the changes are built in slices of their own. The text below section 5.1 was written before
 the build and is kept as the design. The owner resumed one shared database role with a signed
 person on 2026-12-21, after pausing it on 2026-12-18, and accepted that the database then no longer
 separates people by role. This is option (b) of [SD-031](SD-031-people-added-after-a-table-install.md).
@@ -152,8 +153,9 @@ changed is refused, as today.
 
 On a shared installation SD-022's group path admits anybody in an admitting group, with no
 `people_added` row, and CONTRACT-001 rule 9 does not apply. The runtime login is checked at start as
-SD-033 3.1 checks it, and must also be unable to read the key. On Lakebase that login is a separate
-password login with no `REPLICATION`, not the App's own identity (5.2).
+SD-033 3.1 checks it, and must also be unable to read the key. On Lakebase that login is the App's own
+service principal, made with `databricks_create_role`, signing in with a credential the App mints; the App
+has no database resource (question 16).
 
 ### 3.8 The local host
 
@@ -184,6 +186,14 @@ transaction, as in 3.4.
   `allow`, `deny`, `via` and `related` rules, and a command takes the owner column as a parameter that the
   host fills with the signed subject. The approval example uses both, so it stays per-person, and the
   shared profile is tested with a model of its own.
+- **The login is the App.** On a shared installation the login is the App's principal, so replacing the App
+  changes the login. UMF 0.10.24 does not accept a changed `identityHostLogin` as an upgrade (its compiler
+  answers `TABLE_MIGRATION_UNSUPPORTED`, "Changing module, namespace or trusted role configuration requires
+  a separately qualified migration"), so until SD-040's signers (UMF `0.2`) replacing an App means installing
+  again. On a shared installation no database resource is attached to the App: a resource that makes the role
+  gives it `REPLICATION` (5.2, finding 1), and an attached one is not trusted. Whether installations with a
+  database role per person should also stop using the App's database resource is an open question for the
+  owner, and nothing here decides it; they sign in as they do today.
 
 ## 4. What UMF builds
 
@@ -254,6 +264,9 @@ secret. A reader of the key can sign as the batch identity as well as any person
 slice 2, and no host was running: the job played the host's part.
 
 ### 5.2 The run on the workspace (slice 6)
+
+Superseded for the Databricks host by question 16; the password login stays only for PostgreSQL that is
+not Lakebase (SD-038). What follows is the dated record of the 2026-12-23 run.
 
 **It ran on 2026-12-23** on the dev workspace, from main at the merge of the slice 5 work, with UMF
 0.10.24, one person and the fabricated notebook model of the native tests. A scratch Lakebase project
@@ -375,3 +388,8 @@ identity) and CONTRACT-035 (access rows by subject) change with the slice that b
     `REPLICATION` (5.2)?** Answered by the owner on 2026-12-23: a separate password login with no
     `REPLICATION`, the password only in an App secret, over `verify-full`. It ran in 5.2 and is the path for
     Apps on the shared profile. Rotating its password without an outage is open, with UMF.
+16. **"Should the Databricks host sign in to its database as the App itself, so that no database password is
+    stored?"** Answered by the owner on 2026-12-25: "Yes, switch now, before any lasting installation exists
+    (recommended)". Both are quoted from the owner's item of 2026-12-25. The host mints a credential as the
+    App's service principal. Question 15 stands as the 2026-12-23 answer; for the Databricks host it is
+    superseded by this one.
