@@ -335,9 +335,10 @@ its tool catalog to coding assistants over stdio in development and over HTTP on
 
 ## Not built
 
-- No host serves MCP: the local host has no command that signs a person in and starts
-  `serve_stdio`, and the Databricks host mounts no `McpHttp`. An application can wire either from
-  its own code today, for example by mounting `McpHttp` in its embedded host's app with the gate's
+- The local host serves MCP over stdio for a bundle: `batten run BUNDLE --mcp-catalog FILE`
+  signs in the fixture person, admits the bundle and starts `serve_stdio` (needs the `mcp` extra
+  of `novirhyza-batten-local`, which no host lock holds). The Databricks host mounts no
+  `McpHttp`. An application can wire it from its own code today, for example by mounting `McpHttp` in its embedded host's app with the gate's
   `request.state.actor` as `person`, `EmbeddedHost.invoke` as `invoke` and the App's own host name in
   `hosts`. Wiring it in the hosts is
   the next slice.
