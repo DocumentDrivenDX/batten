@@ -1,0 +1,231 @@
+from __future__ import annotations
+
+import json
+from dataclasses import asdict
+from datetime import UTC, datetime
+from pathlib import Path
+from types import SimpleNamespace
+from typing import cast
+
+import pytest
+from batten.hosting.databricks import _permissions_cli as cli
+from batten.hosting.databricks._deployment import Deployment
+from batten.permissions import Approver, Draft, Ledger, Policy
+from batten.permissions.sqlite import SqliteEventStore
+
+SHA = "c" * 64
+AT = datetime(2026, 12, 1, tzinfo=UTC)
+ME = ("--as", "user:ops@example.com")
+HOST = Draft("egress/host/api.example.com", {"methods": ["GET"]}, True, "external")
+MODEL = Draft("model/alias/answer", {"structured": True}, True, "data")
+SECRET = Draft("secrets/use/crm-api", {}, True, "credential")
+EXTRA = Draft("jobs/run-as/nightly", {}, True, "standing")
+OPERATOR = Approver("user:ops@example.com", frozenset({"operator"}))
+
+
+def ledger(path: Path) -> Ledger:
+    return Ledger(SqliteEventStore(path), Policy(), lambda: AT)
+
+
+async def submitted(path: Path, *drafts: Draft) -> Ledger:
+    found = ledger(path)
+    await found.submit(
+        "desk",
+        "r2",
+        SHA,
+        drafts,
+        requested_by="databricks-host",
+        authors=("user:author@example.com",),
+    )
+    await found.submit("other", "r1", SHA, [HOST], requested_by="databricks-host")
+    return found
+
+
+def expect(tmp_path: Path, *keys: str) -> Path:
+    path = tmp_path / "expected.json"
+    path.write_text(json.dumps({"requests": [{"key": k} for k in keys]}))
+    return path
+
+
+async def release(
+    found: Ledger, expected: Path, *extra: str, release: cli.Release = ("desk", "r2")
+) -> tuple[int, list[dict[str, object]]]:
+    argv = ["approve-release", "app.bab", "deployment", *ME, "--expect", str(expected)]
+    args = cli.parser().parse_args([*argv, *extra])
+    lines = await cli.apply(found, args, release)
+    return cli.exit_code(args.command, lines), lines
+
+
+def by_key(lines: list[dict[str, object]]) -> dict[object, tuple[object, ...]]:
+    return {
+        (d["application"], d["key"]): (d["status"], d.get("reason"))
+        for d in lines
+        if "request" in d
+    }
+
+
+async def statuses(found: Ledger, application: str = "desk") -> dict[str, str]:
+    return {i.request.key: i.status for i in await found.listing(application)}
+
+
+async def test_approves_exactly_the_expected_requests_of_the_release(
+    tmp_path: Path,
+) -> None:
+    found = await submitted(tmp_path / "p.db", HOST, MODEL)
+    keys = expect(tmp_path, HOST.key, MODEL.key)
+    code, lines = await release(found, keys, "--note", "release step")
+    assert code == 0
+    assert by_key(lines) == {
+        ("desk", HOST.key): ("approved", None),
+        ("desk", MODEL.key): ("approved", None),
+        ("other", HOST.key): ("left", "other_release"),
+    }
+    assert lines[-1] == {
+        "summary": True,
+        "application": "desk",
+        "revision": "r2",
+        "found": 2,
+        "dry_run": False,
+        "approved": 2,
+        "would_approve": 0,
+        "left": 0,
+        "failed": 0,
+        "complete": True,
+    }
+    assert await statuses(found) == {HOST.key: "approved", MODEL.key: "approved"}
+    assert await statuses(found, "other") == {HOST.key: "pending"}
+
+
+async def test_another_revision_of_the_same_application_is_left(
+    tmp_path: Path,
+) -> None:
+    found = await submitted(tmp_path / "p.db", HOST)
+    code, lines = await release(
+        found, expect(tmp_path, HOST.key), release=("desk", "r1")
+    )
+    assert code == 1
+    assert lines[-1]["found"] == 0
+    assert await statuses(found) == {HOST.key: "pending"}
+
+
+async def test_an_unexpected_request_is_named_left_and_fails_the_run(
+    tmp_path: Path,
+) -> None:
+    found = await submitted(tmp_path / "p.db", HOST, EXTRA)
+    code, lines = await release(found, expect(tmp_path, HOST.key, "notify/channel/x"))
+    assert code == 1
+    assert by_key(lines)[("desk", EXTRA.key)] == ("left", "not_expected")
+    assert {"key": "notify/channel/x", "status": "not_requested"} in lines
+    assert await statuses(found) == {HOST.key: "approved", EXTRA.key: "pending"}
+
+
+async def test_a_credential_is_left_for_a_second_approver_and_named(
+    tmp_path: Path,
+) -> None:
+    found = await submitted(tmp_path / "p.db", HOST, SECRET)
+    keys = expect(tmp_path, HOST.key, SECRET.key)
+    code, lines = await release(found, keys)
+    assert code == 1
+    assert by_key(lines)[("desk", SECRET.key)] == ("left", "needs_second_approver")
+    again, lines = await release(found, keys)
+    assert again == 1
+    assert by_key(lines)[("desk", SECRET.key)] == ("left", "needs_second_approver")
+    code, lines = await release(found, keys, "--as", "user:second@example.com")
+    assert code == 0
+    assert by_key(lines)[("desk", SECRET.key)] == ("approved", None)
+
+
+async def test_a_failed_approval_stops_the_run_and_says_what_was_approved(
+    tmp_path: Path,
+) -> None:
+    found = await submitted(tmp_path / "p.db", HOST, MODEL, EXTRA)
+    await found.add_envelope("no-model", MODEL.key, "deny", OPERATOR)
+    code, lines = await release(found, expect(tmp_path, HOST.key, MODEL.key, EXTRA.key))
+    assert code == 1
+    assert [(d["key"], d["status"], d.get("reason")) for d in lines[:3]] == [
+        (HOST.key, "approved", None),
+        (MODEL.key, "failed", "permission_denied"),
+        (EXTRA.key, "left", "not_attempted"),
+    ]
+    assert (lines[-1]["approved"], lines[-1]["failed"], lines[-1]["left"]) == (1, 1, 1)
+    assert await statuses(found) == {
+        HOST.key: "approved",
+        MODEL.key: "pending",
+        EXTRA.key: "pending",
+    }
+
+
+async def test_an_author_of_the_release_approves_nothing(tmp_path: Path) -> None:
+    found = await submitted(tmp_path / "p.db", HOST, MODEL)
+    keys = expect(tmp_path, HOST.key, MODEL.key)
+    code, lines = await release(found, keys, "--as", "user:author@example.com")
+    assert code == 1
+    assert by_key(lines)[("desk", HOST.key)] == ("failed", "approval_self")
+    assert await statuses(found) == {HOST.key: "pending", MODEL.key: "pending"}
+
+
+async def test_nothing_of_the_release_found_fails(tmp_path: Path) -> None:
+    found = ledger(tmp_path / "p.db")
+    code, lines = await release(found, expect(tmp_path, HOST.key))
+    assert code == 1
+    assert lines[-1]["found"] == 0 and lines[-1]["complete"] is False
+
+
+async def test_a_dry_run_approves_nothing(tmp_path: Path) -> None:
+    found = await submitted(tmp_path / "p.db", HOST, EXTRA)
+    code, lines = await release(found, expect(tmp_path, HOST.key), "--dry-run")
+    assert code == 1
+    assert by_key(lines)[("desk", HOST.key)] == ("would_approve", None)
+    assert by_key(lines)[("desk", EXTRA.key)] == ("left", "not_expected")
+    assert await statuses(found) == {HOST.key: "pending", EXTRA.key: "pending"}
+    events = await found.events()
+    assert {e.kind for e in events} == {"requested"}
+
+
+async def test_the_ledger_records_equal_approving_one_by_one(tmp_path: Path) -> None:
+    keys = expect(tmp_path, HOST.key, MODEL.key, SECRET.key)
+    at_once = await submitted(tmp_path / "a.db", HOST, MODEL, SECRET)
+    await release(at_once, keys, "--note", "release step")
+    one_by_one = await submitted(tmp_path / "b.db", HOST, MODEL, SECRET)
+    for item in await one_by_one.listing("desk"):
+        args = cli.parser().parse_args([
+            "approve",
+            item.request.id,
+            *ME,
+            "--note",
+            "release step",
+        ])
+        await cli.apply(one_by_one, args)
+    assert [asdict(e) for e in await at_once.events(0, 100)] == [
+        asdict(e) for e in await one_by_one.events(0, 100)
+    ]
+
+
+def test_the_command_takes_the_release_from_the_admitted_deployment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[object] = []
+
+    async def run(args: object, dsn: str, keys: object, release: object) -> int:
+        seen.append(release)
+        return 0
+
+    monkeypatch.setattr(cli, "run", run)
+    monkeypatch.setenv("BATTEN_DATABASE_URL", "postgresql://h/d?sslmode=verify-full")
+    monkeypatch.setenv("BATTEN_LEDGER_KEY", "a" * 64)
+    monkeypatch.setattr(cli, "ledger_key", lambda raw: b"k" * 32)
+    artifact = SimpleNamespace(id="desk", digest="r2")
+
+    def admit(bundle: Path, deployment: Path) -> Deployment:
+        assert (bundle, deployment) == (Path("app.bab"), Path("deployment"))
+        return cast(Deployment, SimpleNamespace(artifact=artifact))
+
+    argv = ["approve-release", "app.bab", "deployment", *ME, "--expect", "e.json"]
+    assert cli.permissions_command(argv, admit) == 0
+    assert seen == [("desk", "r2")]
+
+    def refused(bundle: Path, deployment: Path) -> Deployment:
+        raise ValueError("deployment documents differ")
+
+    assert cli.permissions_command(argv, refused) == 2
+    assert seen == [("desk", "r2")]

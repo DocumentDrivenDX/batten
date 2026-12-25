@@ -144,6 +144,40 @@ that hold pending requests or live grants but are not in the list you give; `pru
 pending requests and revokes their grants, by explicit command only, because one ledger can serve
 several applications and hosts.
 
+### Approving the requests of one release
+
+`approve-release` approves the pending requests of one release whose keys you expect, each through
+the same decision `approve` makes, so every ledger rule and every ledger event is the same as
+approving them one by one:
+
+```sh
+python -P -m batten.hosting.databricks permissions approve-release BUNDLE DEPLOYMENT \
+  --as user:ana@example.com --expect permissions.json [--resource R] [--note TEXT] [--dry-run]
+```
+
+- **The release** is the application id and revision of the deployment documents, admitted as the
+  other operator commands admit them (`BATTEN_ENVIRONMENT_SHA256`, `BATTEN_POSTGRES_RESOURCE`, the
+  `databricks-operator` profile). The caller cannot name another application or revision.
+- **`--expect`** is the list of keys you agreed to, in the format `check --manifest` reads
+  (`{"requests": [{"key": ...}]}`, with `<resource>` filled from `--resource`). Keys are exact. Only a
+  pending request of this release whose key is listed is approved.
+- **One JSON line per pending request**, then a summary line: `approved`; `left` with the reason
+  `not_expected`, `needs_second_approver` (a credential, until a second person runs it),
+  `not_attempted` (after a failure) or `other_release` (another application or revision, never
+  touched); `failed` with the refusal's code. An expected key the release did not request is a
+  `not_requested` line.
+- **It stops at the first failed approval.** What was approved before it stays approved and is in
+  the output; the rest are `not_attempted`.
+- **Exit status** is 0 only when the release has requests and none of them is left pending or
+  failed. Nothing found, a request left or a failure exits 1; a refused command (bad arguments,
+  documents that do not admit) exits 2.
+- **`--dry-run`** prints `would_approve` where the run would approve and decides nothing. It does
+  not apply the ledger's rules, so a credential shows as `would_approve` and an author is not
+  refused until the real run.
+
+`--as` is taken as given, as for `approve`: nothing ties it to whoever runs the command, and the
+ledger refuses it only when it is the requester or one of the release's `authors`.
+
 `list --unenforced` prints only approved grants that narrow a field no check enforces, such as
 `timeout_ms` on an egress host recorded by an earlier version; each row names the fields in
 `unenforced`, as `GET /api/grants` does. Calls are not held to the narrowed value. Nothing changes these grants automatically: revoke one that should not stand, and

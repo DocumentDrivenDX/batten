@@ -286,7 +286,7 @@ def main() -> None:
     commands = {
         "job": job_command,
         "job-definitions": definitions_command,
-        "permissions": permissions_command,
+        "permissions": lambda argv: permissions_command(argv, admit_operator),
         "stores-migrate": stores_migrate_command,
         **data_commands(admit, admit_operator),
         "platform": lambda argv: platform_command(argv, admit_operator),
