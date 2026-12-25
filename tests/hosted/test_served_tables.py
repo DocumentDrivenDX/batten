@@ -12,6 +12,7 @@ from uuid import NAMESPACE_URL, uuid5
 import httpx2 as httpx
 import psycopg
 import pytest
+from asgi_lifespan import lifespan_of
 from batten.contracts import OperationCall, OperationOutcome
 from batten.hosting.databricks import _deployment
 from batten.hosting.databricks.__main__ import create_app
@@ -33,7 +34,7 @@ from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Mount, Route
-from starlette.types import ASGIApp, Message
+from starlette.types import ASGIApp
 from table_deployment import (
     ANA,
     AUTHORIZATION,
@@ -147,30 +148,6 @@ def embedding(host: EmbeddedHost) -> ASGIApp:
     )
     app.add_middleware(host.gate)
     return host.front(app)
-
-
-@asynccontextmanager
-async def lifespan_of(app: ASGIApp) -> AsyncGenerator[None]:
-    inbox: asyncio.Queue[Message] = asyncio.Queue()
-    outbox: asyncio.Queue[Message] = asyncio.Queue()
-
-    async def serve() -> None:
-        await app(
-            {"type": "lifespan", "asgi": {"version": "3.0"}, "state": {}},
-            inbox.get,
-            outbox.put,
-        )
-
-    task = asyncio.create_task(serve())
-    await inbox.put({"type": "lifespan.startup"})
-    if (await outbox.get())["type"] != "lifespan.startup.complete":
-        await task
-    try:
-        yield
-    finally:
-        await inbox.put({"type": "lifespan.shutdown"})
-        await outbox.get()
-        await task
 
 
 @asynccontextmanager
