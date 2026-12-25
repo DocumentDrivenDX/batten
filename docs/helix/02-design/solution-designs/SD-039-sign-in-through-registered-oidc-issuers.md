@@ -158,10 +158,11 @@ The approved environment gains `access.signIn`:
 - `email` is `"claim"`, the default (the address is verified only when the token says `email_verified: true`),
   `"issuer"` (the operator attests that the issuer verifies every address it issues, so a token without the claim is
   taken as verified) or `"never"` (the issuer's email is never read, and nobody from it can redeem an invitation
-  with an address). `"issuer"` is off unless the operator sets it for that one issuer. **It is not built until the
-  claims run (section 6, run A) shows it is needed**: if the first deployment's issuer sends `email_verified`, only
-  `"claim"` and `"never"` are built. If it does not, setting `"issuer"` for it is the owner's decision then, not the
-  operator's alone, and building it is half a day.
+  with an address). `"issuer"` is off unless the operator sets it for that one issuer. **It is planned as needed for
+  the first deployment**: in a test tenant of the kind it will use, the ID token of a person who signed up with an
+  emailed code carried `iss`, `sub`, `oid` and `email`, and `email_verified` was not recorded. The claims run
+  (section 6, run A) confirms it, and tries a personal Microsoft account too. If it confirms, setting `"issuer"`
+  for that issuer is the owner's decision then, not the operator's alone.
 - `roles` are the roles a subject of this issuer may hold (3.7).
 - `idleHours` and `maxDays` bound a session (3.4). They are operator settings, 12 hours idle and 7 days in all by
   default, and may not be set over 24 hours idle or 30 days in all. A person deleted only at the identity provider
@@ -393,14 +394,24 @@ SD-034's invitation, link and door are unchanged; this is its slice 5b, "the inv
    open question, whether the fragment survives a first sign-in, falls away here**: batten owns the redirect. If the
    person finishes in another tab, the page asks them to open the link again, as SD-034 2.3 already does.
 3. The page posts to the join route, which runs SD-034 5.2 with `Person(subject, user_id, email)` from `SignedIn`.
-   The issuer's verified email must equal the invitation's address. The admission is then held by the pair, and
-   **never matched by email again**: a later sign-in finds it by `user_id`.
+   For an invitation with an address, the issuer's verified email must equal it. The admission is then held by the
+   pair, and **never matched by email again**: a later sign-in finds it by `user_id`.
+
+**Who invites, and shared links.** Invitations are created by operations on either host (a staff person on the App
+invites a client's main contact; the main contact invites colleagues from this host, singly or by a shared link),
+and all are redeemed here. A **shared link** carries no address, so there is nothing for the email to equal. What
+the host requires instead is what the owner decided for SD-034's question 4 and SD-034 5.11 records: nobody is
+admitted without a verified email. So for a shared link the email is checked against the issuer's verification
+only (3.2, 3.6): a sign-in with no verified email cannot redeem it, `email_unverified`. The verified email is stored
+with every admission, shared or not (a new `email` column of `invitation_admissions`, slice 5a), so the
+known-address check below covers people who joined by a shared link too. SD-035 does not decide this; it holds only
+that the signed subject is never an address.
 
 A person signed in with no admission passes no gate: every call is the uniform `403` with `not_invited` in the
 audit, the same refusal as anybody else.
 
-**A known address under a new pair.** At joining, when the invitation's address was already redeemed by a person
-holding another pair, the join is refused, `merge_refused`, and nothing is written (section 9 recommends this). The
+**A known address under a new pair.** At joining, when the verified email is already held by a person admitted
+under another pair, the join is refused, `merge_refused`, and nothing is written (section 9 recommends this). The
 operator can then run the audited command `person-link <permanent id> <issuer id> <subject>`, which binds the new
 pair to the existing permanent id and writes `identity:linked` with both pairs; the next join, or the next call,
 finds the person by the new pair. A link is never removed by the host's login.
@@ -410,7 +421,7 @@ finds the person by the new pair. A link is never removed by the host's login.
 | SD-034 question | Here |
 | --- | --- |
 | 5. A known verified email arriving with a new user id | **Still applies**, and is likelier: a person who deletes and recreates their account at the issuer, or arrives from a second issuer, has a new pair. Asked once, in section 9; the answer settles both records |
-| 6. A one-time confirmation link for shared links | **Falls away.** Every person who redeems an invitation, shared or not, has an email the issuer verified (3.6), or they cannot redeem. Batten sends no confirmation link |
+| 6. A one-time confirmation link for shared links | **Falls away.** Every person who redeems an invitation, shared or not, has an email the issuer verified, or they cannot redeem. Batten sends no confirmation link. Where the issuer gives no `email_verified` claim, turning on `"issuer"` for it (the owner's decision, 3.2) is the same trust for shared links as for addressed ones |
 | A cap on open invitations per resource | **Still applies**, unchanged by sign-in. It belongs to SD-034's slice 4 ceilings; recommended there as an operator ceiling `maxOpen` per scope beside `maxUses` |
 | Roles that need extra fields at joining | **Still applies**, unchanged by sign-in. The join page that asks for them is not built (ROADMAP); it is the same page on every host |
 | 7. Trusting a platform-forwarded email | **Falls away** on this host. It is replaced by the per-issuer `email` setting (3.2) |
@@ -474,7 +485,8 @@ Every refusal is a test:
 | A `POST` with no `Origin`, or another origin | `origin` |
 | `return=//elsewhere`, `return=https://elsewhere`, `return=/\elsewhere`; `return=/a/b` | Redirect to `/`; to `/a/b` |
 | An invitation to a role the issuer may not hold | `issuer_role` |
-| A verified email unlike the invitation's; `email_verified` false with `email: "claim"` | `email_mismatch` |
+| A verified email unlike the invitation's | `email_mismatch` |
+| `email_verified` false or absent with `email: "claim"`, for an addressed invitation and for a shared link; the same with `email: "issuer"` | `email_unverified`; admitted |
 
 A browser test on the local cluster (nightly, as `bun run test:native`) runs the whole flow in Chromium against the
 test issuer run as a local process with a sign-in page: sign-in, a call, joining by invitation across the sign-in,
@@ -487,8 +499,9 @@ new external-customer tenant (or a test tenant that already exists) and any stan
 against it with PKCE. It reads the discovery document and one ID token for a person who signed up with the emailed
 passcode, and records:
 
-1. **Which email claims the issuer sends**: whether `email` is present with the `email` scope, and whether
-   `email_verified` is. Whether the `"issuer"` email setting is built at all turns on it (3.2).
+1. **Which email claims the issuer sends**, for a person who signs up with an emailed code and for a personal
+   Microsoft account: whether `email` is present with the `email` scope, and whether `email_verified` is. A test
+   tenant already showed `email` without `email_verified` for the first kind (3.2).
 2. The discovery document's `issuer` equals the token's `iss`, byte for byte, and every endpoint is `https`.
 3. Whether discovery advertises `authorization_response_iss_parameter_supported`.
 4. **Which claim stays the same for one person across two client registrations**: register two clients and sign
@@ -520,19 +533,20 @@ Working days for one engineer, including tests and review rounds. None starts be
 | 1 | The seam and the two existing sources behind it | SD-038's first slice, counted there | — |
 | 2 | The verifier, the key cache and discovery, readiness, the three calls (TLS default, no redirects, `https` only), and the test issuer, with every token refusal of section 5, algorithm confusion first; its own security review | — | 3 |
 | 3 | `sign_in_attempts`, `sign_in_sessions` and `sign_in_issuers`: the stores migration, the grants, the store port, an in-memory store, the PostgreSQL store, the set-once rule, the sweep, and a conformance suite | — | 2 |
-| 4 | `OidcSignIn`: the routes with a callback per issuer, PKCE, `state` and `nonce`, the return path rule, the cookies, a new sign-in ending the old row, the code exchange with the secret from CONTRACT-028, `access.signIn` and its start checks (roster refused, `clientId` against the record, and `sign-in-client`), `ready`, forged headers ignored; contract text in CONTRACT-001 and CONTRACT-004, and the operator guide's page on registering an issuer, with the warning of 3.6 | 1, 2, 3, SD-038's host | 5.5 |
+| 4 | `OidcSignIn`: the routes with a callback per issuer, PKCE, `state` and `nonce`, the return path rule, the cookies, a new sign-in ending the old row, the code exchange with the secret from CONTRACT-028, `access.signIn` and its start checks (roster refused, `clientId` against the record, and `sign-in-client`), the per-issuer `email` setting with `"issuer"`, `ready`, forged headers ignored; contract text in CONTRACT-001 and CONTRACT-004, and the operator guide's page on registering an issuer, with the warning of 3.6 | 1, 2, 3, SD-038's host | 6 |
 | 5 | Issuer per role, and the invited door over this sign-in (SD-034 slice 5b): `Person` from `SignedIn`, `issuer_role`, the join page across the sign-in | 4 | 3 |
-| 5a | The `merge_refused` check at joining and the `person-link` command, as section 9 recommends | 5, the owner's answer | 1.5 |
+| 5a | The verified email stored with every admission, `email_unverified` for a shared link, the `merge_refused` check at joining and the `person-link` command, as section 9 recommends | 5, the owner's answer | 1.5 |
 | 6 | Streams and agent turns end at sign-out and expiry; the session read folded with SD-040's generation read; `person-end` and the offboarding runbook; the tests of 3.8 | 4, SD-040 slice 3 | 2.5 |
 | 7 | The browser test on the local cluster with the test issuer as a process | 4, 5 | 2 |
 | 8 | Run B of section 6, then this record and the guide updated with its findings | 5, SD-038 deployed, the tenant of run A | 1 |
 
 | Total | Days | With 20 percent |
 | --- | --- | --- |
-| Slices 0, A and 2 to 8 | 22 | 26 |
+| Slices 0, A and 2 to 8 | 22.5 | 27 |
 | Of which the invited door (slices 5 and 5a), which is G1 on this issuer | 4.5 | 5.5 |
 
-The `"issuer"` email setting is not counted: it is built (half a day) only if run A shows it is needed.
+The `"issuer"` email setting is counted in slice 4 (half a day), since the first deployment's issuer is expected
+to need it.
 
 Slices A, 2 and 3 need no answer from the owner and no host, and can run beside SD-038. Slice 4 and everything after
 it builds on SD-038's refactor of the gate (slice 1 here) and its host.
@@ -588,8 +602,8 @@ invitation to the new account admits them as a new person. Batten never joins tw
 - The session bounds are operator settings with defaults of 12 hours idle and 7 days in all. Where people are
   removed at the identity provider and not in batten, the operator sets the maximum to 1 day, and the runbook ends
   the person in batten first (3.2, 3.8).
-- Trusting an issuer's email without the `email_verified` claim is an operator setting per issuer, off by default,
-  not built unless run A shows it is needed; turning it on for the first deployment's issuer is then the owner's
-  decision (3.2).
+- Trusting an issuer's email without the `email_verified` claim is an operator setting per issuer, off by default.
+  It is expected to be needed for the first deployment; turning it on for that issuer is the owner's decision once
+  run A confirms the claim is missing (3.2).
 - No JOSE library: the verifier is batten's own, over `cryptography` (section 4).
 - No roster on the standalone host in the first release (3.1).
