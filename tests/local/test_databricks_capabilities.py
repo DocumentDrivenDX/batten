@@ -445,3 +445,35 @@ async def test_a_job_takes_the_environments_authors_for_its_own_bindings(
             authors=AUTHORS,
         )
     assert seen[0] is not None and seen[0].authors == AUTHORS
+
+
+def test_the_same_authors_in_another_order_or_with_space_are_equal(
+    tmp_path: Path,
+) -> None:
+    deployment = deploy(tmp_path)
+    given, _ = bindings(Api())
+    both = replace(given, authors=("b", "a", "a"))
+    assert effective_bindings(deployment, both, (" a", "b ")) is both
+
+
+def test_a_difference_in_letter_case_is_refused_and_both_lists_are_shown(
+    tmp_path: Path,
+) -> None:
+    deployment = deploy(tmp_path)
+    given, _ = bindings(Api())
+    with pytest.raises(ValueError, match=r"\(Dana\).*\(dana\)"):
+        effective_bindings(deployment, replace(given, authors=("dana",)), ("Dana",))
+
+
+async def test_a_revision_recorded_without_authors_warns_at_start(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    deployment = deploy(tmp_path)
+    store = DurableStore()
+    given, _ = bindings(Api(), store)
+    await authors_on_the_request(deployment, given, ())
+    assert "do not apply" not in caplog.text
+    await authors_on_the_request(deployment, given, AUTHORS)
+    assert caplog.text.count("do not apply to this revision") == 1
+    assert "new release revision" in caplog.text
+    assert AUTHORS[0] not in caplog.text

@@ -51,11 +51,13 @@ and `egress/public/<connection>` (external), `secrets/send/<purpose>@<host>`, `e
   On the Databricks host the authors come from `BATTEN_MANIFEST_AUTHORS` (comma-separated
   identities), also for an application that passes its own `DatabricksBindings`, on the App and on
   a job. Set `DatabricksBindings.authors` instead if you prefer; when both are set they must be
-  equal, or the host refuses to start. An empty list is allowed. The list is fixed when a
+  equal, or the host refuses to start; they are compared as sets after stripping surrounding
+  space from each entry, so order and duplicates do not count and letter case does. An empty list
+  is allowed. The list is fixed when a
   revision's requests are first submitted, so a deployment that submitted with an empty list must
   publish a new release revision to record authors; setting the variable later changes nothing for
-  the revision already submitted. A later release is expected to take authors from the approved
-  documents instead.
+  the revision already submitted, and the host logs a warning at start when the configured authors
+  are not the ones recorded for its revision.
 - **Roles.** `operator` decides most; `owner:<key prefix>` decides data it owns; `credential`
   needs two distinct approvers (`operator` and `secret-owner`).
 - **Exact and narrowing.** A decision covers the request's exact parameters and artifact digest.

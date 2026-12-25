@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Callable, Container, Mapping
+import logging
+from collections.abc import Callable, Container, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 
 from batten.asgi import Transfers
@@ -65,6 +66,7 @@ from ._stage import batch_tables
 from ._stores_binding import check_stores, check_transfers
 
 REQUESTED_BY = "databricks-host"
+_LOG = logging.getLogger("batten.hosting.databricks")
 
 
 class NoCredentials:
@@ -108,6 +110,10 @@ class DatabricksBindings:
     execution: Callable[[TablePort, Mapping[str, str]], Execution] | None = None
 
 
+def identities(authors: Iterable[str]) -> frozenset[str]:
+    return frozenset(item.strip() for item in authors)
+
+
 def effective_bindings(
     deployment: Deployment,
     bindings: DatabricksBindings | None,
@@ -122,11 +128,14 @@ def effective_bindings(
         and "permissions" in plan.components
     ):
         return DatabricksBindings(authors=authors)
-    if bindings is None or not authors or authors == bindings.authors:
+    if bindings is None or not authors:
         return bindings
     if bindings.authors:
+        if identities(authors) == identities(bindings.authors):
+            return bindings
         raise ValueError(
-            "BATTEN_MANIFEST_AUTHORS differs from the authors in the bindings;"
+            f"BATTEN_MANIFEST_AUTHORS ({', '.join(authors)}) differs from the"
+            f" authors in the bindings ({', '.join(bindings.authors)});"
             " set the authors in one place"
         )
     built = replace(bindings, authors=authors)
@@ -269,6 +278,18 @@ async def compose_capabilities(
         requested_by=REQUESTED_BY,
         authors=bindings.authors,
     )
+    configured = identities(bindings.authors)
+    for listed in await ledger.listing(application):
+        recorded = identities(listed.request.authors) - {REQUESTED_BY}
+        if listed.request.revision == revision and recorded != configured:
+            _LOG.warning(
+                "the %d configured authors do not apply to this revision, whose"
+                " requests were recorded with %d; a new release revision is"
+                " needed for them to take effect",
+                len(configured),
+                len(recorded),
+            )
+            break
     grants = await ledger.grants(application, revision)
     return compose(
         gate,
