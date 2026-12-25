@@ -161,17 +161,16 @@ python -P -m batten.hosting.databricks permissions approve-release BUNDLE DEPLOY
 - **`--expect`** is the list of keys you agreed to, in the format `check --manifest` reads
   (`{"requests": [{"key": ...}]}`, with `<resource>` filled from `--resource`). Keys are exact. Only a
   pending request of this release whose key is listed is approved.
-- **One JSON line per pending request of this release**, printed as it is decided:
-  - `approved`;
-  - `left`, with the reason `not_expected`, `needs_second_approver` or `not_attempted` (after a
-    failure). `needs_second_approver` means a credential whose ledger already holds an approval by
-    this `--as`, or one that needs another one: a second, different `--as` value must run it;
-  - `failed`, with the refusal's code.
-
-  An expected key whose request is denied, revoked, expired or withdrawn has a line with that status
-  and the reason `ended`. An expected key the release did not request has a `not_requested` line.
-  A summary line comes last. It counts the expected requests that were already approved and the
-  pending requests of other applications and revisions (`other_pending`). Those requests are not
+- **One JSON line per pending request of this release**, printed as it is decided: `approved`;
+  `left`, with the reason `not_expected`, `needs_second_approver` or `not_attempted` (after a
+  failure); or `failed`, with the refusal's code.
+- **`needs_second_approver`** means a credential whose ledger already holds an approval by this
+  `--as`, or one that needs another one: a second, different `--as` value must run it.
+- **Expected keys not pending.** An expected key whose request is denied, revoked, expired or
+  withdrawn has a line with that status and the reason `ended`. An expected key the release did not
+  request has a `not_requested` line.
+- **The summary line** comes last. It counts the expected requests that were already approved and
+  the pending requests of other applications and revisions (`other_pending`). Those requests are not
   listed and never touched.
 - **It stops at the first failed approval.** What was approved before it stays approved and has
   already been printed; the rest are `not_attempted`. An error inside the run, such as a ledger
