@@ -548,6 +548,9 @@ app. The effective roles (roster plus group-granted) reach the hosted worker's i
 input, its receipts and `/session`, so a `policy` authorization sees them; a receipt
 records the roles held at the call, so a retry after a group change is a different identity.
 
+On the Databricks hosts `/session` answers `actor` with `id`, `name`, `email` and `roles`, and
+`attributes` when `groupNames` is set; nothing else is sent. A person's `key` is not sent.
+
 ### Let the worker see a person's groups
 
 A prepared worker's rules read `user.groups`. Set `groupNames` in the operator's identity map
