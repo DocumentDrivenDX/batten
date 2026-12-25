@@ -1,13 +1,15 @@
 {
-  "module": "notes",
-  "schema": "notes_app",
-  "ownerRole": "notes_owner",
-  "personRole": "notes_person",
-  "batchRole": "notes_batch",
+  "module": "notebook",
+  "schema": "notebook_app",
+  "ownerRole": "notebook_owner",
+  "personRole": "notebook_person",
+  "batchRole": "notebook_batch",
   "groupRoles": {},
   "identityProfile": "umf.signed-identity/0.1",
-  "identityHostLogin": "notes_host",
-  "identityKeyReaders": ["databricks_superuser"],
+  "identityHostLogin": "notebook_host",
+  "identityKeyReaders": [
+    "databricks_superuser"
+  ],
   "toleratedFunctions": [
     "public.grant_all_on_new_sequences()",
     "public.grant_select_on_new_objects()",

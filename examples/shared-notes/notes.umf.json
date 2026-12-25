@@ -9,7 +9,7 @@
   },
   "modules": [
     {
-      "id": "notes",
+      "id": "notebook",
       "namespace": "batten.examples.notes",
       "elements": [
         {
@@ -45,15 +45,15 @@
           "kind": "record",
           "members": [
             {
-              "module": "notes",
+              "module": "notebook",
               "element": "note_id"
             },
             {
-              "module": "notes",
+              "module": "notebook",
               "element": "note_owner"
             },
             {
-              "module": "notes",
+              "module": "notebook",
               "element": "note_body"
             }
           ],
@@ -64,7 +64,7 @@
               "primary": true,
               "fields": [
                 {
-                  "module": "notes",
+                  "module": "notebook",
                   "element": "note_id"
                 }
               ]
@@ -81,14 +81,14 @@
             {
               "id": "note",
               "record": {
-                "module": "notes",
+                "module": "notebook",
                 "element": "Note"
               },
               "name": "note",
               "columns": [
                 {
                   "field": {
-                    "module": "notes",
+                    "module": "notebook",
                     "element": "note_id"
                   },
                   "name": "note_id",
@@ -98,7 +98,7 @@
                 },
                 {
                   "field": {
-                    "module": "notes",
+                    "module": "notebook",
                     "element": "note_owner"
                   },
                   "name": "note_owner",
@@ -108,7 +108,7 @@
                 },
                 {
                   "field": {
-                    "module": "notes",
+                    "module": "notebook",
                     "element": "note_body"
                   },
                   "name": "note_body",
@@ -126,28 +126,28 @@
                   "select": {
                     "kind": "owner",
                     "field": {
-                      "module": "notes",
+                      "module": "notebook",
                       "element": "note_owner"
                     }
                   },
                   "insert": {
                     "kind": "owner",
                     "field": {
-                      "module": "notes",
+                      "module": "notebook",
                       "element": "note_owner"
                     }
                   },
                   "update": {
                     "kind": "owner",
                     "field": {
-                      "module": "notes",
+                      "module": "notebook",
                       "element": "note_owner"
                     }
                   },
                   "delete": {
                     "kind": "owner",
                     "field": {
-                      "module": "notes",
+                      "module": "notebook",
                       "element": "note_owner"
                     }
                   }
@@ -182,15 +182,15 @@
                 "table": "note",
                 "fields": [
                   {
-                    "module": "notes",
+                    "module": "notebook",
                     "element": "note_id"
                   },
                   {
-                    "module": "notes",
+                    "module": "notebook",
                     "element": "note_owner"
                   },
                   {
-                    "module": "notes",
+                    "module": "notebook",
                     "element": "note_body"
                   }
                 ],
@@ -200,7 +200,7 @@
                 "orderBy": [
                   {
                     "field": {
-                      "module": "notes",
+                      "module": "notebook",
                       "element": "note_id"
                     },
                     "direction": "asc"
@@ -218,21 +218,21 @@
                 {
                   "id": "note_id",
                   "field": {
-                    "module": "notes",
+                    "module": "notebook",
                     "element": "note_id"
                   }
                 },
                 {
                   "id": "note_owner",
                   "field": {
-                    "module": "notes",
+                    "module": "notebook",
                     "element": "note_owner"
                   }
                 },
                 {
                   "id": "note_body",
                   "field": {
-                    "module": "notes",
+                    "module": "notebook",
                     "element": "note_body"
                   }
                 }
@@ -245,7 +245,7 @@
                 "values": [
                   {
                     "field": {
-                      "module": "notes",
+                      "module": "notebook",
                       "element": "note_id"
                     },
                     "value": {
@@ -255,7 +255,7 @@
                   },
                   {
                     "field": {
-                      "module": "notes",
+                      "module": "notebook",
                       "element": "note_owner"
                     },
                     "value": {
@@ -265,7 +265,7 @@
                   },
                   {
                     "field": {
-                      "module": "notes",
+                      "module": "notebook",
                       "element": "note_body"
                     },
                     "value": {
@@ -276,15 +276,15 @@
                 ],
                 "returning": [
                   {
-                    "module": "notes",
+                    "module": "notebook",
                     "element": "note_id"
                   },
                   {
-                    "module": "notes",
+                    "module": "notebook",
                     "element": "note_owner"
                   },
                   {
-                    "module": "notes",
+                    "module": "notebook",
                     "element": "note_body"
                   }
                 ],
