@@ -285,9 +285,9 @@ async def compose_capabilities(
         requested_by=REQUESTED_BY,
         authors=normalised(bindings.authors),
     )
-    configured = identities(bindings.authors)
+    configured = set(normalised(bindings.authors))
     for listed in await ledger.listing(application):
-        recorded = identities(listed.request.authors) - {REQUESTED_BY}
+        recorded = set(listed.request.authors) - {REQUESTED_BY}
         if listed.request.revision == revision and recorded != configured:
             _LOG.warning(
                 "the %d configured authors do not apply to this revision, whose"

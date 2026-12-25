@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+import hashlib
 from dataclasses import replace
 from pathlib import Path
 from typing import NoReturn
 
 import pytest
+from batten.capabilities import permission_drafts
 from batten.hosting.databricks import _job_command
+from batten.hosting.databricks._browser import bound_hosts
 from batten.hosting.databricks._capabilities import (
+    REQUESTED_BY,
     DatabricksBindings,
     NoCredentials,
     effective_bindings,
@@ -220,3 +224,24 @@ async def test_an_entry_that_is_empty_after_stripping_is_not_an_author(
     only_blank = replace(given, authors=(" ",))
     chosen = effective_bindings(deployment, only_blank, AUTHORS)
     assert chosen is not None and chosen.authors == AUTHORS
+
+
+async def test_a_revision_recorded_with_a_spaced_author_warns_once(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    deployment = deploy(tmp_path)
+    given, _ = bindings(Api(), DurableStore())
+    stored = replace(given, authors=(f" {AUTHORS[0]} ",))
+    chosen = effective_bindings(deployment, stored, ())
+    assert chosen is not None and chosen.ledger is not None
+    ledger = Ledger(chosen.ledger, Policy())
+    await ledger.submit(
+        deployment.artifact.id,
+        deployment.artifact.digest,
+        hashlib.sha256(deployment.artifact.digest.encode()).hexdigest(),
+        permission_drafts(deployment.settings, bound_hosts(None)),
+        requested_by=REQUESTED_BY,
+        authors=stored.authors,
+    )
+    await authors_on_the_request(deployment, given, AUTHORS)
+    assert caplog.text.count("do not apply to this revision") == 1
