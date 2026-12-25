@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import secrets
+import sys
 import tempfile
 from collections.abc import AsyncIterator, Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -30,6 +31,20 @@ from pgsupport import (
 )
 from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict
+
+
+@pytest.fixture(autouse=True)
+def published_batten(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Preparation without wheels pins Batten's own from PyPI; tests use fabricated pins."""
+    module = sys.modules.get("app_install")
+    if module is not None:
+        monkeypatch.setattr(
+            module,
+            "published_wheels",
+            lambda names: [
+                f"{name}==0.1.0 --hash=sha256:{'0' * 64}" for name in sorted(names)
+            ],
+        )
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:

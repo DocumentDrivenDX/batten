@@ -20,7 +20,10 @@ ddx:
 
 # ADR-023: Each host profile runs one locked, design-time module set
 
-**Status**: Accepted
+**Status**: Accepted. Amended by [ADR-024](ADR-024-the-apps-host-admits-one-application-wheel.md):
+`novirhyza-batten-tether` is one of Batten's own distributions, an App may declare one wheel
+of its own, the installed environment is checked at host start, and the approved digests are
+listed there.
 
 ## Problem
 
@@ -119,9 +122,12 @@ packages, hashes and anything else installed were unchecked, and an App's
 
 ## Approved locks
 
+The digests approved by this record were superseded by ADR-024, which the committed locks
+name.
+
 | Profile | Lock digest |
 |---|---|
-| `databricks-apps` | `sha256:15cb4c52871da99208963efa1cd354cb326637b9be37310033d7ef7192ad65a5` |
+| `databricks-apps` | `sha256:6dde1d4c9927f81cc9d44aa0316cf98dc3176e19484e89072fcfc11edaa35e18` |
 | `local` | `sha256:c1c6a6b29166a218e0b68b92f3f8a0316a637689070286500a051a96b8f30854` |
 
 ## Consequences
