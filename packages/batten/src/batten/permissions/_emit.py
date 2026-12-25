@@ -15,9 +15,9 @@ class Emitter:
         self, kind: str, subject: str, actor: str, body: Mapping[str, object]
     ) -> None:
         self._seq += 1
-        fields = [self._head, self._seq, self._at, kind, subject, actor, body]
+        previous = self._head
+        fields = [previous, self._seq, self._at, kind, subject, actor, body]
         self._head = digest(fields)
-        previous = self.events[-1].hash if self.events else ""
         self.events.append(
             Event(self._seq, self._at, kind, subject, actor, body, previous, self._head)
         )

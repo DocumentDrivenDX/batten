@@ -31,6 +31,7 @@ class Listed:
     version: int
     grant: str | None = None
     valid_until: str | None = None
+    unenforced: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

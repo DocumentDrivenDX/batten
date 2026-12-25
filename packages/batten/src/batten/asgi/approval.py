@@ -76,7 +76,7 @@ async def _json_body(request: Request) -> dict[str, object]:
         raw.extend(chunk)
     try:
         value = json.loads(raw.decode())
-    except ValueError:
+    except (ValueError, RecursionError):
         raise PermissionsError("invalid_request", "json") from None
     if not isinstance(value, dict):
         raise PermissionsError("invalid_request", "object")
@@ -116,6 +116,7 @@ def _grant(item: Listed) -> dict[str, object]:
         "key": r.key,
         "risk": r.risk,
         "valid_until": item.valid_until,
+        "unenforced": list(item.unenforced),
     }
 
 

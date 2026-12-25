@@ -274,6 +274,7 @@ class HostCapabilities:
 
     def _admit(self) -> None:
         self.permissions.require(self._required)
+        self.permissions.check_browser(self.browser.hosts)
         binding = self._secrets_binding
         probe = create_secrets(
             self._requirements,

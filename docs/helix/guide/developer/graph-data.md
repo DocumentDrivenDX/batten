@@ -76,7 +76,7 @@ HostCapabilities(gate, capture, settings, graph=GraphBindingConfig(SqliteGraphSt
 ## Truss on PostgreSQL
 
 `batten.truss.graph` stores the graph in Truss (`umf-truss`), in the `truss` schema of the
-application's PostgreSQL database. Truss is an optional dependency (`novirhyza-batten-local[truss]`: `umf-truss==0.3.0` with `umf-weft==0.4.59`; Truss 0.3.0 admits only psycopg 3.3.10 with libpq 180007`), imported when first used,
+application's PostgreSQL database. Truss is an optional dependency (`novirhyza-batten-local[truss]`: `umf-truss==0.3.0` with `umf-weft==0.4.59`; Truss 0.3.0 admits only psycopg 3.3.10 with libpq 180007), imported when first used,
 and runs its catalog preparation with Bun, which must be on the host's path. Each node type
 becomes a UMF record keyed `id` and each edge type an association relationship between its
 declared types, so the declaration is the catalog.

@@ -186,6 +186,12 @@ async def test_a_mutation_needs_the_apps_own_origin_and_json(world) -> None:
         ).status_code
         == 400
     )
+    nested = ops.post(
+        path,
+        content='{"outcome": ' + "[" * 1500 + "]" * 1500 + "}",
+        headers={"origin": ORIGIN, "content-type": "application/json"},
+    )
+    assert (nested.status_code, nested.json()["code"]) == (400, "invalid_request")
 
 
 async def test_a_double_submit_is_one_decision(world) -> None:
@@ -228,6 +234,7 @@ async def test_revoke_ends_a_grant_and_a_stale_version_conflicts(world) -> None:
     stale = decide(ops, item, "deny")
     assert stale.json()["code"] == "approval_conflict"
     grants = ops.get("/api/grants").json()["grants"]
+    assert [(g["key"], g["unenforced"]) for g in grants] == [(item["key"], [])]
     gone = ops.post(
         f"/api/grants/{grants[0]['grant']}/revoke",
         json={"reason": "no longer needed"},

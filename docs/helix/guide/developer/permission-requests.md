@@ -58,7 +58,8 @@ and `egress/public/<connection>` (external), `secrets/send/<purpose>@<host>`, `e
   is `approval_conflict`.
 - **Envelopes.** `add_envelope(id, pattern, "approve" | "deny", operator)`. `approve` never covers
   credentials; `deny` cannot be overridden.
-- **New revisions.** Identical grants carry forward only with `carry=True`; a widened ask is a new
+- **New revisions.** Identical grants carry forward only with `carry=True`, and not when a grant
+  narrows a field no check enforces; a widened ask is a new
   request and `pending` shows the previous grant. Expiry defaults to 90 days for external,
   credential and standing permissions.
 - **Revocation.** `revoke(grant_id, reason, approver)` ends a grant; every use-time check reads the
@@ -90,8 +91,9 @@ The local host turns it on from a profile layer (`load_profile`), using an absol
 {"permissions": {"mode": "default-allow", "ledger": "/home/me/.batten/ledger.sqlite3"}}
 ```
 
-`bind_permissions(profile, artifact, settings)` then runs `default_allow` for the artifact and
-returns the `PermissionBindingConfig` to pass as `LocalApplication.permissions`, logging one
+`bind_permissions(profile, artifact, settings, browser_hosts)` then runs `default_allow` for the
+artifact (`browser_hosts` maps each bound browser source to its hosts, and may be left out when no
+source is bound) and returns the `PermissionBindingConfig` to pass as `LocalApplication.permissions`, logging one
 warning that requests were approved without review. A profile without a `permissions` section
 binds no ledger, as before. `default-allow` is the only mode a profile accepts; a reviewed ledger
 is bound in code. The Databricks host does not read profiles.
@@ -109,6 +111,12 @@ the local supervisor asks the same question before each schedule firing, so a re
 the schedule. A graph's reads check `graph/resource/<graph>` and `graph:apply` checks
 `graph/write/<graph>`; ontology reads and invocations check their module or action; `services:use`
 checks the declared consumer. Each is a separate request, so revoking one leaves the others.
+
+At start, every host in a browser source's binding, with any path prefix, must be in the `hosts` of
+the approved `browser/source/<id>` grant; otherwise the host refuses with `permission_denied`. A
+grant may list more hosts than the binding. Submit the drafts with
+`permission_drafts(settings, browser_hosts)`. A host list that is changed and then changed back
+within one revision may need a new revision, because a terminal request is not reopened.
 
 ## Approving on a deployed host
 
@@ -136,6 +144,16 @@ that hold pending requests or live grants but are not in the list you give; `pru
 pending requests and revokes their grants, by explicit command only, because one ledger can serve
 several applications and hosts.
 
+`list --unenforced` prints only approved grants that narrow a field no check enforces, such as
+`timeout_ms` on an egress host recorded by an earlier version; each row names the fields in
+`unenforced`, as `GET /api/grants` does. Calls are not held to the narrowed value. Nothing changes these grants automatically: revoke one that should not stand, and
+submit a new revision to have it reviewed again.
+
+```sh
+batten-databricks permissions list --unenforced --application <id>
+batten-databricks permissions revoke <grant id> --as user:ana@example.com --reason "narrowing not enforced"
+```
+
 A release that stages messages in an action's transaction asks for two routine permissions per
 declared messaging resource: `messaging/resource/<resource>` and `messaging/stage/<resource>`
 (the latter only when the declared requirement lists the `stage` operation). The host checks the
@@ -159,6 +177,7 @@ required grant stops the next run; a run already in flight is not stopped.
 ## The log
 
 Events are appended with a hash chain: `ledger.verify()` recomputes it, `ledger.events()` exports it.
+A ledger whose events do not match the chain is refused on load (`ledger_unavailable`).
 `SqliteEventStore` writes with `BEGIN IMMEDIATE` and a last-sequence check, so concurrent writers
 cannot fork history. Nothing is deleted.
 
