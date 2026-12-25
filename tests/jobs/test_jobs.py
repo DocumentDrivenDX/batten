@@ -91,12 +91,15 @@ def test_parse_jobs_and_schedules_accept_wrapped_or_bare_lists():
     rows = [{"id": "nightly", "function": "run-import", "when": "0 2 * * *"}]
     rows[0]["timezone"] = "America/New_York"
     assert parse_schedules({"schedules": rows})[0].catch_up == "none"
+    assert parse_jobs([{"id": "a", "function": "a_b"}])[0].function == "a_b"
 
 
 @pytest.mark.parametrize(
     "raw",
     [
         [{"id": "Bad", "function": "f"}],
+        [{"id": "views_refresh", "function": "f"}],
+        [{"id": "a", "function": "views refresh"}],
         [{"id": "a", "function": "f"}, {"id": "a", "function": "g"}],
         [{"id": "a", "function": "f", "timeout_ms": 0}],
         [{"id": "a", "function": "f", "extra": 1}],

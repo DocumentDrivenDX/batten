@@ -49,6 +49,7 @@ from ._authority import (
     NoSource,
     ScopeGate,
     SecretsAuthority,
+    provider_secrets,
 )
 from ._bindings import (
     EgressBinding,
@@ -480,6 +481,7 @@ __all__ = [
     "ScopeGate",
     "SecretsBinding",
     "permission_drafts",
+    "provider_secrets",
     "VectorBindingConfig",
     "with_hooks",
 ]

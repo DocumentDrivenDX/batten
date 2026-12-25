@@ -193,6 +193,27 @@ def test_refuses_unsound_jobs_composition(
         build(tmp_path, jobs, people)
 
 
+def test_a_function_named_with_an_underscore_is_admitted(tmp_path: Path) -> None:
+    jobs = {
+        **JOBS,
+        "jobs": [{"id": "refresh", "function": "views_refresh"}],
+        "schedules": [
+            {
+                "id": "nightly",
+                "function": "views_refresh",
+                "when": "0 2 * * *",
+                "timezone": "UTC",
+            }
+        ],
+    }
+    actions: tuple[dict[str, object], ...] = (
+        {"id": "views_refresh", "authorization": POLICY},
+    )
+    archive, directory, approval = build(tmp_path, jobs, identities(), actions=actions)
+    plan = load(directory, archive, approval).jobs
+    assert plan is not None and plan.functions == frozenset({"views_refresh"})
+
+
 def test_two_service_principals_are_refused(tmp_path: Path) -> None:
     other = "service-principal:ffffffff-1111-2222-3333-444455556666"
     with pytest.raises(ValueError, match="exactly one service principal.*found 2"):

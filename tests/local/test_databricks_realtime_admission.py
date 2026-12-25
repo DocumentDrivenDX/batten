@@ -5,6 +5,7 @@ from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 from functools import partial
 from pathlib import Path
+from typing import cast
 
 import httpx2 as httpx
 import pytest
@@ -27,6 +28,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 from starlette.routing import Mount
 from starlette.testclient import TestClient
+from starlette.types import ASGIApp
 from test_databricks_admission import (
     ADMITS,
     NOBODY,
@@ -60,7 +62,7 @@ class Anyone:
 
 def application(
     host: Host, kind: str, bindings: DatabricksBindings, deployment: Deployment
-) -> Starlette:
+) -> ASGIApp:
     if kind != EMBEDDED:
         return standalone.create_app(
             deployment,
@@ -88,7 +90,7 @@ def application(
 
     app = Starlette(lifespan=lifespan, routes=[Mount("/api", app=batten.api)])
     app.add_middleware(batten.gate)
-    return app
+    return batten.front(app)
 
 
 @asynccontextmanager
@@ -127,7 +129,7 @@ async def served(
         httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}", timeout=10) as client,
     ):
         if kind == BUILT:
-            given = app.state.started.live.realtime.broker
+            given = cast(Starlette, app).state.started.live.realtime.broker
         yield given, client
 
 

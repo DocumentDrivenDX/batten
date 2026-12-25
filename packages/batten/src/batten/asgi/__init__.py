@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 
-from batten.contracts import correlated
+from batten.contracts import Observations, correlated
 from batten.runtime import Host
 from starlette.applications import Starlette
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
@@ -15,6 +16,7 @@ from starlette.staticfiles import StaticFiles
 from ._denials import IngressDenials
 from ._identities import LocalIdentities
 from ._operations import OperationIngress
+from ._options import OptionsAnswer
 from ._ports import LocalSessions
 from ._registry import AppListing, registry_app
 from ._routes import Routes
@@ -55,7 +57,7 @@ def create_app(
             Mount("/assets", StaticFiles(directory=assets, check_dir=False)),
         ],
     )
-    return guarded(app, origin)
+    return guarded(app, origin, lambda: host.services.observations)
 
 
 def create_registry(
@@ -63,10 +65,12 @@ def create_registry(
 ) -> Starlette:
     if not origin.startswith("http://127.0.0.1:"):
         raise ValueError("explicit loopback origin required")
-    return guarded(registry_app(entries), origin)
+    return guarded(registry_app(entries), origin, lambda: None)
 
 
-def guarded(app: Starlette, origin: str) -> Starlette:
+def guarded(
+    app: Starlette, origin: str, log: Callable[[], Observations | None]
+) -> Starlette:
 
     async def guard(request: Request, call_next: RequestResponseEndpoint) -> Response:
         if request.client is None or request.client.host not in {"127.0.0.1", "::1"}:
@@ -89,6 +93,7 @@ def guarded(app: Starlette, origin: str) -> Starlette:
         return response
 
     app.add_middleware(BaseHTTPMiddleware, dispatch=guard)
+    app.add_middleware(OptionsAnswer, log=log)
     return app
 
 
@@ -98,6 +103,7 @@ __all__ = [
     "LocalIdentities",
     "LocalSessions",
     "OperationIngress",
+    "OptionsAnswer",
     "TransferLimits",
     "TransferStores",
     "TransferTicket",

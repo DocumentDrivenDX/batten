@@ -27,8 +27,8 @@ from pgsupport import LOGIN, PgServer
 from prepare_databricks_app import prepare
 from prepare_postgres_install import compile_install_statements
 from release_fixture import CAPABILITIES, ENTITLEMENTS, EXPECTED, LOCAL_USER, release
-from starlette.applications import Starlette
 from starlette.testclient import TestClient
+from starlette.types import ASGIApp
 from test_databricks_embedded import example
 from test_databricks_jobs_deployment import identities
 from test_databricks_realtime import ORIGIN, SIGNED_IN
@@ -88,16 +88,15 @@ class Workspace:
 
 def served(
     deployment: Deployment, database: str, audit: Path, workspace: Workspace
-) -> Starlette:
+) -> ASGIApp:
     if deployment.mode == "standalone":
         return standalone.create_app(
             deployment, database, ORIGIN, audit, verifier=workspace
         )
-    return example().create_app(
-        EmbeddedHost(
-            deployment, database, origin=ORIGIN, audit=audit, verifier=workspace
-        )
+    host = EmbeddedHost(
+        deployment, database, origin=ORIGIN, audit=audit, verifier=workspace
     )
+    return host.front(example().create_app(host))
 
 
 def renamed(http: TestClient, item: str | None, key: int) -> tuple[str, str | None]:
