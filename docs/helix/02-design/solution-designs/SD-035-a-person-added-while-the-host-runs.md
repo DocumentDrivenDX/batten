@@ -388,7 +388,8 @@ identity) and CONTRACT-035 (access rows by subject) change with the slice that b
     `REPLICATION` (5.2)?** Answered by the owner on 2026-12-23: a separate password login with no
     `REPLICATION`, the password only in an App secret, over `verify-full`. It ran in 5.2 and is the path for
     Apps on the shared profile. Rotating its password without an outage is open, with UMF.
-16. **Should the Databricks host sign in to its database as the App itself, so that no database password is
-    stored?** Answered by the owner on 2026-12-25: "Yes, switch now, before any lasting installation exists
-    (recommended)". The host mints a credential as the App's service principal. Question 15 stands as the
-    2026-12-23 answer; for the Databricks host it is superseded by this one.
+16. **"Should the Databricks host sign in to its database as the App itself, so that no database password is
+    stored?"** Answered by the owner on 2026-12-25: "Yes, switch now, before any lasting installation exists
+    (recommended)". Both are quoted from the owner's item of 2026-12-25. The host mints a credential as the
+    App's service principal. Question 15 stands as the 2026-12-23 answer; for the Databricks host it is
+    superseded by this one.
