@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import random
+import re
 import threading
 import time
 from collections import deque
@@ -50,6 +51,15 @@ UNVERIFIED = (
     "root certificate file",
     "system root certificate",
 )
+# https://github.com/postgres/postgres/blob/REL_18_STABLE/src/interfaces/libpq/fe-secure-common.c
+UNNAMED = re.compile(
+    r'server certificate for ".*" (\(and \d+ other names?\) )?does not match host name "'
+    r"|could not get server's host name from server certificate"
+)
+CERTIFICATE_HOST_MISMATCH = (
+    "database_certificate_host_mismatch: the server's certificate does not name the "
+    "host the connection was made to"
+)
 CERTIFICATE_UNVERIFIED = (
     "database_certificate_unverified: the server's certificate did not verify against "
     "the root store (the locked certifi bundle, or BATTEN_LAKEBASE_CA_FILE when set)"
@@ -76,6 +86,8 @@ def connection_failure(error: Exception) -> str:
         return "database_unavailable"
     if _rejected(error):
         return LOGIN_REJECTED
+    if UNNAMED.search(str(error)):
+        return CERTIFICATE_HOST_MISMATCH
     if any(text in str(error).lower() for text in UNVERIFIED):
         return CERTIFICATE_UNVERIFIED
     return f"database_unavailable ({error.sqlstate or 'no SQLSTATE'})"
