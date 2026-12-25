@@ -67,6 +67,7 @@ EXPECTED = (
 DEPENDENCIES = [
     "psycopg[binary]==3.3.7",
     "databricks-sdk>=0.81.0",
+    "certifi",
     "umf-truss==0.3.0",
     "umf-weft==0.4.59",
     "pybun==1.4.2",

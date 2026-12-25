@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import argparse
 import json
 import pkgutil
 import sys
@@ -43,6 +42,7 @@ from batten.hosting.databricks._stores_binding import (
     STORES_REQUIREMENT,
 )
 from batten.hosting.local.artifacts import (
+    ArgumentParser,
     parse_json,
     prepare_release,
     refusal_notice,
@@ -254,6 +254,7 @@ def prepare(
     source directory (the parent of `folder` when omitted), and declared by its hash
     (ADR-024)."""
     data = data or DataBinding()
+    folder.mkdir(parents=True, exist_ok=True)
     if (operations is None) != (roles is None):
         raise ValueError("operations and the roles that may call them go together")
     if entitlements is not None and operations is None:
@@ -311,6 +312,12 @@ def prepare(
         for entry in identities["identityBindings"]
         if entry["principal"].startswith("service-principal:")
     ]
+    if extras and len(services) != 1:
+        raise ValueError(
+            "the release declares jobs, so identityBindings needs exactly one service "
+            'principal to run them as, one starting with "service-principal:"; '
+            f"found {len(services)}"
+        )
     settings = {
         "prefix": declared.get("prefix"),
         "runAs": services[0] if services else None,
@@ -381,7 +388,7 @@ def prepare(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = ArgumentParser(description=__doc__)
     parser.add_argument("bundle", type=Path)
     parser.add_argument("directory", type=Path)
     parser.add_argument("identities", type=Path)

@@ -138,7 +138,7 @@ and an embedded one refuses a standalone document.
 | Gate | The application installs `gate` as its outermost middleware. Every request to every route, the application's own included, then needs a person whom the gate verified. A host whose gate is not installed MUST NOT open. A WebSocket is refused |
 | Not open, or draining | Every route answers 503, except liveness |
 | Liveness | One path, `/healthz` by default, answers `{"status": "ok"}` without a person. It says only that the process answers |
-| Readiness | A signed-in person may read it. It states the host's lifecycle, whether the next call can be recorded, whether an agent store is open and who vouches for identities. It is ready only when the host runs and the record can be written |
+| Readiness | A signed-in person may read it. It states the host's lifecycle, whether the next call can be recorded, whether an agent store is open and who vouches for identities. It is ready only when the host runs, the record can be written, and the installed tables are the ones the host started with |
 | Durable record | The stores binding MUST list `audit` (CONTRACT-001). Admission refuses a document that does not |
 | Schemas | The provisioning identity migrates them before the deployment. The host never migrates, at startup or later |
 | Operations | The same admission, deny by default (CONTRACT-035 rule 7) and record as on the standalone host, through Batten's route or through `invoke` in the application's own code |

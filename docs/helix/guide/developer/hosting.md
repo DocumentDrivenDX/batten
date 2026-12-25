@@ -234,7 +234,9 @@ batten.serve(app)
 - **Health.** `/healthz` answers without a person and says only `ok`. Only something inside the
   App can ask it: the Databricks Apps proxy answers that path itself, 200 with no body, whatever
   state the host is in. From outside, use `readiness`. It tells a signed-in person whether the
-  host can record the next call, and answers 503 when it cannot.
+  host can record the next call, and answers 503 when it cannot. With UMF tables it also answers 503,
+  with `tables` set to `changed`, when the installed tables are no longer the ones the host started
+  with, as after an [upgrade](#upgrade-umf-tables): restart the App then.
 - **Prepare** the deployment with `scripts/prepare_databricks_app.py --embedded`. It needs no
   renderer files. The stores binding must list `audit`, or the host refuses the deployment.
 - **Provision** with the standalone host's `--provision` command before you deploy. The embedded
@@ -560,6 +562,9 @@ fails verification); these apply to every `token`-mode deployment, including the
 app. The effective roles (roster plus group-granted) reach the hosted worker's identity
 input, its receipts and `/session`, so a `policy` authorization sees them; a receipt
 records the roles held at the call, so a retry after a group change is a different identity.
+
+On the Databricks hosts `/session` answers `actor` with `id`, `name`, `email` and `roles`, and
+`attributes` when `groupNames` is set; nothing else is sent. A person's `key` is not sent.
 
 ### Let the worker see a person's groups
 
@@ -1127,7 +1132,10 @@ earlier migration too, and UMF compares them with the history in the database.
    ```
 
    It prints `digest`, `head` and `tolerated`, which is empty here. `digest` must be the `approve-digest` of step 3. If it is not, stop.
-6. Upgrade. `A`, `B` and `D` are from step 3, and `H` is the `head` of step 5.
+6. Take a physical restore point: a Lakebase branch or point-in-time restore, and on a local PostgreSQL a
+   physical base backup, for example with `pg_basebackup`. A logical dump (`pg_dump`) and restore cannot
+   be started: the start check of the head view fails with `head-view-catalog-mismatch`.
+7. Upgrade. `A`, `B` and `D` are from step 3, and `H` is the `head` of step 5.
 
    ```sh
    batten-databricks tables-migrate BUNDLE DEPLOYMENT --login ROLE \
@@ -1135,7 +1143,7 @@ earlier migration too, and UMF compares them with the history in the database.
      --binding-sha256 B --approve-digest D --expected-head H
    ```
 
-7. Deploy the new release. From step 6 until then the old one answers table calls with `unavailable`,
+8. Deploy the new release. From step 7 until then the old one answers table calls with `unavailable`,
    and does not start again.
 
 `tables-prepare` refuses the same things as for an install, and a previous migration that does not end
@@ -1326,8 +1334,8 @@ local PostgreSQL 18 only.
 Name each operation that may run as a job function with `--job-operation` when you prepare the
 release. The manifest then holds `job: true` for it. A job or schedule with any other function is
 refused at load, by name. The function also needs a role that the jobs' service principal holds, as
-any caller does. A job's `function` may hold only lowercase letters, digits and hyphens, so name such
-an operation that way.
+any caller does. A job's `function` is the operation's id as declared, underscores included
+([SD-045](../../02-design/solution-designs/SD-045-a-job-function-is-a-declared-operation-id.md)).
 
 Start the run from [your own entry point](jobs.md), with the bindings the App gets, `execution`
 included. The function then runs as the application's batch actor, in the same code and with the same

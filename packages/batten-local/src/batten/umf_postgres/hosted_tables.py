@@ -93,6 +93,10 @@ async def _settled(work: Callable[[], T]) -> T:
         raise
 
 
+def _installed(metadata: dict[str, Any]) -> tuple[Any, Any]:
+    return metadata["bundle"]["bundleDigest"], metadata["reference"]["headDigest"]
+
+
 class HostedTables:
     def __init__(
         self,
@@ -146,6 +150,13 @@ class HostedTables:
             self.metadata["reference"],
             self._signer is not None,
         )
+
+    async def installed_unchanged(self) -> bool:
+        def read() -> bool:
+            with self.connection.session() as db:
+                return _installed(read_installation(db)) == _installed(self.metadata)
+
+        return await _settled(read)
 
     def _open(self) -> None:
         with self.connection.connect() as db:
