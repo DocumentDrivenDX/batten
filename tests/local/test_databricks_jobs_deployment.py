@@ -163,7 +163,7 @@ def test_admits_jobs_with_one_service_principal_outside_access(
     "jobs,people,message",
     [
         (None, identities(), "service principal without a jobs requirement"),
-        (JOBS, identities(service=False), "unsupported jobs binding"),
+        (JOBS, identities(service=False), "no service principal"),
         (
             {
                 **JOBS,
