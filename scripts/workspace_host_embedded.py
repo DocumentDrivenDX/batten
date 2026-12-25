@@ -213,7 +213,7 @@ def run_records(profile: str, names: HostNames) -> list[int]:
             )
         ]
         offset += len(page)
-    return found
+    return list(dict.fromkeys(found))
 
 
 def delete_jobs(profile: str, names: HostNames) -> None:
