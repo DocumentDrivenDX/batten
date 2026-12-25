@@ -26,7 +26,7 @@ keeps its form and is documented as not secret; grants are decided by the perman
 told; and at a link batten moves a person's grants as well as their exclusions. Nothing is built; until
 slice 1 lands the rule of section 2 stands. The record is read at main `780d1666`, with
 [#319](https://github.com/DocumentDrivenDX/batten/pull/319) (`OperationCall.person_id`, at `dcaf24a0`),
-SD-039 as the owner accepted it (#305, `7e354492`), and the draft SD-040 (#303, `ee41a6bf`).
+SD-039 as the owner accepted it (#305, read at `ea281e2a`), and the draft SD-040 (#303, `ee41a6bf`).
 
 ## 1. The question
 
@@ -170,7 +170,7 @@ Group rows do not change. A group is named by the id the host's identity provide
 | The application's own operations (a workspace owner adds a member, an administrator excludes someone) | the login of the person named | that person's permanent id |
 | `joined`, after an invitation (CONTRACT-035, SD-034) | `person`, the permanent id | unchanged |
 | Install files: seed sets | local only; `tables-migrate` refuses seed sets. The example's one seed row is a group grant | a person row names a `local:` id, which a seed file cannot know; seed person grants are refused |
-| Operator commands | none writes grants | none |
+| Operator commands | none writes grants | two, both SD-039's and run in the operator profile (ADR-025): `person-link` rewrites every person row naming the newer id, allows and exclusions, to the earlier id (section 5); `person-end` deletes the ended person's allow rows and keeps their exclusions |
 | Tests, by SQL | logins | ids |
 
 **The caller's own id** is `call.person_id`.
@@ -215,7 +215,7 @@ the directory as the person who writes the grant. Batten never turns an email in
 
 ## 5. A link
 
-SD-039 3.10, at `7e354492`:
+SD-039 3.10, at `ea281e2a`:
 
 - **An automatic merge moves nothing.** A new sign-in whose verified email one earlier person holds is
   bound to that person at its first admission. No newer id is ever minted, so no grant, exclusion or
@@ -246,7 +246,12 @@ its rows itself, with no application code:
 - **In which transaction.** The link's own: the link binding, the moved admissions, the removals, the
   moved grant rows and the audit row commit together, or nothing does (SD-039 3.10). A failed move
   refuses the link and leaves both ids as they were. The operator profile's grants on the grant
-  record of a shared installation with SD-040's signers are SD-040 3.9's.
+  record of a shared installation with SD-040's signers are SD-040 3.9's: it may rewrite person rows
+  for `person-link` and delete person allow rows for `person-end`, and nothing else.
+- **Ending a person.** SD-039's `person-end` deletes, in its own transaction, every row of the grant
+  record with `subject_kind` `person`, `subject` the ended id and `effect` `allow`, and keeps their
+  deny rows. A person who signs in again and is merged back into the same id therefore holds only what
+  new invitations give them, and every exclusion still applies.
 - **When the earlier id already holds a row on the same thing.** Both rows are kept. Nothing is merged
   or deleted, because the decision already settles it: a deny wins over any allow (CONTRACT-035 rule
   2), and among allows the one that has not expired applies. So the result is the union of both
@@ -376,6 +381,8 @@ The Databricks directory provider is not in it.
 - A move that breaks a uniqueness rule of the grant record refuses the link, and both ids are as they
   were.
 - The audit row of the link carries the two counts.
+- `person-end` deletes the ended id's person allow rows and keeps its deny rows; merged back later and
+  invited to one scope, that person reaches only that scope and is still excluded where they were.
 - A login written into a person row after the switch is refused at the write, or refuses only the calls
   it might apply to; the host still starts.
 - The people lookup names a group person who has signed in, from `identity_pins`.
@@ -395,7 +402,8 @@ The Databricks directory provider is not in it.
 - **SD-034 5.4:** the bullet "Entitlements are decided under the permanent id" loses its exception.
 - **SD-035 3.10:** `None` on per-person.
 - **SD-039 3.10:** already says that `person-link` moves the grant record's rows in its transaction
-  and counts them in `identity:linked`; it gains the allow and deny counts apart.
+  and counts them in `identity:linked`; it gains the allow and deny counts apart. SD-039 3.8 already
+  says that `person-end` deletes the person's allow rows and keeps their exclusions.
 - **CONTRACT-001:** what `execution(tables, people)` receives, its new public type in
   `scripts/public-api.json`, and what `person_id` means (section 3),
   with #319's notes on `PersonIdentity` and `OperationCall` in `scripts/api_notes.json`, the regenerated
