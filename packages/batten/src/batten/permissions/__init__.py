@@ -6,7 +6,7 @@ from ._emit import Emitter
 from ._ledger import Ledger
 from ._local import LOCAL_APPROVER, LOCAL_POLICY, default_allow
 from ._policy import DEFAULT_RULES, Envelope, Policy, Rule, holds
-from ._principal import fold, principal_problem
+from ._principal import fold_principal, principal_problem
 from ._project import State, status_of
 from ._store import MemoryStore, Store
 from ._values import (
@@ -56,7 +56,7 @@ __all__ = [
     "canonical",
     "default_allow",
     "digest",
-    "fold",
+    "fold_principal",
     "holds",
     "make_request",
     "narrows",

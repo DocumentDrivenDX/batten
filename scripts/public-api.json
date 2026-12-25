@@ -943,7 +943,7 @@
     "canonical",
     "default_allow",
     "digest",
-    "fold",
+    "fold_principal",
     "holds",
     "make_request",
     "narrows",

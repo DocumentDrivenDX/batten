@@ -7,7 +7,7 @@ from typing import TypeVar
 
 from ._emit import Emitter, chain
 from ._policy import Envelope, Policy, Rule, holds, matching
-from ._principal import fold
+from ._principal import fold_principal
 from ._project import State, apply, moment, status_of
 from ._store import Store
 from ._values import (
@@ -250,8 +250,8 @@ class Ledger:
         emit.add("granted", r.id, approvals[-1].approver, {"grant": grant})
 
     def _authorize(self, request: Request, approver: Approver) -> str:
-        if fold(approver.subject) in {
-            fold(name) for name in (request.requested_by, *request.authors)
+        if fold_principal(approver.subject) in {
+            fold_principal(name) for name in (request.requested_by, *request.authors)
         }:
             raise PermissionsError("approval_self")
         role = holds(approver, request, self._policy.rule(request.risk))
@@ -317,7 +317,9 @@ class Ledger:
             or state.versions.get(req.id, 0) != version
         ):
             raise PermissionsError("approval_conflict")
-        if fold(approver.subject) in {fold(d.approver) for d in previous}:
+        if fold_principal(approver.subject) in {
+            fold_principal(d.approver) for d in previous
+        }:
             raise PermissionsError("approval_conflict")
         current = self._narrowed(req, previous)
         if (
@@ -345,7 +347,7 @@ class Ledger:
             return "denied"
         approvals = [d for d in previous if d.outcome == "approve"] + [decision]
         rule = self._policy.rule(req.risk)
-        if len({fold(d.approver) for d in approvals}) < rule.approvers:
+        if len({fold_principal(d.approver) for d in approvals}) < rule.approvers:
             return "pending"
         if any(
             not set(d.conditions) <= allowed for d in previous if d.outcome == "approve"

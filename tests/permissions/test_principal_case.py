@@ -7,11 +7,14 @@ import pytest
 from batten.asgi.approval import StaticRoles, approval_app
 from batten.hosting.databricks import _permissions_cli as cli
 from batten.permissions import (
+    DEFAULT_RULES,
     Approver,
     Draft,
     Ledger,
     MemoryStore,
     PermissionsError,
+    Policy,
+    Rule,
     principal_problem,
 )
 from batten.permissions.sqlite import SqliteEventStore
@@ -179,3 +182,41 @@ def test_a_user_principal_is_well_formed(text: str) -> None:
 )
 def test_anything_else_is_not(text: str) -> None:
     assert principal_problem(text) is not None
+
+
+async def test_a_pending_request_holding_two_spellings_counts_them_as_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    three = Policy({
+        **DEFAULT_RULES,
+        "credential": Rule(frozenset({"operator", "secret-owner"}), 3, 90),
+    })
+    found = Ledger(MemoryStore(), three, clock=lambda: AT)
+    await found.submit(
+        "desk", "r1", SHA, [SECRET], requested_by="databricks-host", authors=(AUTHOR,)
+    )
+    with monkeypatch.context() as before:
+        before.setattr("batten.permissions._ledger.fold_principal", lambda text: text)
+        assert await decide(found, operator("user:ops@example.com"), SECRET.key) == (
+            "pending"
+        )
+        assert await decide(found, operator("user:OPS@example.com"), SECRET.key) == (
+            "pending"
+        )
+    third = operator("user:keeper@example.com", "secret-owner")
+    assert await decide(found, third, SECRET.key) == "pending"
+    fourth = operator("user:more@example.com")
+    assert await decide(found, fourth, SECRET.key) == "approved"
+
+
+async def test_a_grant_already_made_from_two_spellings_stays_approved(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    found = await ledger_with(SECRET)
+    with monkeypatch.context() as before:
+        before.setattr("batten.permissions._ledger.fold_principal", lambda text: text)
+        await decide(found, operator("user:ops@example.com"), SECRET.key)
+        assert await decide(found, operator("user:OPS@example.com"), SECRET.key) == (
+            "approved"
+        )
+    assert (await found.listing())[0].status == "approved"

@@ -19,5 +19,5 @@ def principal_problem(text: str) -> str | None:
     return None
 
 
-def fold(principal: str) -> str:
+def fold_principal(principal: str) -> str:
     return principal.casefold()

@@ -53,19 +53,27 @@ and `egress/public/<connection>` (external), `secrets/send/<purpose>@<host>`, `e
   a job. Set `DatabricksBindings.authors` instead if you prefer; when both are set they must be
   equal, or the host refuses to start; they are compared as sets after stripping surrounding
   space from each entry, so order, duplicates and letter case do not count; the host records each
-  author stripped, as written. **An author entry must be `user:<address>`**: `user:` in lower case,
-  then an address with no white space or control character, at most 128 characters in all. A bare
-  address, `User:`, a service principal, an empty entry (also between commas) or any other text
-  makes the host refuse to start and name the entry, because such an author would match nobody and
-  switch the stop off. An empty list is allowed. The list is fixed when a
+  author stripped, as written. **An author entry must be a well-formed principal**: `user:` in
+  lower case, then a name with no white space or control character, at most 128 characters in all.
+  On a Databricks host the name is the person's sign-in address as the workspace gives it. A bare
+  address, `User:`, a service principal or any other non-empty entry that is not of that form makes
+  the host refuse to start and name the entry, because such an author would match nobody and switch
+  the stop off. Empty entries (a trailing comma, a blank) are dropped, as they always were. An empty
+  list is allowed. The list is fixed when a
   revision's requests are first submitted, so a deployment that submitted with an empty list must
   publish a new release revision to record authors; setting the variable later changes nothing for
   the revision already submitted, and the host logs a warning at start when the configured authors
   are not the ones recorded for its revision.
-- **Principals are compared without letter case.** The stop above, the count of different approvers
-  and the match against the approvers table all fold letter case, so `user:Ana@x` and `user:ana@x`
-  are one person. Nothing stored is rewritten and the subject an application receives is unchanged.
-  `permissions approve --as` and the other commands take the same `user:<address>` form.
+- **Permission principals are compared without letter case.** This holds for the permission
+  ledger, the approvers file or table, and the `permissions` commands: the stop above, the count of
+  different approvers and the match against the approvers table treat `user:Ana@x` and `user:ana@x`
+  as one person. Nothing stored is rewritten and the subject an application receives is unchanged.
+  Two things stay exact: the principals of the environment document (CONTRACT-014), and the
+  comparison of the forwarded email with the workspace login (SD-022). `permissions approve --as`
+  and the other commands take the same form as an author entry. An application can check and
+  compare its own lists with the same rule: `batten.permissions.principal_problem(text)` returns
+  `None` for a well-formed principal and otherwise says what is wrong, and
+  `batten.permissions.fold_principal(text)` returns the form to compare.
 - **Roles.** `operator` decides most; `owner:<key prefix>` decides data it owns; `credential`
   needs two different approvers, each holding `operator` or `secret-owner` (two operators suffice).
 - **Exact and narrowing.** A decision covers the request's exact parameters and artifact digest.

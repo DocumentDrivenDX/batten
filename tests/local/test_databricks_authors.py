@@ -203,22 +203,38 @@ def test_a_malformed_author_refuses_the_start_from_either_source(
         effective_bindings(deployment, replace(given, authors=(entry,)), ())
 
 
-def test_an_empty_entry_between_commas_refuses_the_start(
+def test_empty_entries_are_dropped_from_the_variable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("BATTEN_MANIFEST_AUTHORS", f"{AUTHORS[0]},,user:b@x.invalid")
-    assert authors_from_environment() == (AUTHORS[0], "", "user:b@x.invalid")
+    monkeypatch.setenv("BATTEN_MANIFEST_AUTHORS", f"{AUTHORS[0]},,user:b@x.invalid, ,")
+    assert authors_from_environment() == (AUTHORS[0], "user:b@x.invalid")
     monkeypatch.setenv("BATTEN_MANIFEST_AUTHORS", "  ")
     assert authors_from_environment() == ()
     monkeypatch.delenv("BATTEN_MANIFEST_AUTHORS")
     assert authors_from_environment() == ()
 
 
-def test_an_empty_entry_is_refused_by_name(tmp_path: Path) -> None:
+async def test_a_blank_or_trailing_entry_does_not_stop_the_start(
+    tmp_path: Path,
+) -> None:
     deployment = deploy(tmp_path)
     given, _ = bindings(Api())
-    with pytest.raises(ValueError, match=r"BATTEN_MANIFEST_AUTHORS.*''.*empty"):
-        effective_bindings(deployment, given, (AUTHORS[0], ""))
+    blank = replace(given, authors=("  ", AUTHORS[0], ""))
+    assert await authors_on_the_request(deployment, blank, (" ", "")) == AUTHORS
+    only_blank = replace(given, authors=(" ",))
+    chosen = effective_bindings(deployment, only_blank, AUTHORS)
+    assert chosen is not None and chosen.authors == AUTHORS
+    assert effective_bindings(deployment, given, ("", " ")) is given
+
+
+async def test_the_letter_case_of_the_recorded_authors_does_not_raise_the_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    deployment = deploy(tmp_path)
+    given, _ = bindings(Api(), DurableStore())
+    await authors_on_the_request(deployment, given, ("user:DANA@example.invalid",))
+    await authors_on_the_request(deployment, given, AUTHORS)
+    assert "do not apply" not in caplog.text
 
 
 def test_the_bindings_constructor_still_passes_a_bare_form_through() -> None:

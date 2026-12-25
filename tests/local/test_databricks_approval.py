@@ -187,5 +187,56 @@ def test_an_approver_key_that_is_not_a_well_formed_principal_is_refused(
     tmp_path: Path,
 ) -> None:
     bad = {"approvers": {"User:ana@example.com": {"id": "1@2", "roles": ["operator"]}}}
-    with pytest.raises(ValueError, match="invalid entry"):
+    with pytest.raises(ValueError, match="User:ana@example.com"):
         load_approvers(*written(tmp_path, bad))
+
+
+@pytest.mark.parametrize(
+    ("key", "why"),
+    [
+        ("user:ana @example.com", "white space"),
+        ("user:" + "a" * 130, "longer than 128"),
+        ("user:", "names nobody"),
+    ],
+)
+def test_an_approver_key_must_have_the_whole_form_not_only_the_prefix(
+    tmp_path: Path, key: str, why: str
+) -> None:
+    bad = {"approvers": {key: {"id": "1@2", "roles": ["operator"]}}}
+    with pytest.raises(ValueError, match=why):
+        load_approvers(*written(tmp_path, bad))
+
+
+def test_the_errors_name_the_entry_and_the_person_listed_twice(
+    tmp_path: Path,
+) -> None:
+    broken = {"approvers": {"user:ana@example.com": {"id": "1", "roles": []}}}
+    with pytest.raises(ValueError, match="invalid entry for 'user:ana@example.com'"):
+        load_approvers(*written(tmp_path, broken))
+    twice = {
+        "approvers": {
+            "user:ana@example.com": {"id": "1@2", "roles": ["operator"]},
+            "user:ANA@example.com": {"id": "3@2", "roles": ["operator"]},
+        }
+    }
+    with pytest.raises(ValueError, match="'user:ana@example.com' and 'user:ANA@"):
+        load_approvers(*written(tmp_path, twice))
+
+
+async def test_the_forwarded_email_equals_the_login_exactly(tmp_path: Path) -> None:
+    """SD-022: the forwarded email equals the workspace login exactly, with no
+    change of letter case, so the token check must not fold either side."""
+    approvers = load_approvers(*written(tmp_path))
+
+    async def workspace(token: str) -> tuple[str, str] | None:
+        return ("11", "ana@example.com")
+
+    identify = forwarded_identify(approvers, HOST, workspace)
+    sent = {
+        "x_forwarded_email": "Ana@Example.COM",
+        "x_forwarded_user": "11@22",
+        "x_forwarded_host": HOST,
+        "x_forwarded_access_token": "mine",
+    }
+    assert await identify(request(**sent)) is None
+    assert await identify(request(**{**sent, "x_forwarded_email": "ana@example.com"}))

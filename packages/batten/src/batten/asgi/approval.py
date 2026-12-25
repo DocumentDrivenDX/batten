@@ -21,7 +21,7 @@ from batten.permissions import (
     Listed,
     Pending,
     PermissionsError,
-    fold,
+    fold_principal,
 )
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -57,11 +57,11 @@ class StaticRoles:
     def __init__(self, table: Mapping[str, Iterable[str]]) -> None:
         self._table: dict[str, frozenset[str]] = {}
         for subject, roles in table.items():
-            key = fold(subject)
+            key = fold_principal(subject)
             self._table[key] = self._table.get(key, frozenset()) | frozenset(roles)
 
     async def roles(self, subject: str) -> frozenset[str] | None:
-        return self._table.get(fold(subject))
+        return self._table.get(fold_principal(subject))
 
 
 def decision_id(request: str, version: int, subject: str, outcome: str) -> str:

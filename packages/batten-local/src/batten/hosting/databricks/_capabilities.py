@@ -45,7 +45,7 @@ from batten.permissions import (
     Ledger,
     Policy,
     Store,
-    fold,
+    fold_principal,
     principal_problem,
 )
 from batten.postgres import StoreFamily
@@ -125,7 +125,9 @@ def checked_authors(authors: Iterable[str], source: str) -> tuple[str, ...]:
     found: list[str] = []
     for item in authors:
         entry = item.strip()
-        problem = "is empty" if not entry else principal_problem(entry)
+        if not entry:
+            continue
+        problem = principal_problem(entry)
         if problem is not None:
             raise ValueError(
                 f"{source}: the author entry {entry!r} {problem};"
@@ -162,7 +164,7 @@ def effective_bindings(
     if not given:
         return bindings
     if own:
-        if {fold(a) for a in own} == {fold(a) for a in given}:
+        if {fold_principal(a) for a in own} == {fold_principal(a) for a in given}:
             return bindings
         raise ValueError(
             f"BATTEN_MANIFEST_AUTHORS ({', '.join(given)}) differs from the"
@@ -309,9 +311,11 @@ async def compose_capabilities(
         requested_by=REQUESTED_BY,
         authors=normalised(bindings.authors),
     )
-    configured = {fold(a) for a in normalised(bindings.authors)}
+    configured = {fold_principal(a) for a in normalised(bindings.authors)}
     for listed in await ledger.listing(application):
-        recorded = {fold(a) for a in listed.request.authors} - {fold(REQUESTED_BY)}
+        recorded = {fold_principal(a) for a in listed.request.authors} - {
+            fold_principal(REQUESTED_BY)
+        }
         if listed.request.revision == revision and recorded != configured:
             _LOG.warning(
                 "the %d configured authors do not apply to this revision, whose"
