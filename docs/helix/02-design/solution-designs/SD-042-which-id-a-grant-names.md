@@ -26,7 +26,7 @@ keeps its form and is documented as not secret; grants are decided by the perman
 told; and at a link batten moves a person's grants as well as their exclusions. Nothing is built; until
 slice 1 lands the rule of section 2 stands. The record is read at main `780d1666`, with
 [#319](https://github.com/DocumentDrivenDX/batten/pull/319) (`OperationCall.person_id`, at `dcaf24a0`),
-SD-039 as the owner accepted it (#305, read at `ea281e2a`), and the draft SD-040 (#303, `ee41a6bf`).
+SD-039 as the owner accepted it (#305, read at `c02adec1`), and the draft SD-040 (#303, `14c6254a`).
 
 ## 1. The question
 
@@ -111,10 +111,22 @@ It is one rule, but per-person installations need three changes for it to hold:
     and owner columns hold native role names.
   - `None` no longer means "per-person". It means a batch or service actor, or a host that can name no
     id.
-  - Code written for both profiles that stores `call.person_id` in an owner column fails loudly today
-    on a per-person installation, because it gets `None`. Under this decision it would store an id that
-    no row rule matches, and fail silently. Such code must ask which profile it runs on. The planners
-    of every application that reads `call.person_id` must be told before this lands.
+  - Code written for both profiles that stores `call.person_id` in an owner column gets `None` today
+    on a per-person installation. Under this decision it gets the id, and what happens depends on what
+    guards the column:
+    - Where an owner row rule guards the column, the write is refused at the write, loudly, as #319's
+      forged-owner case is: the row names an owner that is not the native role writing it.
+    - Where no row rule guards the column, and the application compares owners in its own code, the id
+      is stored and matches nobody's role. That fails silently: the person does not see their own row.
+  - **How an execution tells the profiles apart.** An execution never receives the installation's
+    configuration, so it cannot call `shared_profile`. What it does receive is the map of installed
+    people in `execution(tables, people)` (below). Today the local host fills that map on both
+    profiles, from the release's installed people. Slice 1 makes it exact: the map is empty on a shared
+    installation and filled on a per-person one, on every host, and the start refuses a per-person
+    installation with no installed people. Code that must know the profile tests whether the map is
+    empty. Code that stores an owner value takes it from the map on a per-person installation (the
+    native role) and from `call.person_id` on a shared one.
+  - The planners of every application that reads `call.person_id` are told this before it lands.
   - Signing does not change. The signers are attached only on a shared installation
     (`LocalTables.open` installs `identify` only with a signer, and `_serving.py` passes
     `signed_person` only when shared), so a per-person installation still signs nothing.
@@ -137,7 +149,9 @@ It is one rule, but per-person installations need three changes for it to hold:
   - **This changes a public signature.** The factory's second argument becomes a map from role to a
     new public type holding the id and the login. Every application's factory changes, shared ones
     too, although their map is empty.
-  - On a shared installation the map is empty today and stays empty: nobody has a role of their own.
+  - On a shared installation nobody has a role of their own, so from slice 1 the map is empty there
+    (today the local host still passes the release's installed people). That emptiness is the signal
+    above.
 
 Group rows do not change. A group is named by the id the host's identity provider reports.
 
@@ -215,7 +229,7 @@ the directory as the person who writes the grant. Batten never turns an email in
 
 ## 5. A link
 
-SD-039 3.10, at `ea281e2a`:
+SD-039 3.10, at `c02adec1`:
 
 - **An automatic merge moves nothing.** A new sign-in whose verified email one earlier person holds is
   bound to that person at its first admission. No newer id is ever minted, so no grant, exclusion or
@@ -245,13 +259,32 @@ its rows itself, with no application code:
   changes, its `id` included. It is one statement, so there is one code path for every row.
 - **In which transaction.** The link's own: the link binding, the moved admissions, the removals, the
   moved grant rows and the audit row commit together, or nothing does (SD-039 3.10). A failed move
-  refuses the link and leaves both ids as they were. The operator profile's grants on the grant
-  record of a shared installation with SD-040's signers are SD-040 3.9's: it may rewrite person rows
-  for `person-link` and delete person allow rows for `person-end`, and nothing else.
+  refuses the link and leaves both ids as they were.
+- **A row written for the newer id while the link runs.** Locking the newer id's existing rows would
+  not stop a new insert, so the link, under the application's join lock (SD-034 5.11, taken by
+  SD-039 3.10), locks the grant record itself in `SHARE ROW EXCLUSIVE` mode before it moves rows. That waits for every grant write already in
+  progress to commit, so the move sees its rows, and it holds every new grant write until the link
+  commits. Grant writes pause for the length of one link, an operator command. No row written for the
+  newer id before the link commits is left behind.
+- **A row written for the newer id after the link.** A writer that still holds the newer id, from a
+  form opened before the link, can insert under it after the link commits. That row matches nobody: an
+  allow stops working and a deny excludes nobody. The check at write of section 7 tests only the form
+  of the id, so it cannot refuse it; refusing it needs a check that reads `identity_links` at every
+  person-row write. This record does not decide that; see section 10.
+- **What the operator profile may do on the grant record.** This is SD-042's own rule. The rewrite at
+  a link follows from the owner's answer 4 ("Grants too", section 10); the delete at `person-end`
+  follows from SD-039 3.8 (at `c02adec1`). On a shared installation the operator profile may rewrite
+  the `subject` of person rows for `person-link` and delete person allow rows for `person-end`, and
+  nothing else on the grant record. SD-040 3.9 (at `14c6254a`) grants the operator profile its rights
+  on `identity_links`, the audit, secrets and principals; it says nothing about the grant record, and
+  this record does not cite it for that.
 - **Ending a person.** SD-039's `person-end` deletes, in its own transaction, every row of the grant
   record with `subject_kind` `person`, `subject` the ended id and `effect` `allow`, and keeps their
-  deny rows. A person who signs in again and is merged back into the same id therefore holds only what
-  new invitations give them, and every exclusion still applies.
+  deny rows. An ended person is never merged into, and `person-end` clears their current address
+  (SD-039 3.8 and 3.10). A human who returns is either a new person on a new invitation, with a new id
+  and none of the old rows, or is linked back by the operator with `person-link`. A person linked back
+  by the operator therefore holds only what new invitations give them, and every exclusion still
+  applies.
 - **When the earlier id already holds a row on the same thing.** Both rows are kept. Nothing is merged
   or deleted, because the decision already settles it: a deny wins over any allow (CONTRACT-035 rule
   2), and among allows the one that has not expired applies. So the result is the union of both
@@ -276,6 +309,17 @@ the grant record, are the application's, and batten does not move them.
   decision is right at once, but an application that keeps an access record must recompute it for the
   earlier id: until it does, a moved deny is not yet in the row-level backstop, and moved allows give no
   rows. It recomputes in its `linked` step, or in its operator's step after the link.
+- **`person-end` leaves the application's access rows in place**, as a link leaves them. The decision
+  stops allowing the ended person at once, because their allow rows are gone, but the access rows
+  their earlier allows produced stay in the row-level backstop until the application removes them.
+  An application that keeps an access record removes the ended person's rows itself, in its
+  operator's step after `person-end`.
+- **`joined` may run again for the same person.** At a link `person-link` runs `joined` for each
+  admission it moves, so a person whose earlier admission already ran `joined` meets it again. Grant
+  rows tolerate that (a duplicate allow changes no decision), but an application's own rows may not:
+  a `joined` that inserts a record per person, such as a respondent row, inserts a second one. An
+  application's `joined` handler must be safe to run again for the same person: it looks for the
+  person's existing row first, or writes under a key that makes the second write a no-op.
 
 The alternatives the owner did not choose: batten moving deny rows only, leaving allows to each
 application; each application moving its rows in `linked`; refusing the link while a deny row names the
@@ -355,7 +399,7 @@ who have never signed in are unmapped.
 | Slice | Content | Days |
 | --- | --- | --- |
 | 1 | The decision. The source's `person` becomes `PersonIdentity.permanent_id` on every host, with `entitled_as` and `LocalPeople.person` removed. Ids are named on per-person installations; the local host mints `local:` ids for every fixture person on either profile. The app runner's `LocalIdentities` gains `permanent_id` and id storage in its data directory, so its `call.person_id` is filled at all. The map of installed people carries the pair id and login, from the roster or `people_added` on Databricks; the public factory signature changes to that pair, a new public type in `public-api.json`; and the local host builds the execution at `open`, or mints the ids in its constructor, so the ids exist first. The start guard and the check at write of section 7. Test fixtures re-keyed, per-person and shared on both hosts. | 2.5 to 3 |
-| 2 | Lookup: `person_id` on CONTRACT-036's `UserIdentity` (local provider) and on the `people` capability's `Person`, which also reads `identity_pins`. | 0.5 to 1 |
+| 2 | Lookup: `person_id` on CONTRACT-036's `UserIdentity` (local provider) and on the `people` capability's `Person`, which also reads `identity_pins`. It lands first, so an application that names people by email in its grants can look their ids up and rewrite those rows before slice 1 reaches it (section 9, the first application). | 0.5 to 1 |
 | 3 | The grant record's person rows, allow and deny, moved in `person-link`'s transaction, with the counts in its audit row (section 5), with SD-039's slice that builds the link | 0.5 |
 | 4 | The re-key command (section 7), only if a lasting installation exists when slice 1 lands | 0.5 |
 | 5 | Records, reference, guide and changelog (below) | 0.5 |
@@ -381,8 +425,9 @@ The Databricks directory provider is not in it.
 - A move that breaks a uniqueness rule of the grant record refuses the link, and both ids are as they
   were.
 - The audit row of the link carries the two counts.
-- `person-end` deletes the ended id's person allow rows and keeps its deny rows; merged back later and
-  invited to one scope, that person reaches only that scope and is still excluded where they were.
+- `person-end` deletes the ended id's person allow rows and keeps its deny rows; a later sign-in with
+  the ended person's address is not merged into them; a person linked back by the operator and
+  invited to one scope reaches only that scope and is still excluded where they were.
 - A login written into a person row after the switch is refused at the write, or refuses only the calls
   it might apply to; the host still starts.
 - The people lookup names a group person who has signed in, from `identity_pins`.
@@ -419,9 +464,22 @@ answered:
     fixture login. Planned writers are an import, account setup and invitations.
   - `joined` is planned for invitations on the container host, not built. It has no `linked`.
   - It writes no deny rows and plans none: revoking removes rows.
-  - It names no staff by email today. Assigning one staff member by email, planned for later account
-    setup, needs that person on the roster until a Databricks directory provider exists. Which of the
-    two to rely on is that application's owner's decision, not batten's.
+  - It runs two releases, as its reader read it at its main. The authoring release names its owner and
+    its reviewers by `user:<email>` and builds its own Entitlements from them. When slice 1 makes the
+    default source's person the permanent id, that owner row matches nobody, and the owner loses
+    administer on that release. That fails closed, but it locks the owner out.
+  - So the owner's and reviewers' rows must name their ids before slice 1 reaches that release. The
+    id comes from the roster, or from the people lookup of slice 2, which reads `identity_pins` and so
+    names anyone who has signed in. Slice 2 lands before slice 1 for this reason; the application
+    rewrites those rows from email to id with the lookup, and only then takes the release of batten
+    that carries slice 1. Someone it cannot look up (never signed in, not on the roster) is put on the
+    roster first.
+  - Assigning other staff members by email, planned for later account setup, needs the same: the
+    person on the roster or already signed in, until a Databricks directory provider exists. Which to
+    rely on is that application's owner's decision, not batten's.
+  - Its `joined` inserts a respondent row per person. Since a link runs `joined` again (section 5),
+    that handler must be made safe to run again for the same person, or a link gives the human a
+    second respondent row.
   - Whether it carries a linked person's records over or refuses such links is its own open question.
     Its grants move with the person at a link in either case (section 5); nothing here depends on
     its answer.
@@ -457,3 +515,8 @@ The owner answered on 2026-12-25:
    set there too, as the id grants name, while records' owners there stay database roles (section 3).
 4. **At a link, does batten move only the exclusions, or the grants too?** Grants too (section 5). The
    record had recommended exclusions only.
+
+**Not decided.** Whether a person row naming an id that `identity_links` has already rebound is
+refused at the write (section 5, a row written after the link). The check of section 7 tests the form
+of the id only; refusing a rebound id needs a check that reads `identity_links` on every person-row
+write, which none of the four answers settles.
