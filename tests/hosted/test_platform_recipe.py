@@ -72,7 +72,7 @@ def test_the_documented_order_installs_tables_beside_pgvector(
     )
     dsn = desk.fake.provisioning_dsn(desk.database)
     monkeypatch.setenv("BATTEN_PROVISION_DATABASE_URL", dsn)
-    monkeypatch.setattr(command, "admit", lambda *_: target)
+    monkeypatch.setattr(command, "admit_operator", lambda *_: target)
     place = ["bundle", "deployment"]
     stores = [*place, "--login", APP, "--platform-extension", "vector"]
 

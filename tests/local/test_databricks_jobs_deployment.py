@@ -334,6 +334,9 @@ def test_definitions_command_prints_one_job_per_declaration(
     template.write_text('{"environment_key": "default"}')
     monkeypatch.setenv("BATTEN_ENVIRONMENT_SHA256", approval)
     monkeypatch.setenv("BATTEN_POSTGRES_RESOURCE", "postgres:example/app")
+    monkeypatch.setattr(
+        _deployment, "installed", lambda: _deployment.locked(_deployment.OPERATOR)
+    )
     code = definitions_command([
         str(archive),
         str(directory),
