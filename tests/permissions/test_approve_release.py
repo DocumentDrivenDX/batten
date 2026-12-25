@@ -12,7 +12,15 @@ from typing import cast
 import pytest
 from batten.hosting.databricks import _permissions_cli as cli
 from batten.hosting.databricks._deployment import Deployment
-from batten.permissions import Approver, Draft, Event, Ledger, PermissionsError, Policy
+from batten.permissions import (
+    Approver,
+    Draft,
+    Event,
+    Ledger,
+    Listed,
+    PermissionsError,
+    Policy,
+)
 from batten.permissions.sqlite import SqliteEventStore
 
 SHA = "c" * 64
@@ -114,6 +122,7 @@ async def test_approves_exactly_the_expected_requests_of_the_release(
         "left": 0,
         "failed": 0,
         "ended": 0,
+        "not_requested": 0,
         "already_approved": 0,
         "other_pending": 1,
         "complete": True,
@@ -142,6 +151,7 @@ async def test_an_unexpected_request_is_named_left_and_fails_the_run(
     assert code == 1
     assert by_key(lines)[("desk", EXTRA.key)] == ("left", "not_expected")
     assert {"key": "notify/channel/x", "status": "not_requested"} in lines
+    assert lines[-1]["complete"] is False
     assert await statuses(found) == {HOST.key: "approved", EXTRA.key: "pending"}
 
 
@@ -390,3 +400,61 @@ def test_the_command_takes_the_release_from_the_admitted_deployment(
 
     assert cli.permissions_command(argv, refused) == 2
     assert seen == [("desk", "r2")]
+
+
+async def test_an_expected_key_the_release_did_not_request_fails_after_approving(
+    tmp_path: Path,
+) -> None:
+    found = await submitted(tmp_path / "p.db", HOST)
+    code, lines = await release(found, expect(tmp_path, HOST.key, MODEL.key))
+    assert code == 1
+    assert by_key(lines) == {("desk", HOST.key): ("approved", None)}
+    assert {"key": MODEL.key, "status": "not_requested"} in lines
+    assert (lines[-1]["approved"], lines[-1]["not_requested"]) == (1, 1)
+    assert lines[-1]["complete"] is False
+    assert await statuses(found) == {HOST.key: "approved"}
+
+
+class Racing(Ledger):
+    def __init__(self, path: Path, races: int) -> None:
+        super().__init__(SqliteEventStore(path), Policy(), lambda: AT)
+        self.races = races
+
+    async def listing(self, application: str | None = None) -> tuple[Listed, ...]:
+        found = await super().listing(application)
+        if self.races > 0:
+            self.races -= 1
+            params = {"methods": ["GET", "POST"], "timeout_ms": self.races + 1}
+            await self.submit(
+                "desk",
+                "r2",
+                SHA,
+                [Draft(HOST.key, params, True, "external")],
+                requested_by="databricks-host",
+            )
+        return found
+
+
+async def test_a_request_changing_between_the_reading_and_the_decision_is_read_again(
+    tmp_path: Path,
+) -> None:
+    inner = Racing(tmp_path / "p.db", 1)
+    await inner.submit("desk", "r2", SHA, [HOST], requested_by="databricks-host")
+    code, lines = await release(inner, expect(tmp_path, HOST.key))
+    assert code == 0
+    assert [(d["key"], d["status"]) for d in lines if "request" in d] == [
+        (HOST.key, "approved")
+    ]
+    (current,) = [i for i in await inner.listing("desk") if i.status == "approved"]
+    assert current.request.params == {"methods": ["GET", "POST"], "timeout_ms": 1}
+
+
+async def test_a_ledger_that_keeps_changing_between_the_readings_is_refused(
+    tmp_path: Path,
+) -> None:
+    inner = Racing(tmp_path / "p.db", 99)
+    await inner.submit("desk", "r2", SHA, [HOST], requested_by="databricks-host")
+    with pytest.raises(PermissionsError) as refused:
+        await release(inner, expect(tmp_path, HOST.key))
+    assert refused.value.code == "approval_conflict"
+    assert "approved" not in (await statuses(inner)).values()

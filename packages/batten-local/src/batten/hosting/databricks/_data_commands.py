@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import psycopg
-from batten.hosting.local.artifacts import parse_json
+from batten.hosting.local.artifacts import ArgumentParser, parse_json
 from batten.lakebase import LakebaseCredentials, LakebaseError
 from batten.umf_postgres.hosted import connect_once
 from batten.umf_postgres.local.provision import create_login_role
@@ -74,7 +74,7 @@ def _probe(connection: Any) -> str:
 
 
 def probe_command(argv: list[str], admit: Admit) -> int:
-    parser = argparse.ArgumentParser(prog="batten-databricks lakebase-probe")
+    parser = ArgumentParser(prog="batten-databricks lakebase-probe")
     parser.add_argument("bundle", type=Path)
     parser.add_argument("deployment", type=Path)
     args = parser.parse_args(argv)
@@ -128,7 +128,7 @@ def write_new(outputs: dict[Path, bytes]) -> None:
 
 
 def prepare_command(argv: list[str], admit: Admit) -> int:
-    parser = argparse.ArgumentParser(prog="batten-databricks tables-prepare")
+    parser = ArgumentParser(prog="batten-databricks tables-prepare")
     parser.add_argument("bundle", type=Path)
     parser.add_argument("deployment", type=Path)
     for name in ("--configuration", "--prepared-migration", "--binding"):
@@ -197,7 +197,7 @@ def tables_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def tables_command(argv: list[str], admit: Admit) -> int:
-    parser = argparse.ArgumentParser(prog="batten-databricks tables-migrate")
+    parser = ArgumentParser(prog="batten-databricks tables-migrate")
     tables_arguments(parser)
     args = parser.parse_args(argv)
     try:

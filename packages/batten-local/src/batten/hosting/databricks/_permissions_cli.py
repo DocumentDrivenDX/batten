@@ -9,6 +9,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from batten.asgi.approval import decision_id
+from batten.hosting.local.artifacts import ArgumentParser
 from batten.permissions import (
     Approver,
     GrantSet,
@@ -27,10 +28,11 @@ from ._stores import ledger_key
 Release = tuple[str, str]
 Sink = Callable[[dict[str, object]], None]
 PAGE = 500
+READINGS = 3
 
 
 def parser() -> argparse.ArgumentParser:
-    top = argparse.ArgumentParser(prog="batten-databricks permissions")
+    top = ArgumentParser(prog="batten-databricks permissions")
     top.add_argument("--schema", default="batten_store")
     top.add_argument("--ledger", default="default")
     sub = top.add_subparsers(dest="command", required=True)
@@ -243,6 +245,17 @@ def beyond_pending(
     return found
 
 
+async def one_reading(
+    ledger: Ledger, release: Release
+) -> tuple[Sequence[Listed], GrantSet]:
+    for _ in range(READINGS):
+        before = await ledger.grants(*release)
+        items = await ledger.listing()
+        if (await ledger.grants(*release)).version == before.version:
+            return items, before
+    raise PermissionsError("approval_conflict")
+
+
 def ignore(found: dict[str, object]) -> None:
     return None
 
@@ -263,9 +276,8 @@ async def approve_release(
         done.append(found)
         emit(found)
 
-    items = await ledger.listing()
+    items, held = await one_reading(ledger, release)
     ours = [i for i in items if (i.request.application, i.request.revision) == release]
-    held = await ledger.grants(*release)
     others = sum(i.status == "pending" for i in items) - sum(
         i.status == "pending" for i in ours
     )
@@ -288,11 +300,12 @@ async def approve_release(
             status, reason = "failed", error.code
         out(line(item, status, reason))
         stopped = status == "failed"
-    ended, already = 0, 0
+    ended, absent, already = 0, 0, 0
     for found in beyond_pending(ours, expected, held):
         if found is None:
             already += 1
             continue
+        absent += found["status"] == "not_requested"
         ended += found["status"] != "not_requested"
         out(found)
     lines = [d for d in done if "request" in d]
@@ -309,9 +322,11 @@ async def approve_release(
         "dry_run": dry_run,
         **counts,
         "ended": ended,
+        "not_requested": absent,
         "already_approved": already,
         "other_pending": others,
-        "complete": bool(ours) and counts["left"] == counts["failed"] == ended == 0,
+        "complete": bool(ours)
+        and counts["left"] == counts["failed"] == ended == absent == 0,
     })
     return done
 

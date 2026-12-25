@@ -178,15 +178,17 @@ python -P -m batten.hosting.databricks permissions approve-release BUNDLE DEPLOY
   `--as`, or one that needs another one: a second, different `--as` value must run it.
 - **Expected keys not pending.** An expected key whose request is denied, revoked, expired or
   withdrawn has a line with that status and the reason `ended`. An expected key the release did not
-  request has a `not_requested` line.
-- **The summary line** comes last. It counts the expected requests that were already approved and
-  the pending requests of other applications and revisions (`other_pending`). Those requests are not
+  request has a `not_requested` line, and the run exits 1: a release that asks for less than the list
+  you reviewed is not that release. The pending, expected requests are still approved before the exit.
+- **The summary line** comes last. It counts the expected requests that were already approved, the expected keys
+  that were not requested (`not_requested`), and the pending requests of other applications and revisions (`other_pending`). Those requests are not
   listed and never touched.
 - **It stops at the first failed approval.** What was approved before it stays approved and has
   already been printed; the rest are `not_attempted`. An error inside the run, such as a ledger
   that stops answering, is a `failed` line followed by the summary.
 - **Exit status** is 0 only when the release has requests and none of them is left pending, failed
-  or ended. Exit 1 when nothing is found, or when a request is left, failed or ended. A refused
+  or ended and every expected key was requested. Exit 1 when nothing is found, when a request is left,
+  failed or ended, or when an expected key was not requested. A refused
   command exits 2: bad arguments, or documents that do not admit.
 - **`--dry-run`** decides nothing. Where the real run would refuse `--as` as the requester or an
   author, it prints `failed` with `approval_self`. Where a credential would still need another
@@ -202,6 +204,8 @@ python -P -m batten.hosting.databricks permissions approve-release BUNDLE DEPLOY
   A connection string to another installation whose `BATTEN_LEDGER_KEY` differs is refused when the
   ledger is read, because every row's integrity value is checked. Two installations that share a
   ledger key are not protected this way.
+
+Option names are written in full: `--a` for `--as` is refused, on this command and on every other `batten` and `batten-databricks` command.
 
 `--as` is taken as given, as for `approve`: nothing ties it to whoever runs the command, and the
 ledger refuses it only when it is the requester or one of the release's `authors`.

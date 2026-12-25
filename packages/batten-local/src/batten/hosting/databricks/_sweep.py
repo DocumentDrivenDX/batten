@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
-import argparse
 import time
 from pathlib import Path
 
 from batten.databricks.volumes import FilesBounds, sweep
+from batten.hosting.local.artifacts import ArgumentParser
 
 from ._files import HttpFilesApi
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--host", required=True, help="https://<workspace host>")
     parser.add_argument("--token-file", required=True, help="the operator's token")
     parser.add_argument("--root", required=True)
