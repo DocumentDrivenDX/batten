@@ -1,3 +1,4 @@
+from ._issuer import Endpoints, Issuer
 from ._memory import MemorySignInData, MemorySignInStore
 from ._store import (
     Attempt,
@@ -22,10 +23,17 @@ from ._store import (
     new_record,
     revocation,
 )
+from ._token import IdToken, Refused
+from ._transport import Answer, Transport, TransportError, https_transport
 
 __all__ = [
+    "Answer",
+    "Endpoints",
+    "IdToken",
+    "Issuer",
     "MemorySignInData",
     "MemorySignInStore",
+    "Refused",
     "Attempt",
     "CredentialError",
     "EndReason",
@@ -41,10 +49,13 @@ __all__ = [
     "Session",
     "SignInStore",
     "StoredSession",
+    "Transport",
+    "TransportError",
     "claim_record",
     "complete_record",
     "digest",
     "handle_hash",
     "new_record",
+    "https_transport",
     "revocation",
 ]

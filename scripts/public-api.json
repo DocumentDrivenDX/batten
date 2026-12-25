@@ -1348,7 +1348,15 @@
     "digest",
     "handle_hash",
     "new_record",
-    "revocation"
+    "revocation",
+    "Answer",
+    "Endpoints",
+    "IdToken",
+    "Issuer",
+    "Refused",
+    "Transport",
+    "TransportError",
+    "https_transport"
   ],
   "batten.hosting.sources": [
     "IdentitySource",
