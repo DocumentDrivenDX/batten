@@ -948,8 +948,10 @@ included. So:
    db.execute(sql.SQL("ALTER ROLE notebook_host PASSWORD {}").format(sql.Literal(verifier)))
    ```
 
-   Whether the platform's roles API can create a password login with a password it generates itself, which
-   would keep the password out of SQL text, was not checked. This is open.
+   Do not try the platform's roles API for this. On Autoscaling projects a role made through it gets a password
+   the platform generates, but the role carries `REPLICATION`, which neither `ALTER ROLE` (the role belongs to the
+   control plane) nor the API can remove, so UMF's install check refuses it as the host login (checked on a
+   throwaway project on 2026-12-25). The login created in SQL, as above, stays the route.
 3. Put the whole connection string in that secret: `host`, `port`, `dbname`, `user`, `password`,
    `sslmode=verify-full` and `sslrootcert=/etc/ssl/certs/ca-certificates.crt`.
 4. Bind the data with the DSN binding, `{"connection": "dsn", "identity": "shared"}`, and name the login as
