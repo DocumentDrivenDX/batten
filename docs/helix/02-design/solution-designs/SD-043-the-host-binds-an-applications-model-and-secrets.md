@@ -331,41 +331,100 @@ The code cannot set an endpoint, a budget, a workspace or an identity.
 workspace client that batten already builds for the principal check. Its task factory refuses to
 create definitions; creating them stays with `job-definitions`.
 
+**What `from_environment` does not carry.** The private constructor also takes `liveness`,
+`realtime_keepalive` and `limits`. `from_environment` sets the parts of `limits` that the
+environment carries (`store_connections` and `agent_connections` from the connection budget, and
+`token_seconds`) and takes nothing else: not `liveness`, not `realtime_keepalive`, and not
+`max_concurrency`, `timeout_seconds` or `admission_seconds`. Nothing outside batten's tests sets
+them. A deployed embedded host uses their defaults; this record adds no way to change them.
+
 **Tests, batten's and an application's.** An application tests its own host, and today its harness
-puts batten's keys into the environment. After this record, tests use a public fake **platform**,
-not a second way to bind:
-- `batten.hosting.databricks.testing.FakeWorkspace(host, secrets={key: value},
-  models={endpoint: backend}, principal=...)` stands in for the workspace:
-  - it answers scope reads for the bound scope;
-  - it answers serving calls to the bound endpoints with a scripted backend;
-  - it answers the principal check and the jobs API.
-- The bindings still come from the test's own prepared documents. The fake only answers for what
-  those documents name, so a test exercises the production path, refusals included.
-- **Where it lives.** The fake, and every entry or constructor path that accepts it, ship in a
-  distribution of their own, `novirhyza-batten-testing` (module `batten.testing`). That
-  distribution is in neither lock. `from_environment`, `job_main` and the stock entries take no
-  fake. The private constructor is reached from outside batten's main distribution only by the test
-  support.
-- **The control is the start check that already exists.** ADR-024 decisions 3 and 5 refuse an App
-  or job process that has a distribution installed that is neither locked nor the one declared
-  application wheel. In an App, the declared install file cannot even install it. No lock widens,
-  and no accepted text changes.
-- **What a test process does about the start check.** A test environment has the test support
-  installed, and the real entries always run the check, so tests do not use the real entries. The
-  test entries load the test's prepared documents with batten's `load`, which checks the documents
-  and the digest but not the installed environment. That is the split ADR-024 decision 6 already
-  makes for preparation, which calls only `load`.
-- **What this guarantees, and what it does not.**
-  - It stops a deployment that carries batten's test support.
-  - The control is the start check, which batten's entries always run: `from_environment` on the
-    App route, `job_main` and the stock command on the job route.
-  - Application code that goes around batten's entries on purpose skips it, on either route: an
-    App whose own code builds the host around `from_environment`, or a job whose own entry point
-    goes around `job_main`. That code runs inside the host's process. The release review and the
-    approval are the control for it, as they are for any direct use of the platform's client.
-- **One more distribution to build.** Batten builds it with the others, at the same version. A
-  release would publish it, because applications install it from the package index for their own
-  tests. That is a ninth publishing leg, and the owner registers its trusted publisher once.
+puts batten's keys into the environment, or hand-writes the documents with batten's private
+helpers. After this record, tests use a public fake **platform** and batten's own preparation, not
+a second way to bind or a second writer of documents.
+
+- **Where it lives.** Everything below ships in a distribution of its own,
+  `novirhyza-batten-testing`, with one module, `batten.testing`. That is the only name: the fake is
+  `batten.testing.FakeWorkspace`. The distribution lives under `packages/` in batten's repository,
+  so an application that pins batten by git revision installs it the same way, by subdirectory. It
+  is in neither lock. `from_environment`, `job_main` and the stock entries take no fake. The private
+  constructor is reached from outside batten's main distribution only by the test support.
+- **The test host entries.** `batten.testing.embedded_host(bundle, deployment, digest, *,
+  workspace, ...)` and `batten.testing.run_job(bundle, deployment, digest, *, workspace, ...)` take
+  the bundle, the deployment folder and the expected digest, as the real entries do through the
+  environment, and call batten's `load` themselves. They do not take documents, bindings, keys or
+  authors from the test. They also accept `liveness`, `realtime_keepalive` and `limits`, for batten's
+  own tests.
+
+**What the test support provides, and what it does not:**
+
+| Need | Provided? | How, or what a test does instead |
+|---|---|---|
+| A test's prepared documents | Yes | `batten.testing.prepare(...)` runs preparation's own code (below) into a folder and returns the bundle, the folder and the digest |
+| Scope reads for the bound scope | Yes | `FakeWorkspace(host, secrets={key: value}, ...)`; it answers only for the scope the documents bind |
+| Serving calls to the bound endpoints | Yes | `FakeWorkspace(..., models={endpoint: backend})`, with a scripted backend |
+| The principal check | Yes | `FakeWorkspace(..., principal=...)` |
+| The signed-in person's own read (groups), made by the verifier | Yes | `FakeWorkspace(..., people={token: Person(user, groups)})`; the verifier the test entries build reads it, so a test no longer patches the verifier |
+| The jobs API | Yes | The fake records the calls; the task factory refuses definitions, as in production |
+| Provisioning the stores | Yes | `batten.testing.provision(deployment, database)`, the same code as `stores-migrate --provision` |
+| Approving requests | Yes | `batten.testing.approve(deployment, database, workspace, requests=...)`, signing with the ledger key the fake serves for the bound scope, so the host reads the same key back |
+| The bindings batten builds, without a host | Yes | `batten.testing.bindings(bundle, deployment, digest, workspace=...)` returns the built model, secrets and jobs bindings: the derived alias identity, the jobs client and its refusing task factory |
+| An in-memory store family | No | A test that serves requests or touches a store uses PostgreSQL |
+| A way to set a binding directly | No | A test changes its preparation inputs and prepares again |
+
+The serving, bound-scope and jobs rows arrive with slices 2, 3 and 4; the rest with slice 1 (section
+11). Until slice 3, `approve` and the host read the ledger key from the test's environment.
+
+**PostgreSQL.** The test host entries need PostgreSQL: the host they start opens the stores, the
+ledger and the audit record. `provision` and `approve` need it too. A test without a database can
+still check:
+- preparation's output and printout, with `prepare`;
+- `load` and its refusals: a missing or ambiguous binding, a workspace host that does not match, a
+  collision of keys, a changed digest;
+- the bindings batten builds, with `bindings`: alias identity, the scope and keys read, the jobs
+  client and the refusal to create definitions.
+
+It cannot serve a request or run a job.
+
+**One writer of documents.** Preparation is a repository script today,
+`scripts/prepare_databricks_app.py` (488 lines), with its helpers `scripts/app_install.py` and
+`scripts/prepare_postgres_install.py`, built on batten's private `_deployment`, `_relational`,
+`_stores_binding` and `_channels` modules. An application cannot call it from an installed batten.
+- Its core (reading the inputs, building the bindings, writing the documents, the install file and
+  the operations, and computing the digest) moves into an installed private module of the main
+  distribution, `batten.hosting.databricks._preparation`.
+- The script keeps its name, its arguments and its output, and becomes a thin command over that
+  module. ADR-024's text, which names the script, stays true.
+- `batten.testing.prepare` calls the same module. There is no second writer.
+- Slice 1 makes the move. It costs about 450 lines, almost all moved rather than new, and changes
+  no output.
+- It is not an operator command. It adds nothing to ADR-025's lists of commands, and it still
+  calls only `load` and runs in a build environment, as ADR-024 decision 6 says. Making
+  preparation an installed command is left to the owner (section 12).
+
+**The control is the start check that already exists.** ADR-024 decisions 3 and 5 refuse an App or
+job process that has a distribution installed that is neither locked nor the one declared
+application wheel. In an App, the declared install file cannot even install it. No lock widens,
+and no accepted text changes.
+
+**What a test process does about the start check.** A test environment has the test support
+installed, and the real entries always run the check, so tests do not use the real entries. The
+test entries call `load`, which checks the documents and the digest but not the installed
+environment. That is the split ADR-024 decision 6 already makes for preparation, which calls only
+`load`.
+
+**What this guarantees, and what it does not.**
+- It stops a deployment that carries batten's test support.
+- The control is the start check, which batten's entries always run: `from_environment` on the App
+  route, `job_main` and the stock command on the job route.
+- Application code that goes around batten's entries on purpose skips it, on either route: an App
+  whose own code builds the host around `from_environment`, or a job whose own entry point goes
+  around `job_main`. That code runs inside the host's process. The release review and the approval
+  are the control for it, as they are for any direct use of the platform's client.
+
+**One more distribution to build.** Batten builds it with the others, at the same version. A
+release would publish it, because applications install it from the package index for their own
+tests. That is a ninth publishing leg, and the owner registers its trusted publisher once.
 
 *Not chosen:* **a second layer that refuses the test support where the platform marks a process as
 an App or as job compute.**
@@ -750,11 +809,50 @@ the jobs client and the authors, it reads no environment name, no settings file 
 
 ## 6. What an application changes
 
+A step that an application has already taken is listed so that the list is complete, not as work
+outstanding.
+
+### What every application changes
+
+**Its build and CI.** From slice 1 on, every run of preparation passes `--authors` or
+`--no-authors`; a run that passes neither is refused. That includes an application's own build and
+any CI test that runs preparation.
+
+**Its App's build function.** An App that wraps `from_environment` in a build function of its own
+splits it in two: one function makes the host (`from_environment` in the App), and one wraps a
+host it is given (the application's routes, middleware and lifespan). A test then passes in the
+host from `batten.testing.embedded_host` and wraps it with the same code. The App's start line
+does not change. In an App this is about fifteen lines.
+
+**Its tests.**
+- `novirhyza-batten-testing` joins the application's development dependencies, at the same
+  version as batten, or at the same git revision and subdirectory for an application that pins
+  batten by revision. It never joins the App's or the job's install.
+- Tests that assert fields batten will own (the model alias's identity, the jobs client, the task
+  factory) are rewritten against the test support: `bindings` without a database, the host entries
+  with one. That is more than moving keys out of the environment, because the test no longer
+  builds those fields and so asserts what batten built from the documents.
+- A harness that hand-writes the documents with batten's private helpers, patches the installed
+  check, patches the verifier, or provisions and approves with private classes, moves to
+  `prepare`, the test host entries, the fake's person read, `provision` and `approve`
+  (decision 2).
+
+**When an application moves.**
+- The author line must leave the App's configuration in the same change as the pin move that
+  includes slice 1. Otherwise the App is refused at start, because slice 1 refuses
+  `BATTEN_MANIFEST_AUTHORS` there.
+- An application that moves its pin between slices takes each landed slice's changes at that move:
+  slice 1's at the move that includes slice 1, slice 2's at the move that includes slice 2, and so
+  on.
+- An application may instead wait and move once, after the last slice it needs. Until then the fix
+  in progress keeps the author rule on for it.
+- The order of slices does not change for either.
+
 ### An application with a settings file of its own
 
 Two steps, with no release that reads both the old and the new form.
 
-**Step 1. Now, without batten.**
+**Step 1. Now, without batten** (if not already done).
 - The owner check always asks.
 - Such an application may already declare `people`. Its file's switch then could never widen
   anything without the ledger grant: switched off meant that every run was skipped.
@@ -763,8 +861,9 @@ Two steps, with no release that reads both the old and the new form.
   - catch only `not_known`, as "not confirmed", and skip;
   - let every refusal fail the run, with its code.
 
-**Step 2. After batten's slices 2 to 4.** One pull request moves the batten pin and changes the App
-and the job together. It deletes:
+**Step 2. After batten's slices 2 to 4,** or at each pin move as above. One pull request moves the
+batten pin and changes the App and the job together, with the changes every application makes. It
+deletes:
 - the settings file and the code that reads and checks it;
 - the application's own secret-scope reader, and the loop that writes batten's secrets into
   `os.environ`;
@@ -789,7 +888,7 @@ transports.
   to the install step, once for both.
 - The stores and app-data binding inputs gain `secretKeys`. The key names must match the names the
   install wrote, for example the identity key's.
-- Preparation gains the model and secrets binding inputs, and `--authors` (after slice 1). The
+- Preparation gains the model and secrets binding inputs, and `--authors` or `--no-authors` (from slice 1 on). The
   App's configuration loses `BATTEN_MANIFEST_AUTHORS`.
 - The App's start line is the launcher's, if SD-038 has landed by then.
 
@@ -808,12 +907,12 @@ Such an application:
 - gives preparation a model binding and a secrets binding;
 - drops its environment names and App secret resources for batten's keys (and for a stored
   connection address), and grants its App's principal `READ` on the scope;
-- moves its own host tests from environment keys to `FakeWorkspace`;
+- makes the changes every application makes, above;
 - prepares again and is approved again.
 
 Its hooks, `execution` and transports do not change. An application that sets none of the removed
-fields in code changes only its pin, its deploy files, its release builder's binding inputs and
-its test harness.
+fields in code still makes the changes every application makes: its pin, its deploy files, its
+release builder's binding inputs, its App's build split, and its tests.
 
 ## 7. Files preparation did not write
 
@@ -837,13 +936,16 @@ These are requests to each owner. This record edits none of them.
 | Pull request | Bearing | Request |
 |---|---|---|
 | 317 (ready): operator credential reads through the secrets resolver, recorded | Slice 3 builds on it (`provider_secrets`, recorded host reads, notify credentials read per send) | Land it first. Slice 3 starts from it |
-| 315 (draft, SD-038 slice 1) | Adds `batten.lakebase.read_secret` (`NAME` or `NAME_FILE`) for the same three keys and for the workspace client's secret. Adds a required `platform` field to the host document. Touches the same files as slices 2 and 3 | Return the three key reads to `main`'s plain reads, so that slice 3 moves them into the binding. Keep the reader private, for the bootstrap workspace credential only, and out of `public-api.json` |
+| 315 (draft, SD-038 slice 1) | Adds `batten.lakebase.read_secret` (`NAME` or `NAME_FILE`) for the same three keys and for the workspace client's secret. Adds a required `platform` field to the host document. Changes the `EmbeddedHost` constructor that slice 1 makes private, and touches the same files as slices 2 and 3 | Return the three key reads to `main`'s plain reads, so that slice 3 moves them into the binding. Keep the reader private, for the bootstrap workspace credential only, and out of `public-api.json` |
 | 304 (draft, SD-038) | The design behind 315 | Amend the record as section 10 says |
 | 303 (draft, SD-040, one release on two hosts) | A second host for the same release needs the same model and secrets shapes | Please take the shapes of decisions 3 and 4 for the second host's document, rather than define new ones |
 | 327 (ready, approve a release's expected requests) | Authors decide who may approve | No change needed. After slice 1, which goes first, the authors it checks against come from an approved document |
 
 **Order:**
-1. SD-043 slice 1 (authors and policy), at once. It touches none of these drafts.
+1. SD-043 slice 1 (authors and policy), at once. It is independent of PR 317. It and draft 315
+   both change the `EmbeddedHost` constructor: this slice makes it private, and 315 adds
+   `platform=` to it and makes `from_environment` require the launcher. Whichever lands second
+   rebases onto the other.
 2. PR 315, reduced as above.
 3. SD-043 slice 2 (model), either side of PR 315.
 4. SD-043 slice 3 (secrets, `directory:` included), on top of PR 315's platform field and strict
@@ -972,8 +1074,11 @@ Each change is made in the pull request of its slice, with these sentences or cl
 
 Sizes are rough, including tests.
 
-1. **Authors and policy.** First: it is independent of the other slices and of drafts 315 and 317,
-   and it restores a control that is silently off today (section 2.4).
+1. **Authors and policy.** First: it restores a control that is silently off today (section 2.4).
+   It is independent of the other slices and of PR 317. It is not independent of draft 315: this
+   slice makes private the constructor that 315 changes (315 adds `platform=` to it, and its
+   `from_environment` requires the launcher). Whichever of the two lands second rebases onto the
+   other.
    - `authors` in the environment document, required; `--authors` or the explicit `--no-authors`,
      printed at preparation.
    - `BATTEN_MANIFEST_AUTHORS` leaves `NAMES` and is refused at start in the App and the job.
@@ -983,16 +1088,38 @@ Sizes are rough, including tests.
      The runtime reads are exactly the three entries: the embedded App, the job and the standalone
      App.
    - The `EmbeddedHost` constructor becomes private, because its `authors` argument is a route
-     around this slice. This slice creates `novirhyza-batten-testing` with a test host entry that
-     takes what the constructor takes today. Slices 2 and 3 add the fakes and drop the key
-     arguments.
+     around this slice.
+   - This slice creates `novirhyza-batten-testing` (decision 2):
+     - its packaging under `packages/`, a release matrix leg (eight projects today, nine after),
+       and its place in the version check, the boundary model and `public-api.json`;
+     - the test host entries, which take the bundle, the deployment folder and the digest and call
+       `load`;
+     - `prepare`, `provision`, `approve` and `bindings`, and the parts of `FakeWorkspace` that
+       exist before slices 2 to 4: the principal check and the person's own read.
+
+     Until slice 3, the test host entries and `approve` read batten's keys from the test's
+     environment, as the host does today; they take no key arguments. Slices 2 to 4 add the
+     serving, bound-scope and jobs parts of the fake, and slice 3 moves the keys into the fake's
+     scope.
+   - Preparation's core moves into `batten.hosting.databricks._preparation`, with the script as a
+     thin command over it (decision 2).
    - An application that calls the constructor directly today changes:
      - its App calls `from_environment` with its bindings;
-     - its tests use the test host entry.
+     - its tests use the test host entries.
 
-     Batten's own tests that construct the host move the same way.
+     Batten's own tests that construct the host move the same way: about nine test files.
 
-   About 350 lines. It replaces the variable that the fix in progress honours.
+   About 1,600 lines, most of them moved rather than new:
+   - authors and policy, with tests, about 300;
+   - the private constructor and the test host entries, about 150;
+   - the new distribution's packaging, release leg and checks, about 150;
+   - preparation's core moved, about 450;
+   - `prepare`, `provision`, `approve`, `bindings` and the first parts of the fake, about 250;
+   - batten's own tests moved, about 300.
+
+   It may land as two pull requests in order: first the moved preparation and the test support,
+   then authors, policy and the private constructor. It replaces the variable that the fix in
+   progress honours.
 
    *An application can then delete:* the authors line of its App configuration and its job
    parameters.
@@ -1002,7 +1129,7 @@ Sizes are rough, including tests.
    - `DatabricksBindings.model_limits` as the one home of limits, and the agent windows with the
      profile and revision batten sets.
    - One builder for every entry point; the standalone host refuses `model`.
-   - The model part of `FakeWorkspace`, in the new `novirhyza-batten-testing` distribution.
+   - The serving part of `batten.testing.FakeWorkspace`, about 100 lines of the total.
    - `DatabricksBindings.model`, the public `serving_alias` and `AgentBindingConfig.model_limits`
      removed.
    - Preparation writes and prints the binding.
@@ -1019,7 +1146,7 @@ Sizes are rough, including tests.
      read through the source in the App and the job, with the environment names refused there.
    - Notify through the same source.
    - The collision refusals.
-   - The secrets part of `FakeWorkspace`.
+   - The bound-scope part of `batten.testing.FakeWorkspace`, about 100 lines of the total.
    - `DatabricksBindings.secrets` removed.
 
    If SD-038 is not accepted, the slice lands on `main` without the `directory:` form and without
@@ -1033,8 +1160,9 @@ Sizes are rough, including tests.
 4. **Jobs client.**
    - Batten builds the jobs API and a task factory that refuses definitions.
    - `jobs_api` and `jobs_task` removed.
+   - The jobs part of `batten.testing.FakeWorkspace`.
 
-   About 150 lines.
+   About 200 lines.
 
    *An application can then delete:* its jobs client and task factory. After slices 2 to 4 it has
    no settings file left.
@@ -1064,7 +1192,16 @@ These are decisions of the record, each one open to the owner's overrule:
 6. **An embedded application's page files are left for a record of their own** (section 7).
 7. **The author list is required; an empty one must be explicit** and is printed as "control off".
    This bears on whether a deployment needs a second person (decision 10).
-8. **A new test-support distribution,** in neither lock, published with each release; its trusted
-   publisher needs registering once (decision 2).
+8. **A new test-support distribution,** `novirhyza-batten-testing` (module `batten.testing`), in
+   neither lock, published with each release; its trusted publisher needs registering once. Its
+   surface is the list in decision 2: it prepares, provisions and approves with batten's own code,
+   offers no in-memory store family, and its host entries need PostgreSQL (decision 2).
 9. **One public way into the embedded host:** `from_environment`; the constructor becomes private
    (decision 2).
+10. **Preparation's core moves into an installed private module,** so that the script and the test
+    support share one writer of documents. The script keeps its name and output, so ADR-024's text
+    stays true, and preparation is not added to ADR-025's lists of commands. Whether preparation
+    should become an installed command of its own, which would add to those lists, is the owner's
+    decision; this record does not make it (decision 2).
+11. **An application may move its pin at each slice or once at the end,** and the author line
+    leaves its App in the same change as the move that includes slice 1 (section 6).
