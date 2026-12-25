@@ -26,7 +26,7 @@ keeps its form and is documented as not secret; grants are decided by the perman
 told; and at a link batten moves a person's grants as well as their exclusions. Nothing is built; until
 slice 1 lands the rule of section 2 stands. The record is read at main `780d1666`, with
 [#319](https://github.com/DocumentDrivenDX/batten/pull/319) (`OperationCall.person_id`, at `dcaf24a0`),
-and the drafts SD-039 (#305, `790e95bc`) and SD-040 (#303, `ee41a6bf`).
+SD-039 as the owner accepted it (#305, `7e354492`), and the draft SD-040 (#303, `ee41a6bf`).
 
 ## 1. The question
 
@@ -72,10 +72,11 @@ Paths are in `packages/`.
 - **CONTRACT-035 states today's rule** in its row table and in decision rule 1. CONTRACT-036 rule 5
   says access records use the directory's `subject`, "what `Actor.subject` is, or would be". SD-034
   5.4 states the invited exception.
-- **No link exists in code.** SD-039 3.10 (not accepted) designs `person-link`. A `linked` operation,
-  run for the application after a link, is assumed here and proposed, not decided: it is a
-  coordinator's choice for this item, in no record and not accepted by the owner. This record does not
-  rely on any application declaring it (section 5).
+- **No link exists in code.** SD-039 3.10, accepted by the owner on 2026-12-25, designs two things: an
+  automatic merge of a new sign-in into the person who holds its verified email, and the operator's
+  `person-link` for two ids of one human that no email ties together. It also designs the optional
+  `linked` step, which `person-link` starts after it commits. This record does not rely on any
+  application declaring `linked` (section 5).
 - **The login pins.** Where the stores binding lists `identity`, `identity_pins` maps each login to its
   workspace user number: the roster is pinned at start (`_stores.py`, `roster_pins`), and the door pins
   every person it admits, group guests included (`Door.admit`). Only a group person who has never
@@ -214,15 +215,17 @@ the directory as the person who writes the grant. Batten never turns an email in
 
 ## 5. A link
 
-Statements about SD-039 3.10, checked against the record at `790e95bc`:
+SD-039 3.10, at `7e354492`:
 
-- Confirmed. After `person-link`, the new sign-in signs as the earlier id, and the newer id is never
-  signed again.
-- Confirmed. `person-link` starts `joined` for each admission it moves, so invitation allow rows are
-  written again for the earlier id.
-- Confirmed. Any other row the application wrote under the newer id, grants included, is left behind
-  and matches nobody.
-- **One correction.** A link joins two `invited:` ids only, because the outside signer signs no other
+- **An automatic merge moves nothing.** A new sign-in whose verified email one earlier person holds is
+  bound to that person at its first admission. No newer id is ever minted, so no grant, exclusion or
+  application row was ever written under one, and nothing moves. `linked` is not started.
+- **`person-link` is the only move.** For two ids of one human that no email ties together, the
+  operator's `person-link` binds the newer id's sign-ins to the earlier id; the newer id is never signed
+  again. In its one transaction it moves the newer id's admissions and its grant rows (below). After
+  it commits, it starts `joined` for each admission it inserted and then the release's `linked` step,
+  once, if the release declares one.
+- **A link joins two `invited:` ids only, because the outside signer signs no other
   prefix (SD-040 3.3). Invited people's grants are id-keyed under every alternative of section 3. So
   the decision does not change what a link does to grants. It does not create a link for workspace
   people either.
@@ -241,10 +244,9 @@ its rows itself, with no application code:
   allow and deny, expired or not, gets the earlier id as its `subject`. Nothing else in the row
   changes, its `id` included. It is one statement, so there is one code path for every row.
 - **In which transaction.** The link's own: the link binding, the moved admissions, the removals, the
-  moved grant rows and the audit row commit together, or nothing does. A failed move refuses the link
-  and leaves both ids as they were. That `person-link`, run in the operator profile, may write the
-  grant record of a shared installation with SD-040's signers is to be confirmed with SD-039's link
-  slice; no accepted record says so yet.
+  moved grant rows and the audit row commit together, or nothing does (SD-039 3.10). A failed move
+  refuses the link and leaves both ids as they were. The operator profile's grants on the grant
+  record of a shared installation with SD-040's signers are SD-040 3.9's.
 - **When the earlier id already holds a row on the same thing.** Both rows are kept. Nothing is merged
   or deleted, because the decision already settles it: a deny wins over any allow (CONTRACT-035 rule
   2), and among allows the one that has not expired applies. So the result is the union of both
@@ -254,8 +256,8 @@ its rows itself, with no application code:
   operator settles the rows through the application and runs the link again.
 - **What `joined` adds.** `person-link` still runs `joined` for each moved admission, which may write an
   allow row the move already brought over. A duplicate allow changes no decision.
-- **The record of the move.** The link's audit row (`identity:linked`, proposed in SD-039 and to be
-  confirmed there) gains the number of allow rows and of deny rows moved. No row of the grant record is
+- **The record of the move.** The link's audit row, `identity:linked` (SD-039 3.10), carries both ids
+  and the counts of admissions and grant rows moved, with allow rows and deny rows counted apart. No row of the grant record is
   copied into the audit.
 
 **What stays the application's choice: its own records.** Owner columns, and any record it keeps beside
@@ -263,12 +265,12 @@ the grant record, are the application's, and batten does not move them.
 
 - Whether a linked person's records follow them, or a link is refused while the newer id owns records,
   is each application's policy. An application whose policy is to refuse needs the link stopped before
-  it happens; today that is the operator's check before running `person-link`. `linked`, if accepted,
-  runs after the link and is not that hook.
+  it happens; today that is the operator's check before running `person-link`. `linked` runs after
+  the link commits and is not that hook.
 - **The access record of CONTRACT-035 rule 6 is one of the application's own records.** After a link the
   decision is right at once, but an application that keeps an access record must recompute it for the
   earlier id: until it does, a moved deny is not yet in the row-level backstop, and moved allows give no
-  rows. It recomputes in `linked`, if accepted, or in its operator's step after the link.
+  rows. It recomputes in its `linked` step, or in its operator's step after the link.
 
 The alternatives the owner did not choose: batten moving deny rows only, leaving allows to each
 application; each application moving its rows in `linked`; refusing the link while a deny row names the
@@ -392,8 +394,8 @@ The Databricks directory provider is not in it.
 - **CONTRACT-036 rule 5.**
 - **SD-034 5.4:** the bullet "Entitlements are decided under the permanent id" loses its exception.
 - **SD-035 3.10:** `None` on per-person.
-- **SD-039 3.10:** `person-link` moves the grant record's person rows in its transaction; its write
-  access to the grant record and `identity:linked` are to be confirmed there.
+- **SD-039 3.10:** already says that `person-link` moves the grant record's rows in its transaction
+  and counts them in `identity:linked`; it gains the allow and deny counts apart.
 - **CONTRACT-001:** what `execution(tables, people)` receives, its new public type in
   `scripts/public-api.json`, and what `person_id` means (section 3),
   with #319's notes on `PersonIdentity` and `OperationCall` in `scripts/api_notes.json`, the regenerated
