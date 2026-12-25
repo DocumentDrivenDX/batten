@@ -17,8 +17,10 @@ The core is portable. Where runs are stored and who fires schedules depends on t
 
 ## Declare
 
-Declarations go in the capability settings. A `function` names an operation the host
-admits.
+Declarations go in the capability settings. A `function` is the id of an operation the
+application declares, as written there, underscores included. Both hosts refuse at load a
+function the application does not declare. An `id` is `[a-z][a-z0-9-]{0,62}`, because on
+Databricks it forms the job's name.
 
 ```python
 settings = {
