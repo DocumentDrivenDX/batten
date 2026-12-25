@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import argparse
 import json
 import pkgutil
 import sys
@@ -43,6 +42,7 @@ from batten.hosting.databricks._stores_binding import (
     STORES_REQUIREMENT,
 )
 from batten.hosting.local.artifacts import (
+    ArgumentParser,
     parse_json,
     prepare_release,
     refusal_notice,
@@ -388,7 +388,7 @@ def prepare(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = ArgumentParser(description=__doc__)
     parser.add_argument("bundle", type=Path)
     parser.add_argument("directory", type=Path)
     parser.add_argument("identities", type=Path)

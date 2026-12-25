@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import argparse
 import asyncio
 import json
 import os
@@ -11,7 +10,7 @@ from html import escape
 from pathlib import Path
 
 from batten.contracts import Observations
-from batten.hosting.local.artifacts import LocalObservations
+from batten.hosting.local.artifacts import ArgumentParser, LocalObservations
 from batten.jobs.databricks import DatabricksJobs, JsonFactories
 from batten.umf_postgres.hosted import HostedConnection
 from starlette.applications import Starlette
@@ -241,7 +240,7 @@ def stores_migrate_command(argv: list[str]) -> int:
 
 
 def definitions_command(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="batten-databricks job-definitions")
+    parser = ArgumentParser(prog="batten-databricks job-definitions")
     parser.add_argument("bundle", type=Path)
     parser.add_argument("deployment", type=Path)
     parser.add_argument("--task-template", type=Path, required=True)
@@ -296,7 +295,7 @@ def main() -> None:
     if len(sys.argv) > 1 and sys.argv[1] in commands:
         run_command(sys.argv[1], commands[sys.argv[1]], sys.argv[2:])
         return
-    parser = argparse.ArgumentParser(prog="python -m batten.hosting.databricks")
+    parser = ArgumentParser(prog="python -m batten.hosting.databricks")
     parser.add_argument("bundle", type=Path)
     parser.add_argument("deployment", type=Path)
     provision_arguments(parser)
