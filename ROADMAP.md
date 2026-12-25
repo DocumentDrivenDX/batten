@@ -121,7 +121,9 @@ designed but not built. Nothing here is a claim about the current release.
   group admission, a join page that asks for a role's fields, invited people with UMF tables on Databricks, and a
   workspace run with a guest.
   A Databricks App signs people in through the platform, so batten has no sign-in of its own there; a host
-  outside Databricks Apps is a fallback only, and not built either.
+  outside Databricks Apps is a fallback only, and not built either. Its sign-in through
+  operator-registered OpenID Connect issuers is designed in
+  [SD-039](docs/helix/02-design/solution-designs/SD-039-sign-in-through-registered-oidc-issuers.md) (proposed).
 - **An identity directory, remaining work.** `batten.directory` ships a read-only port for the current
   person, other people and groups, an in-memory provider that the local host fills from its own people
   and groups, and a conformance suite for every provider (CONTRACT-036, slices 1 and 2 of

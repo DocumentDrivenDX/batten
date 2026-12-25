@@ -1,0 +1,489 @@
+---
+ddx:
+  id: SD-039
+  type: solution-design
+  activity: design
+  authoring:
+    home: repo
+  links:
+    - id: batten.prd
+      kind: derived_from
+    - id: CONTRACT-001
+      kind: informed_by
+    - id: CONTRACT-004
+      kind: informed_by
+    - id: CONTRACT-028
+      kind: informed_by
+    - id: CONTRACT-035
+      kind: informed_by
+    - id: SD-022
+      kind: informed_by
+    - id: SD-034
+      kind: informed_by
+    - id: SD-035
+      kind: informed_by
+    - id: SD-038
+      kind: informed_by
+    - id: ADR-024
+      kind: informed_by
+---
+
+# SD-039: Sign-in through operator-registered OIDC issuers
+
+**Status**: Proposed. Nothing is built. The standalone host for container platforms that this sign-in serves is
+SD-038, designed in parallel; one release on two hosts and one database is SD-040. Batten is read at `24080727`.
+
+## 1. The question
+
+A batten host that runs outside Databricks Apps has no platform proxy to sign people in. Some applications serve
+people who are not users of any workspace: client people who join by invitation (SD-034), and later people who
+register themselves. They must sign in on that host, through an identity provider the operator chooses, and then
+pass the same gate, roles, entitlements and audit as everybody else.
+
+What is asked:
+
+1. **Registered issuers, chosen by the operator.** Any OpenID Connect issuer; the first deployment needs one, an
+   external-customer identity tenant where people sign up with an emailed one-time passcode.
+2. **The authorization-code flow with PKCE**, and a host session cookie: host-only, `Secure`, `HttpOnly`,
+   `SameSite=Lax`.
+3. **CSRF and origin checks, and sign-out.**
+4. **The subject is `(issuer, subject)`, never an email.** The verified email is read only for the invitation
+   match of SD-034.
+5. **Platform headers are never trusted** unless the operator selects them.
+6. **The operator declares which issuers may hold which roles**, so a staff role can never be held by a subject of a
+   customer tenant.
+
+Acceptance: a tampered or expired token, a wrong audience and a forged header are refused; sign-out ends the
+session.
+
+## 2. What exists today
+
+Paths are in `packages/batten-local/src/batten/hosting/` unless given.
+
+- **The Databricks host** reads `X-Forwarded-Email`, `X-Forwarded-User`, `X-Forwarded-Access-Token` and
+  `X-Forwarded-Host` in `databricks/_forwarded.py` and `databricks/identity.py`. `identify(request)` answers an
+  `Actor` or a refusal reason (`absent`, `ambiguous`, `malformed`, `unknown`, `mismatch`), and
+  `databricks/_gate.py` audits the reason and answers the uniform `403`. The gate also checks the host header and,
+  for every method but `GET` and `HEAD`, that `Origin` is exactly the App's origin.
+- **Admission** is above that: the roster, the admitting groups (SD-022, with the person's token and a 60-second
+  read), and invitations (SD-034, the invited door in `invited/`, given a `Person(subject, user_id, email)`).
+- **What outlives a request asks again**: an agent turn at each gate, and a stream at each event and each 15-second
+  heartbeat, call `still_admitted` (SD-022 3.5).
+- **The local host** signs in its fixture people with a random cookie, `batten_local`, held in memory
+  (`batten/asgi/_identities.py`, `LocalIdentities`); its routes call `resolve(cookie)`.
+- **The stores schema** (ADR-021), component `identity`, holds the login pins, `invitations`,
+  `invitation_admissions` and `people_seen`.
+- **The locks.** The `databricks-apps` lock already holds `cryptography` 51.0.1 with `cffi` and `pycparser`, through
+  `google-auth` under `databricks-sdk`. The `local` lock holds none of them. No lock holds a JOSE or JWT library;
+  `pyjwt` is in the development environment only, through `mcp`.
+
+So there are two ways of learning who a caller is, written twice, and no third.
+
+## 3. The design
+
+### 3.1 One identity seam for every host
+
+SD-038 cuts the platform-specific part out of the gate. This design uses that seam and implements its container
+side. **The seam is the identity source:**
+
+```python
+class IdentitySource(Protocol):
+    async def identify(self, request: Request) -> SignedIn | str: ...
+    async def still_signed_in(self, session: str) -> bool: ...
+    def routes(self) -> Sequence[BaseRoute]: ...
+    def ready(self) -> bool: ...
+
+@dataclass(frozen=True)
+class SignedIn:
+    issuer: str
+    subject: str
+    session: str
+    expires: datetime
+    email: str | None
+```
+
+- `identify` answers who signed in, or a refusal reason that goes to the audit record only. It never decides roles.
+- `issuer` and `subject` together are the person as the source knows them. `email` is set only when the source
+  vouches that the address is verified, and only the invited door reads it.
+- `session` is an opaque handle the source can be asked about again: `still_signed_in` is what streams and agent
+  turns ask at their heartbeat, beside `still_admitted`.
+- `routes` are the source's own routes, which the host mounts ahead of the gate under `/_batten/sign-in/`, as
+  `/_batten/join` is mounted today. `ready` is folded into the host's readiness.
+
+The protocol is portable and lives in `batten.asgi`. SD-038 owns it, and its first slice moves the two sources
+that exist today behind it as a pure refactor; this design adds only `OidcSignIn`. Every host declares exactly one
+source, and the gate asks it and nothing else:
+
+| Source | Host | Issuer | Subject | Email |
+| --- | --- | --- | --- | --- |
+| `OidcSignIn` (this design) | The standalone host (SD-038) | The registered issuer URL | The ID token's `sub` | The token's email, only as 3.6 allows |
+| `ForwardedHeaders` (today's code, moved by SD-038) | The Databricks host | The workspace, as SD-038 writes it | `X-Forwarded-User` | `X-Forwarded-Email`, as SD-034 question 7 decides |
+| `LocalFixtures` (today's code, moved by SD-038) | The local host | `local` | The fixture person's subject | The fixture person's `email` |
+
+The forwarded token is not part of `SignedIn`. The Databricks source keeps handing it to the token vault as today;
+`OidcSignIn` never has one, so the standalone host refuses at start any capability that acts as the person
+(SD-038).
+
+**The host, not the source, turns `SignedIn` into an `Actor`.** The doors (the roster, the admitting groups,
+invitations) do it as today. The issuer-per-role rule (3.7) is applied there. One code path runs from the source to
+`Identity.check`.
+
+**Platform headers.** On the standalone host the gate never reads an `X-Forwarded-*` identity header or
+`X-Forwarded-Access-Token`, and it removes them from the request before the application sees it, as the Databricks
+gate removes the token header today, so an application's own routes cannot trust them by mistake either. "Unless the operator selects them" means
+choosing `ForwardedHeaders` as the source, which only makes sense behind the Apps proxy. No other platform's
+headers (for example a container platform's built-in sign-in) are offered: each would be one more source and one
+more path to keep, for nothing this design cannot already do.
+
+### 3.2 What the operator registers
+
+The approved environment gains `access.signIn`:
+
+```json
+{
+  "signIn": {
+    "issuers": [
+      {
+        "id": "customers",
+        "issuer": "https://issuer.example/tenant-id/v2.0",
+        "clientId": "00000000-0000-0000-0000-000000000000",
+        "clientSecret": {"secret": "sign-in-client"},
+        "scopes": ["openid", "email"],
+        "email": "claim",
+        "roles": ["client", "member"]
+      }
+    ],
+    "idleHours": 12,
+    "maxDays": 7
+  }
+}
+```
+
+- `id` is the operator's name for the issuer, used in the sign-in route and the audit. It never goes into a stored
+  subject: renaming it changes nobody's identity.
+- `issuer` must be `https`, and must equal the `issuer` of the discovery document at
+  `<issuer>/.well-known/openid-configuration` exactly.
+- `clientSecret` names a secret the host reads through CONTRACT-028, at each code exchange, so a new secret takes
+  effect without a restart. The client authenticates with `client_secret_basic`.
+- `email` is `"claim"` (the address is verified only when the token says `email_verified: true`), `"issuer"` (the
+  operator attests that the issuer verifies every address it issues; question 1) or absent (the issuer's email is
+  never read, and nobody from it can redeem an invitation with an address).
+- `roles` are the roles a subject of this issuer may hold (3.7).
+- `idleHours` and `maxDays` bound a session (3.4, question 2). The operator may shorten them, and may not set them
+  over 24 hours idle or 30 days in all.
+
+The start is refused when `access.signIn` is given on a host whose source is not `OidcSignIn`, when it is missing
+on one whose source is, when two issuers share an `issuer` URL or an `id`, when a role is not declared by the
+release, or when the stores binding lacks `identity` and `audit`.
+
+The host's origin is the operator's, in the deployment SD-038 prepares, never taken from a request. Each issuer has
+**exactly one redirect URI**, `<origin>/_batten/sign-in/callback`, which the operator registers with the issuer.
+
+### 3.3 The flow
+
+All three routes answer with `Cache-Control: no-store`.
+
+1. **Start**: `GET /_batten/sign-in/{id}?return=<path>`.
+   - `return` must be a path on this host: it starts with one `/`, has no second `/` or `\` after it, no scheme,
+     no control characters and at most 1024 bytes. Anything else becomes `/`. It is the only redirect target batten
+     ever takes from a request.
+   - The host makes a 256-bit `state`, a 256-bit `nonce` and a PKCE verifier (43 to 128 characters; method `S256`
+     only), and stores one **attempt**: the SHA-256 of `state`, the nonce, the verifier, the issuer, the return
+     path, and an expiry 10 minutes ahead.
+   - It sets a pre-session cookie `__Host-batten-attempt` holding the state (`Secure`, `HttpOnly`, `SameSite=Lax`,
+     `Path=/`, `Max-Age=600`) and redirects to the issuer's authorization endpoint with `response_type=code`,
+     `response_mode=query`, the client id, the redirect URI, the scopes, `state`, `nonce` and the PKCE challenge.
+   - When more than 10,000 attempts are open for the application, a new start is refused with `503`; the sweep
+     removes expired ones.
+2. **Callback**: `GET /_batten/sign-in/callback?code=…&state=…`.
+   - The `state` in the query must equal the one in the cookie, in constant time, and must find an open attempt,
+     which is consumed in the same statement (it can be used once). Otherwise the answer is the uniform refusal and
+     the audit says `state_mismatch` or `attempt_unknown`. An `error` from the issuer is audited as
+     `issuer_error` with its code only, never its description.
+   - The host exchanges the code at the token endpoint, with the verifier, the redirect URI and the client secret.
+     It takes only `id_token` from the answer. An access token or refresh token in it is dropped, never stored or
+     logged. `offline_access` is never asked for.
+   - It verifies the ID token (3.5). On success it creates a session (3.4), clears the attempt cookie, sets the
+     session cookie and redirects to the attempt's return path.
+3. **Sign-out**: `POST /_batten/sign-in/out`, with the gate's `Origin` check. It ends the session (3.4), clears
+   the cookie, and answers `303` to the issuer's `end_session_endpoint`, if its discovery document has one, with the
+   client id and `post_logout_redirect_uri=<origin>/`, or to `/` if not. No ID token is kept, so no `id_token_hint`
+   is sent; whether the issuer then signs the person out without a prompt is checked against the real issuer
+   (section 6). Sign-out is never a `GET`, so no page elsewhere can sign a person out.
+
+ID tokens never come from the browser: there is no implicit or hybrid flow and no `form_post`. The only token batten
+verifies is the one it fetched itself over TLS from the issuer's token endpoint.
+
+### 3.4 Sessions
+
+**A session is a row in the stores schema, and the cookie holds only a random id.**
+
+- The cookie is `__Host-batten-session`: 256 random bits, `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/`, no
+  `Domain`. The `__Host-` prefix makes browsers refuse it unless it is host-only, `Secure` and at `/`. It has no
+  `Max-Age`: it ends with the browser or with the row.
+- The row holds the SHA-256 of the id (never the id), the issuer, the subject, the verified email or none, the
+  creation time, the last-seen time, the idle and absolute expiry, and when and why it ended.
+- `identify` hashes the cookie and reads the row by its key: one indexed read per request, on every instance. A row
+  that has ended or expired, or is not there, is `session_ended`, `session_expired` or `no_session`. A cookie that
+  is not 43 URL-safe characters is `malformed` and reads nothing.
+- The last-seen time is written at most once a minute per session, so the idle expiry moves without a write per
+  request.
+- A subject holds at most 20 live sessions. The 21st ends the oldest.
+- Sign-out sets `ended_at` and `ended_reason = 'signed_out'` once; the column is set-once by the same trigger as
+  `revoked_at` and `removed_at` (SD-034 5.5). The App's login cannot delete rows or clear that column. The sweep, as
+  the operator's login, deletes rows that ended or expired more than 30 days ago.
+
+**Why no cookie signing key.** The request expected cookie signing keys from the operator and a rotation for them.
+A signed cookie lets a host trust a session without a read; batten reads anyway, because sign-out must end the
+session on every instance at the next call. With a random id looked up in the ledger, a forged cookie finds nothing,
+and there is no key to hold, leak or rotate. If the ledger cannot be read, the request is refused
+(`session_unavailable`), as SD-022 refuses on a failed pin read.
+
+**Attempts** are rows of their own, in the same component, keyed by the SHA-256 of the state, consumed by a single
+`DELETE … RETURNING`, so a replayed callback finds nothing on any instance.
+
+**Two new tables** in the stores schema, component `identity`: `sign_in_attempts` and `sign_in_sessions`, added
+by a stores migration and run by the operator's commands, as every stores migration is (SD-038).
+
+### 3.5 Verifying the ID token
+
+The verifier is about 150 lines over `cryptography`, and accepts exactly one algorithm.
+
+1. The token has three base64url parts, at most 16 KiB in all; anything else is `token_malformed`.
+2. The header is JSON with `alg` equal to `RS256` and a `kid`; any other `alg`, `none` included, or a `jku`, `jwk`,
+   `x5u`, `x5c` or `crit` header is `token_alg`. The algorithm is never chosen from the header: the header is only
+   compared with the one the verifier knows.
+3. The key is the issuer's JWK with that `kid`: `kty` `RSA`, `use` `sig` or absent, `alg` `RS256` or absent,
+   modulus at least 2048 bits. The signature is checked with PKCS#1 v1.5 and SHA-256. A failure is `token_signature`.
+4. The claims: `iss` equals the registered issuer; `aud` is the client id, or a list holding it, in which case
+   `azp` must be the client id; `exp` is in the future and `iat` not in the future, each within the skew; `nbf`, if
+   present, is past; `iat` is at most 10 minutes old; `nonce` equals the attempt's, in constant time; `sub` is
+   1 to 255 printable characters. The failures are `token_issuer`, `token_audience`, `token_expired`,
+   `token_not_yet`, `token_nonce` and `token_subject`.
+5. **Clock skew is 60 seconds**, both ways. The host's clock is the platform's.
+
+Every failure refuses the sign-in with the uniform refusal and creates nothing; the reason goes to the audit record
+only, at most ten times a minute each, as the gate's other reasons.
+
+**Issuer keys.** The discovery document and the key set are fetched on first use, not at start, so an issuer that
+is down stops new sign-ins and nothing else. Both are fetched over TLS with an explicit SSL context, which takes the
+operator's CA bundle when one is set (SD-038), with the standard library; batten makes three kinds of call only
+(discovery, keys, token exchange), each with a 10-second time-out and a 64 KiB answer limit.
+
+- The key set is kept for the answer's `max-age`, held between 5 minutes and 24 hours, 1 hour if none is given.
+- A token whose `kid` is not in the set causes one fetch of the set, at most once every 5 minutes per issuer. So
+  an issuer's key rotation is taken up at the first sign-in that uses the new key, and a stream of made-up `kid`s
+  causes at most one fetch per 5 minutes.
+- A key that leaves the issuer's set is gone at the next fetch. Sessions do not depend on keys: a token is verified
+  once, at sign-in.
+- `ready()` is true once every registered issuer's discovery document and key set have been fetched once. A host
+  that cannot reach an issuer starts and is not ready; SD-038 decides what readiness does with that.
+
+### 3.6 The subject, and the email
+
+- **The subject is the pair `(iss, sub)`.** OpenID Connect names those two together as the only stable identifier
+  ([OIDC Core 5.7](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability)). Stored as one string it
+  is `oidc:` + the percent-encoded issuer + `:` + the percent-encoded subject, with nothing left unencoded but
+  letters, digits and `-._~`, so the separator cannot occur inside either part. That string is the `subject` and the
+  `user_id` the host gives the invited door (SD-034 5.4). It is never signed into the database: the signed person is
+  the permanent id `invited:<32 hex>` (SD-035 3.3).
+- **Some issuers give a subject per application.** Microsoft's ID tokens say `sub` "is unique to a particular
+  application ID" ([ID token claims](https://learn.microsoft.com/en-us/entra/identity-platform/id-token-claims-reference)).
+  So a new client registration at such an issuer makes every person new to batten. The client id is therefore
+  part of the registration the operator keeps, and changing it is changing the issuer: people redeem new
+  invitations. This design does not read a tenant-wide id (for example `oid`) in place of `sub`; offboarding at the
+  identity provider (a later request) may store one beside the admission.
+- **The email** is read only when the registration's `email` allows (3.2), only into `SignedIn.email`, and only the
+  invited door reads it, to compare with the invitation's address (SD-034 5.2, lowercased). The gate, the doors and
+  the audit never key on it. A test checks that no other code reads it.
+
+### 3.7 Which issuers may hold which roles
+
+Each registered issuer lists the roles its subjects may hold. The doors apply it:
+
+- **At joining**, an invitation whose role the person's issuer may not hold is refused, `issuer_role`, before
+  anything is written.
+- **At every check**, a person's roles are their admissions' roles cut down to their issuer's roles. A role taken
+  away from an issuer by the operator is gone at the next call, as a removal is.
+- **At start**, a roster entry that names an issuer and subject with a role that issuer may not hold refuses the
+  start.
+
+So an application that invites a customer into a staff role, by mistake or by a flaw in its own rules, admits
+nobody. That the database accepts a host's signature only for its own issuers' subjects is SD-040's.
+
+### 3.8 Sign-out, removal, streams and agent turns
+
+| Event | What ends it | When |
+| --- | --- | --- |
+| Sign-out | `still_signed_in` is false | The next call; an open stream at its next event or 15-second heartbeat; an agent turn at its next gate |
+| Idle or absolute expiry | The same | The same |
+| Removal of the person's admission, or revocation (SD-034 5.7) | `still_admitted` is false; the session stays and admits nothing | The next call, or within 60 seconds on other instances, as SD-034 5.6 reads admissions |
+| An issuer removed from `access.signIn` | Every session of it is `issuer_unknown` | The next start |
+| The person deleted at the identity provider | Nothing in batten | The session's own expiry. The offboarding runbook removes the person's admission in batten first |
+
+The same question at the same places, so no new path: the agent policy and the stream authenticator ask
+`still_admitted` today, and on this host that asks `still_signed_in` first. A refused stream closes with no error
+frame and an agent turn ends with `policy_denied`, as for group removal.
+
+### 3.9 CSRF and origin
+
+- The session cookie is `SameSite=Lax`: a cross-site `POST`, `fetch` or form carries no cookie.
+- The gate's existing rule stays: every method but `GET` and `HEAD` needs `Origin` exactly the host's origin; a
+  request with no `Origin` is refused. That covers sign-out and the join route.
+- `GET` and `HEAD` must not change anything. Operations already keep to that (CONTRACT-001); the sign-in start
+  writes only an attempt, which is harmless, and the callback is bound to the attempt cookie by `state`.
+- The host header must be the configured host, as on the Databricks host.
+
+### 3.10 Invitations over this sign-in
+
+SD-034's invitation, link and door are unchanged; this is its slice 5b, "the invited door on a host outside Apps".
+
+1. The link is `<origin>/_batten/join#<id>.<secret>`. The join page is static and served to anybody; it reads the
+   fragment into the tab's `sessionStorage` and drops it from the address bar.
+2. With no session, the page goes to `/_batten/sign-in/{id}?return=/_batten/join`. The person signs up or signs in
+   at the issuer and comes back in the same tab, and the page takes the fragment from `sessionStorage`. **SD-034's
+   open question, whether the fragment survives a first sign-in, falls away here**: batten owns the redirect. If the
+   person finishes in another tab, the page asks them to open the link again, as SD-034 2.3 already does.
+3. The page posts to the join route, which runs SD-034 5.2 with `Person(subject, user_id, email)` from `SignedIn`.
+   The issuer's verified email must equal the invitation's address. The admission is then held by the pair, and
+   **never matched by email again**: a later sign-in finds it by `user_id`.
+
+A person signed in with no admission passes no gate: every call is the uniform `403` with `not_invited` in the
+audit, the same refusal as anybody else.
+
+**SD-034's owner questions in this form:**
+
+| SD-034 question | Here |
+| --- | --- |
+| 5. A known verified email arriving with a new user id | **Still applies**, and is likelier: a person who deletes and recreates their account at the issuer, or arrives from a second issuer, has a new pair. Question 3 below |
+| 6. A one-time confirmation link for shared links | **Falls away.** Every person who redeems an invitation, shared or not, has an email the issuer verified (3.6), or they cannot redeem. Batten sends no confirmation link |
+| A cap on open invitations per resource | **Still applies**, unchanged by sign-in. It belongs to SD-034's slice 4 ceilings; recommended there as an operator ceiling `maxOpen` per scope beside `maxUses` |
+| Roles that need extra fields at joining | **Still applies**, unchanged by sign-in. The join page that asks for them is not built (ROADMAP); it is the same page on every host |
+| 7. Trusting a platform-forwarded email | **Falls away** on this host. It is replaced by question 1: when may an issuer's email be trusted without a claim |
+| Merging across doors (5.11, slice 4b) | **Not needed for the first deployment.** The standalone host has no workspace door; a roster entry naming an issuer and subject is the only other door |
+
+## 4. Dependencies and the host lock
+
+**No new distribution.** The verifier needs RSA with SHA-256 and big-integer key loading, which `cryptography` has.
+The HTTP calls use the standard library.
+
+| Lock | Change | Why |
+| --- | --- | --- |
+| The container profile (SD-038, approved by ADR-026) | Name `cryptography` as a direct requirement of `batten-local`'s sign-in extra, and the extra in the profile's roots. No distribution is added if the profile also holds the Lakebase extra, since `cryptography`, `cffi` and `pycparser` are already in its closure | So the verifier's library is in the lock deliberately, not because `google-auth` happens to need it |
+| `databricks-apps` | None. The Databricks host does not load the sign-in extra | — |
+| `local` | None. The local host keeps its fixture people; the sign-in is tested in the development environment | — |
+
+The ADR digest table changes only with SD-038's lock slice. None of the lock files, `scripts/host_locks.py` or the
+digest tables change in this design.
+
+**Decided: no JOSE library.** PyJWT 2.15.1 (one pure-Python wheel of 34 KB, using `cryptography`) would add one
+distribution to the container lock. It handles many algorithms and key formats this design refuses, so it adds
+code to review and none that is needed. The hand-written path is judged by its tests: algorithm confusion (`alg`
+`none`, a symmetric algorithm keyed with the public key, an unknown key id, a key in the header) is covered in
+section 5, and slice 2 gets a security review of its own.
+
+## 5. Testing with no network
+
+A **test issuer** in `tests/support/`: an RSA key pair made per test session, a discovery document, a key set and
+a token endpoint, served by an in-process ASGI app through an injected transport, so no test opens a socket. It
+issues tokens on request with any claim, header or key, which is what the refusals need.
+
+Every refusal is a test:
+
+| Case | Expected |
+| --- | --- |
+| A token with one byte of its payload or signature changed | `token_signature` |
+| `alg` `none` with an empty signature; `HS256` keyed with the issuer's public key in PEM and in JWK form; `RS384`; `alg` in lower case; a `jwk`, `jku`, `x5u` or `x5c` header naming the attacker's key | `token_alg` |
+| A `kid` not in the set; then the same after the 5-minute window, with the key added | Refused once, at most one fetch; then accepted |
+| `exp` 61 seconds past; `nbf` 61 seconds ahead; `iat` 11 minutes old | `token_expired`, `token_not_yet`, `token_expired` |
+| `aud` another client; a list without the client; a list with it and `azp` another | `token_audience` |
+| `iss` with a trailing `/` | `token_issuer` |
+| Another nonce; a replayed callback; `state` not the cookie's | `token_nonce`, `attempt_unknown`, `state_mismatch` |
+| A 1024-bit key | `token_signature` |
+| `X-Forwarded-Email`, `X-Forwarded-User` and `X-Forwarded-Access-Token` of a roster person, with no session | `no_session`; the gate never reads them, and an application route behind it does not receive them |
+| The same headers with another person's session | The session's person, never the header's |
+| A forged, truncated or other application's session cookie | `no_session` or `malformed` |
+| Sign-out, then the old cookie on another instance | `session_ended` |
+| Sign-out with a stream open; with an agent turn running | Stream closes at the next heartbeat; turn ends at its next gate |
+| A `POST` with no `Origin`, or another origin | `origin` |
+| `return=//elsewhere`, `return=https://elsewhere`, `return=/\elsewhere` | Redirect to `/` |
+| An invitation to a role the issuer may not hold | `issuer_role` |
+| A verified email unlike the invitation's; `email_verified` false with `email: "claim"` | `email_mismatch` |
+
+A browser test on the local cluster (nightly, as `bun run test:native`) runs the whole flow in Chromium against the
+test issuer run as a local process with a sign-in page: sign-in, a call, joining by invitation across the sign-in,
+sign-out, and the old cookie refused.
+
+## 6. What only a real issuer can prove
+
+These run once on the standalone host with a new external-customer tenant (the run SD-038's plan calls the first
+run of a sign-in through a host we run), and their findings go into this record:
+
+1. An invited person creating their account with the emailed passcode and coming back to the join page in the
+   same tab.
+2. **Which email claims the issuer sends**: whether `email` is present with the `email` scope, and whether
+   `email_verified` is. Question 1 turns on it.
+3. The discovery document's `issuer` equals the token's `iss`, byte for byte.
+4. Sign-out through `end_session_endpoint` with no `id_token_hint`: whether the person is signed out at the issuer
+   without a prompt, and returned.
+5. The `sub` for one person across two sign-ins, and across a deletion and re-registration with the same address
+   (expected: a new `sub`, which question 3 governs).
+6. The time from sign-in to first call through the container platform and its edge, warm.
+
+Key rotation by the issuer cannot be forced; it is covered by the test issuer only.
+
+## 7. Slices
+
+Working days for one engineer, including tests and review rounds. None starts before this record is accepted.
+
+| # | Slice | Needs | Days |
+| --- | --- | --- | --- |
+| 0 | This record | — | 1 |
+| 1 | The seam and the two existing sources behind it | SD-038's first slice, counted there | — |
+| 2 | The verifier, the key cache and discovery, and the test issuer, with every token refusal of section 5, algorithm confusion first | — | 3 |
+| 3 | `sign_in_attempts` and `sign_in_sessions`: the stores migration, the store port, an in-memory store, the PostgreSQL store, the set-once rule, the sweep, and a conformance suite | — | 2 |
+| 4 | `OidcSignIn`: the three routes, PKCE, `state` and `nonce`, the return path rule, the cookies, the code exchange with the secret from CONTRACT-028, `access.signIn` and its start checks, `ready`, forged headers ignored; contract text in CONTRACT-001 and CONTRACT-004 | 1, 2, 3, SD-038's host | 5 |
+| 5 | Issuer per role, and the invited door over this sign-in (SD-034 slice 5b): `Person` from `SignedIn`, `issuer_role`, the join page across the sign-in | 4 | 3 |
+| 6 | Streams and agent turns end at sign-out and expiry; the tests of 3.8 | 4 | 1.5 |
+| 7 | The browser test on the local cluster with the test issuer as a process | 4, 5 | 2 |
+| 8 | The real-issuer run of section 6, then this record and the guide updated with its findings | 5, SD-038 deployed, a new tenant, the owner's approval | 1.5 |
+
+| Total | Days | With 20 percent |
+| --- | --- | --- |
+| Slices 0 and 2 to 8 | 19 | 23 |
+| Of which the invited door (slice 5), which is G1 on this issuer | 3 | 4 |
+
+Slices 2 and 3 need no answer from the owner and no host, and can run beside SD-038. Slice 4 and everything after it
+builds on SD-038's refactor of the gate (slice 1 here) and its host.
+
+**Not included:** SD-038's host; invited people with UMF tables on this host (SD-034 slice 8, 2 days, on SD-035,
+which is built); merging across doors (SD-034 slice 4b), not needed for the first deployment; offboarding at the
+identity provider; self-registration.
+
+## 8. Acceptance
+
+- A tampered token, an expired token, a token for another audience and a forged identity header are each refused,
+  and the audit says why. (Section 5.)
+- Signing out ends the session: the old cookie is refused at the next call on any instance, an open stream ends
+  within one heartbeat, and an agent turn at its next gate.
+- An invited person signs up or in at the registered issuer, redeems the invitation with a matching verified email,
+  and holds only the invited role on the invited resource; a mismatched email is refused.
+- A role the issuer may not hold is never held by its subjects, whatever an invitation says.
+- A host with an unreachable issuer starts, is not ready, and serves the sessions it already has.
+
+## 9. Questions for the owner
+
+1. **May the operator mark an issuer's email as verified when its tokens carry no `email_verified` claim?** Some
+   customer-identity tenants verify every address at sign-up by emailed passcode, but may not say so in the token.
+   Without trusting them, nobody from such an issuer can redeem an invitation. **Recommended: yes, per issuer, with
+   `"email": "issuer"`**, only for an issuer whose only sign-up and sign-in methods prove the mailbox, and only
+   after the real-issuer run (section 6, item 2) shows what it sends. The default stays `"claim"`.
+2. **How long may a session last?** A person deleted only at the identity provider keeps their batten session until
+   it expires, because batten does not ask the issuer again. **Recommended: 12 hours idle and 7 days in all**, the
+   operator able to shorten either; and the offboarding runbook removes the person's admission in batten first,
+   which acts at the next call.
+3. **A person whose verified email batten already holds arrives with a new `(issuer, subject)`**, for example after
+   deleting and recreating their account at the issuer. Should batten admit them as the same person? (SD-034
+   question 5, in this form.) **Recommended: no.** They are refused, `merge_refused`, until the operator links the
+   two with an audited command; a new invitation to the new account admits them as a new person. Batten never
+   joins two identities on an email alone.
