@@ -112,3 +112,12 @@ def test_the_other_commands_people_run_use_the_shared_parser(path: str) -> None:
     text = (ROOT / path).read_text()
     assert "batten.hosting.local.artifacts import" in text
     assert "parser = ArgumentParser(" in text
+
+
+@pytest.mark.parametrize(
+    "person", ["user:ana @example.com", "user:ana\t@example.com", "user:", "ana"]
+)
+def test_as_must_be_a_whole_principal(person: str) -> None:
+    with pytest.raises(ValueError, match="--as must name a person"):
+        cli.operator(person)
+    assert cli.operator("user:Ana@Example.com").subject == "user:Ana@Example.com"

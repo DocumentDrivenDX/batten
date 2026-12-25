@@ -444,3 +444,17 @@ async def test_a_request_changed_after_the_reading_is_not_approved_and_is_report
     assert (lines[-1]["failed"], lines[-1]["approved"]) == (1, 0)
     assert lines[-1]["complete"] is False
     assert "approved" not in (await statuses(inner)).values()
+
+
+async def test_a_second_spelling_of_someone_who_decided_is_left_for_a_second_approver(
+    tmp_path: Path,
+) -> None:
+    found = await submitted(tmp_path / "p.db", SECRET)
+    keys = expect(tmp_path, SECRET.key)
+    first = ("--as", "user:Ops@example.com")
+    _, lines = await release(found, keys, *first)
+    assert by_key(lines)[("desk", SECRET.key)] == ("left", "needs_second_approver")
+    again = ("--as", "user:OPS@example.com")
+    code, lines = await release(found, keys, *again)
+    assert code == 1
+    assert by_key(lines)[("desk", SECRET.key)] == ("left", "needs_second_approver")

@@ -40,7 +40,14 @@ from batten.messaging import Limits as MessagingLimits
 from batten.messaging import PayloadCodec
 from batten.messaging import parse_requirements as parse_messaging
 from batten.network.egress.address import PUBLIC_ONLY
-from batten.permissions import LOCAL_POLICY, Ledger, Policy, Store
+from batten.permissions import (
+    LOCAL_POLICY,
+    Ledger,
+    Policy,
+    Store,
+    fold_principal,
+    principal_problem,
+)
 from batten.postgres import StoreFamily
 from batten.postgres.messaging import PostgresMessageStore
 from batten.postgres.model import PostgresSpend
@@ -114,6 +121,22 @@ def normalised(authors: Iterable[str]) -> tuple[str, ...]:
     return tuple(dict.fromkeys(a for a in (item.strip() for item in authors) if a))
 
 
+def checked_authors(authors: Iterable[str], source: str) -> tuple[str, ...]:
+    found: list[str] = []
+    for item in authors:
+        entry = item.strip()
+        if not entry:
+            continue
+        problem = principal_problem(entry)
+        if problem is not None:
+            raise ValueError(
+                f"{source}: the author entry {entry!r} {problem};"
+                " write each author as user:<address>"
+            )
+        found.append(entry)
+    return tuple(dict.fromkeys(found))
+
+
 def identities(authors: Iterable[str]) -> frozenset[str]:
     return frozenset(normalised(authors))
 
@@ -123,6 +146,9 @@ def effective_bindings(
     bindings: DatabricksBindings | None,
     authors: tuple[str, ...] = (),
 ) -> DatabricksBindings | None:
+    given_authors = checked_authors(authors, "BATTEN_MANIFEST_AUTHORS")
+    if bindings is not None:
+        checked_authors(bindings.authors, "the authors in the bindings")
     plan = deployment.stores
     if (
         bindings is None
@@ -131,14 +157,14 @@ def effective_bindings(
         and plan is not None
         and "permissions" in plan.components
     ):
-        return DatabricksBindings(authors=normalised(authors))
+        return DatabricksBindings(authors=given_authors)
     if bindings is None:
         return bindings
-    own, given = normalised(bindings.authors), normalised(authors)
+    own, given = normalised(bindings.authors), given_authors
     if not given:
         return bindings
     if own:
-        if set(own) == set(given):
+        if {fold_principal(a) for a in own} == {fold_principal(a) for a in given}:
             return bindings
         raise ValueError(
             f"BATTEN_MANIFEST_AUTHORS ({', '.join(given)}) differs from the"
@@ -285,9 +311,11 @@ async def compose_capabilities(
         requested_by=REQUESTED_BY,
         authors=normalised(bindings.authors),
     )
-    configured = set(normalised(bindings.authors))
+    configured = {fold_principal(a) for a in normalised(bindings.authors)}
     for listed in await ledger.listing(application):
-        recorded = set(listed.request.authors) - {REQUESTED_BY}
+        recorded = {fold_principal(a) for a in listed.request.authors} - {
+            fold_principal(REQUESTED_BY)
+        }
         if listed.request.revision == revision and recorded != configured:
             _LOG.warning(
                 "the %d configured authors do not apply to this revision, whose"

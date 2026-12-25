@@ -16,6 +16,8 @@ from batten.permissions import (
     Listed,
     PermissionsError,
     Policy,
+    fold_principal,
+    principal_problem,
 )
 from batten.postgres import ConnectionSource, SourceSettings
 from batten.postgres.permissions import COMPONENT, LedgerKeys, PostgresEventStore
@@ -130,7 +132,7 @@ def check(items: Sequence[Listed], expected: set[str]) -> list[dict[str, object]
 
 
 def operator(person: str) -> Approver:
-    if not person.startswith("user:") or len(person) > 128:
+    if principal_problem(person) is not None:
         raise ValueError("--as must name a person, such as user:ana@example.com")
     return Approver(person, frozenset({"operator"}))
 
@@ -187,7 +189,7 @@ async def deciders(ledger: Ledger) -> dict[str, set[str]]:
         batch = await ledger.events(after, PAGE)
         for event in batch:
             if event.kind == "decided":
-                found.setdefault(event.subject, set()).add(event.actor)
+                found.setdefault(event.subject, set()).add(fold_principal(event.actor))
         if len(batch) < PAGE:
             return found
         after = batch[-1].seq
@@ -199,7 +201,7 @@ async def settle(
     try:
         status = await decide(ledger, item, who, note=note)
     except PermissionsError as error:
-        if error.code == "approval_conflict" and who.subject in (
+        if error.code == "approval_conflict" and fold_principal(who.subject) in (
             await deciders(ledger)
         ).get(item.request.id, set()):
             return "left", "needs_second_approver"
@@ -213,10 +215,13 @@ def forecast(
     ledger: Ledger, item: Listed, who: Approver, earlier: set[str]
 ) -> tuple[str, str]:
     r = item.request
-    if who.subject in r.authors or who.subject == r.requested_by:
+    if fold_principal(who.subject) in {
+        fold_principal(name) for name in (r.requested_by, *r.authors)
+    }:
         return "failed", "approval_self"
     needed = ledger.policy.rule(r.risk).approvers
-    if who.subject in earlier or len(earlier) + 1 < needed:
+    seen = {fold_principal(name) for name in earlier}
+    if fold_principal(who.subject) in seen or len(seen) + 1 < needed:
         return "left", "needs_second_approver"
     return "would_approve", ""
 
