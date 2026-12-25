@@ -159,6 +159,7 @@ required grant stops the next run; a run already in flight is not stopped.
 ## The log
 
 Events are appended with a hash chain: `ledger.verify()` recomputes it, `ledger.events()` exports it.
+A ledger whose events do not match the chain is refused on load (`ledger_unavailable`).
 `SqliteEventStore` writes with `BEGIN IMMEDIATE` and a last-sequence check, so concurrent writers
 cannot fork history. Nothing is deleted.
 

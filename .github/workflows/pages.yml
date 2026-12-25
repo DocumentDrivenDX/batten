@@ -18,11 +18,14 @@ permissions:
 
 # Pages group never cancels a running deploy; PR builds get their own group.
 concurrency:
-  group: ${{ github.event_name == 'pull_request' && format('batten-pages-pr-{0}', github.event.pull_request.number) || 'batten-pages' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.event_name == 'pull_request' && format('batten-pages-pr-{0}', github.run_id) || 'batten-pages' }}
+  queue: max
 
 jobs:
   build:
+    concurrency:
+      group: batten-pages-build-${{ github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     timeout-minutes: 10
     permissions:
       contents: read

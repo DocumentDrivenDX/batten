@@ -38,6 +38,8 @@ day-of-month and weekday means "either", as in Vixie cron. Cron times are wall-c
 
 `catch_up` is `none` (a firing missed during downtime is skipped; one within a minute of
 the check still fires) or `latest` (the most recent missed firing fires once, never a storm).
+A firing refused because the job is at `max_concurrency` is offered again at each check: under
+`none` for 60 seconds, after which it counts as missed, and under `latest` until there is room.
 
 ## Use it from a hook
 
