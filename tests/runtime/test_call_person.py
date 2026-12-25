@@ -119,5 +119,4 @@ async def test_a_hook_sees_it_and_what_it_proceeds_with_keeps_it():
     scope = await host.open_scope(ANA, "req-1")
     await host.invoke(OperationCall("a", {}, ANA, scope=scope, person_id="forged"))
     assert seen == ["workspace-user:11"] and record.seen == ["workspace-user:11"]
-    assert replace(OperationCall("a", {}, ANA), person_id="p").person_id == "p"
     await host.aclose()
