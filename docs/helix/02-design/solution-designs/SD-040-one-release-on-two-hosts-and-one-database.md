@@ -36,7 +36,7 @@ container platforms, the container host) and SD-039 (an OIDC sign-in verifier), 
 [SD-035](SD-035-a-person-added-while-the-host-runs.md). It needs a change in UMF's signed identity
 profile (section 5), carried by an ordinary UMF release once that change is reviewed and merged; the
 owner tags it and is asked then. Batten is read at `24080727`, UMF at `umf-v0.10.24`. The container host
-signs people only, never the batch identity and never a staff role (3.3, 3.4): that is the design, which
+signs people only, never the batch identity (3.3, 3.4): that is the design, which
 the owner sees at acceptance. Section 4 lists what a fully compromised container host could still do,
 for the owner to accept or remove (section 10). Section 3.6 is the removal rule for SD-038 and SD-039 too, and all three call its table the removals
 table.
@@ -153,30 +153,38 @@ output. Batten does not know what the application's records mean.
 
 ### 3.3 A signer per host
 
-UMF's configuration replaces `identityHostLogin` and `identityBatchLogin` with a list of **signers**
-(section 5). Each signer has a name, one or two logins, the kinds it may sign, the subject prefixes and
-group prefixes it may sign for, and the in-app roles it may sign. Each key belongs to exactly one signer,
-and no signer's prefix is a prefix of another signer's. For the release this record serves:
+A UMF `0.2` installation keeps a list of **signers** beside its keys (section 5), in place of
+`identityHostLogin` and `identityBatchLogin`. Each signer has a name, one or two logins, the kinds it may
+sign, the subject prefixes it may sign for, and the in-app roles it may sign. Each key belongs to exactly one
+signer, and no signer's prefix is a prefix of another signer's. For the release this record serves:
 
-| Signer | Logins | Kinds | Subject prefixes | Group prefixes | Roles |
-| --- | --- | --- | --- | --- | --- |
-| `staff` | the App's password login (SD-035 5.2) | `person`, `batch` | `workspace-user:` | none | the `staff` subset's roles |
-| `outside` | the container host's service principal's role (3.3) | `person` | `invited:` | none | the roles its issuers may hold (SD-039's issuer per role) |
+| Signer | Logins | Kinds | Subject prefixes | Roles |
+| --- | --- | --- | --- | --- |
+| `staff` | the App's password login (SD-035 5.2) | `person`, `batch` | `workspace-user:` | `["*"]` |
+| `outside` | the container host's service principal's role (3.3) | `person` | `invited:` | the roles its issuers may hold (SD-039's issuer per role) |
 
 A compromised container host holds the `outside` key and the `outside` login only. A value it signs for
-a `workspace-user:` subject, with a staff role, or as the batch identity does not verify, so every row rule
-denies and every UMF call refuses. The `staff` key used on the `outside` login does not verify either.
+a `workspace-user:` subject or as the batch identity does not verify, so every row rule denies and every
+UMF call refuses. The `staff` key used on the `outside` login does not verify either. A value naming a
+role outside the `outside` signer's roles does not verify, but no row rule reads roles today, so in the
+database that bound only turns a value into no access; it protects something once UMF's role rules exist.
 
 The two prefixes do not overlap only because the staff deployment mints no `invited:` ids (3.5).
 
 **Batten's part.**
 
 - The environment names its `signer`, and a deployment's signer has the same name as its subset. At start
-  the host checks that `session_user` is one of that signer's logins, and that its key verifies as that
-  signer. The check is a probe that signs a reserved subject (the signer's first prefix and 32 zeros,
-  which no person is ever given) and reads the verifying signer's name back from UMF (section 5). A key of
-  another signer refuses the start with one line naming both signers. The start log names the signer, the
-  key id and the fingerprint.
+  the host signs a probe for a reserved subject (the signer's first prefix and 32 zeros, which no person is
+  ever given) and calls `umf_identity_signer()` (section 5). UMF verifies it, including that
+  `session_user` is one of the verifying signer's logins, and returns that signer's name; a different
+  name, or a refusal, refuses the start with one line naming both. The host learns no other signer's
+  logins. The start log names the signer, the key id and the fingerprint.
+- UMF checks logins at installation, at a signer change and at inspection, not when a host starts, and a
+  deploy runs no inspection. So batten's start check (`signing.observe_head`, one refusal table for both
+  hosts) also reads its own login from the catalog, read-only and without locks: it can log in, has no
+  superuser, row-security bypass, role creation or replication, reaches no key reader, and holds
+  `personRole`, and `batchRole` exactly when its signer has `batch`, with SET only. A failure refuses the
+  start and names the rule. The operator runs inspection after changing roles.
 - A deployment may admit only subjects its signer may sign. A door whose ids its signer does not cover
   refuses the start. So does an invited door on a deployment whose signer does not list `invited:`, and a
   roster on the container host.
@@ -186,18 +194,20 @@ The two prefixes do not overlap only because the staff deployment mints no `invi
   Databricks secret or a file readable by its owner only). It generates one key per signer, writes each only
   to its target and to UMF's key table, and prints only each signer's key id and fingerprint, as SD-035
   3.2 does for one key. Key changes take the signer: `--add-key SIGNER=TARGET` and `--remove-key KEY_ID`.
-  Adding a login or a signer is `tables-migrate --signers`, a migration of the installation (section 5).
+  Adding or removing a login or a signer is `tables-migrate --signer`. It writes installation state under
+  UMF's lifecycle lock, adds no history entry and moves no head, so both hosts keep serving (section 5).
 - Each host reads its key as it reads every other secret (`BATTEN_IDENTITY_KEY`, SD-038).
 - Batten keeps one code path over a list of signers. A `0.1` installation is read as one signer with its
-  logins, every kind, every prefix batten mints and every role. Nothing in an existing installation
-  changes until the operator migrates it to `0.2`.
+  logins, every kind, every prefix batten mints and every role, and serves one host as before. Two hosts
+  need a `0.2` installation, which is a new installation (section 5); an existing one is not converted.
 
 **The database login of the container host** is its service principal's own Lakebase role. The operator
 makes it with the `databricks_create_role` SQL function, which gives it no `REPLICATION` and lets the
 installation's owner administer it. It signs in only with the credential it mints (SD-038), and there is no
 password login. The role API and an App's database resource both give `REPLICATION`, which cannot be removed,
 so neither is used to make it. UMF's login checks (no superuser, row-security bypass, role creation or
-replication, and no path to a key reader) are made on that role at installation and at each start. This was
+replication, and no path to a key reader) are made on that role at installation, at a signer change and
+at inspection, and batten makes the same checks at each start (above). This was
 seen on the dev workspace: a role made this way had no `REPLICATION` and no memberships, a minted credential
 signed in to it over TLS with `verify-full` and a CA bundle the host trusts, and UMF's check held inside the
 session and afterwards. A principal outside Apps, restarts and longer periods are confirmed by SD-038's
@@ -206,7 +216,7 @@ workspace run.
 ### 3.4 The outside signer signs people only
 
 A batch value reads every row, so a host that may sign one can read everything, whatever its people may
-do. The `outside` signer therefore has the `person` kind only and no staff role. This is part of the
+do. The `outside` signer therefore has the `person` kind only. This is part of the
 design, not a choice left open; without it a key per host protects nothing. On a host whose signer has no
 `batch`:
 
@@ -364,9 +374,12 @@ says that `to` and audience subjects are permanent ids on a shared installation.
 
 Migrations run only from operator commands in the operator profile, as today. Neither host kind migrates.
 
-Both hosts already check at start (section 2). With two hosts, one may still be running the old release
-after the operator migrates for the new one. The read of 3.6 therefore also reads the installed table
-model's source digest, in the same statement. A host whose release has a different digest answers every
+Both hosts already check at start (section 2): `signing.observe_head` uses UMF's head observation,
+which compares six values, the generation and the head, plan, bundle, source and configuration digests.
+With two hosts, one may still be running the old release after the operator migrates for the new one. The
+read of 3.6 therefore also reads the installed table model's source digest, in the same statement; per
+call the host compares that digest only. A key or signer change moves none of the six (section 5), so it
+stops neither host. A host whose release has a different digest answers every
 call with the uniform `503` (`unavailable`) and fails readiness until it is deployed again with the new
 release. The upgrade order is: migrate, then deploy both hosts. Additive store migrations do not stop a
 running host, as today.
@@ -501,7 +514,7 @@ design above, each item is marked **reading**, **forging** or **denying service*
 
 | # | What it can do | Kind |
 | --- | --- | --- |
-| 1 | Read and change the data of every outside person of every client: it can sign as any outside person, with any role its issuers may hold, in every resource scope. The database stops it at staff subjects, staff roles and the batch identity | reading and forging (within outside people) |
+| 1 | Read and change the data of every outside person of every client: it can sign as any outside person, in every resource scope those people's rows reach, and act in its own process with any in-app role. The database stops it at staff subjects and the batch identity. The signer's bound on roles is not counted: no row rule reads roles today | reading and forging (within outside people) |
 | 2 | Place any outside identity in a role and scope, and run `joined` for it (3.5). It can write the invitation itself (any outside-invitable role, any scope of an outside-invitable kind), or reuse any staff-written invitation it can read, past that invitation's email check and use limit. It reaches every scope staff have invited anyone to, of any kind, but no staff role and no staff-only scope kind | forging (within outside roles) |
 | 3 | Read every invitation (inviter, invitee address, role and scope; not the secret, which is hashed) and every admission (issuer subjects, roles, scopes and the joiner's field values) | reading |
 | 3a | Revoke any invitation, staff-written ones included, and remove any outside person | denying service |
@@ -517,7 +530,10 @@ design above, each item is marked **reading**, **forging** or **denying service*
 **Closed by the design, and how.**
 
 - **Staff impersonation through forged admissions:** one admitting door (3.5).
-- **Overlapping prefixes:** UMF's install check (section 5).
+- **Overlapping prefixes:** UMF's checks at installation, at a signer change and at inspection (section 5).
+- **Learning the staff host's login:** no function lists signers or logins to a runtime role, and the
+  signer table is the owner's alone (section 5).
+- **Signing with the `outside` key from another login:** `wrong-signer-login` (section 5).
 - **Running any job function with any inputs through a run right on `joined`:** the function is pinned in
   the job definition, and `joined` accepts only an admission id (3.5).
 - **Other batch work, and `joined` with a staff role or staff-only scope:** 3.5.
@@ -558,98 +574,141 @@ limited to each host's own rows, and the database's statistics hidden. That is a
 
 - **Platform administrators can read every key.** On Lakebase, members of `databricks_superuser` can read
   both keys and sign as anybody (SD-035 5.1). Nothing here changes that.
+- **The installation's owner can change the signers.** Whoever acts as the owner role can add a login to
+  a signer or widen its prefixes, with no history entry and no head change (section 5). The command's own
+  audit record and inspection are what show it. This is the same reach the owner already has over keys.
 - **Realtime messages are hints.** Item 6 means an application should treat a realtime message as a reason
   to read again, never as data to trust.
 
 ## 5. What UMF changes: `umf.signed-identity/0.2`
 
-This section is written so that it can be handed to UMF as it stands. It extends CONTRACT-087. Everything
-not said here is unchanged from `0.1`.
+This section states what UMF must guarantee and what must be proved, so that it can be lifted into UMF's
+CONTRACT-087 as it stands. How UMF builds it is UMF's. Everything not said here is unchanged from `0.1`.
+Where it refers to batten, it says "batten SD-040".
 
-**Configuration.** `identitySigners` replaces `identityHostLogin` and `identityBatchLogin`.
+**Signers are installation state, not configuration.** They are kept as the key table is: owner-only rows,
+not part of the retained configuration, not in any digest, and not in the migration history.
 
-| Member of a signer | Rule |
+- The configuration names only `identityProfile: umf.signed-identity/0.2`. `identityHostLogin` and
+  `identityBatchLogin` are not members of a `0.2` configuration.
+- Installation creates the first signers, from the operator's input, in the same transaction as the first
+  keys.
+- A later signer change runs under the exclusive lifecycle lock, as a key change does. Examples are adding
+  a login to a signer, removing one, and adding or removing a signer with its keys. It adds no history
+  entry, and changes no head, plan, bundle, source or configuration digest. A host that compares UMF's head
+  observation (generation and five digests) keeps serving through it. This is the requirement:
+  **hosts keep serving through a signer change.**
+- Inspection checks the rows for grammar, overlap and the login rule, and checks the table's protection.
+  It compares them with nothing, because there is no retained copy, just as for keys.
+- **The cost of this form:** a signer change leaves no trace in the migration history. The command that
+  makes it writes its own audit record (who, when, what changed), as key changes already must. Nothing
+  recomputes the signers from the bundle. An installation's signers are known only from the installation.
+
+**A signer.**
+
+| Member | Rule |
 | --- | --- |
 | `name` | `[a-z0-9_-]{1,32}`, unique in the installation |
-| `logins` | 1 or 2 exact login names, each with today's login checks. No login belongs to two signers |
+| `logins` | 1 or 2 exact login names. No login belongs to two signers |
 | `kinds` | A non-empty subset of `person` and `batch` |
 | `subjectPrefixes` | 1 to 16 non-empty strings of at most 64 UTF-8 bytes; empty when `kinds` is `[batch]` |
-| `groupPrefixes` | 0 to 16 such strings; `[]` means the signer signs no groups |
-| `roles` | Names from `applicationRoles`, or `["*"]` for every role; `[]` when `kinds` is `[batch]` |
+| `roles` | Role names in the value's grammar for roles, or `["*"]` for every role; `[]` when `kinds` is `[batch]` |
 
 There are 1 to 8 signers. At most one signer may sign `batch`; a batch-only signer counts toward that limit,
-so a separate batch login is a signer of its own with `kinds: ["batch"]`. **Install and inspection refuse
-with `identity-signer-overlap`** when any subject prefix of one signer is a prefix of any subject prefix of
-another signer (equal strings included), and the same for group prefixes.
+so a separate batch login is a signer of its own with `kinds: ["batch"]`. Roles are checked against the
+grammar, not against `applicationRoles`, so that adding an in-app role needs no configuration change.
 
-**Where the signers live.** The signer configuration is part of the retained configuration and its digests,
-and is also stored as rows of `umf_identity_signers (name, logins, kinds, subject_prefixes, group_prefixes,
-roles)` in the install schema. The verifying functions read those rows; they are not constants generated
-into the functions, so a change of logins or signers rewrites no function and changes no bundle head. The
-table has the key table's protection: the owner role owns it, every other grant is revoked after it is
-created, nobody but the owner role may read or change it, and installation and inspection prove that, with
-`identity-signers-exposed` as the refusal. Inspection also compares its rows with the retained
-configuration. The verifier reads it once per query, in the same uncorrelated subquery as the key.
+**Prefixes are bytes.** "Starts with" and "is a prefix of" compare UTF-8 bytes, under C collation or on
+`convert_to(…, 'UTF8')`, whatever the database's collation. Installation, every signer change and
+inspection refuse with `identity-signer-overlap` when a subject prefix of one signer is a prefix of a
+subject prefix of another signer, equal strings included. That is exactly the condition that no subject
+can belong to two signers.
 
-**Listing signers.** A new function, `umf_identity_signers()`, executable by `personRole` and `batchRole`,
-returns each signer's name and logins, and nothing else: no keys, prefixes or roles. A host uses it at start,
-to check that its own login belongs to the signer its deployment names before it signs anything, and an
-audit reader uses it to name the host behind a `login`. It is open to the person and batch roles rather
-than to the login directly, because the host calls it before it has signed anything, and it returns no
-secret.
+**No groups in `0.2`.** A `person` value that carries any group is refused for every signer
+(`wrong-signer-group`). Group rules are not built (`memberOf` is refused under the profile), and batten
+signs no groups. Group prefixes per signer come with group rules, in the profile that brings them. Carrying
+them now would add a member with no effect, and adding them later costs nothing extra, because group rules
+need a new profile anyway.
 
-**Keys.** `umf_identity_keys` gains `signer`, the signer's name. One or two keys are active per signer. Key
-commands take the signer. Removing a signer's key refuses every value it signed.
+**The login rule, per signer.** Every login of every signer passes today's login checks: it can log in,
+and neither it nor any role it reaches has superuser, row-security bypass, role creation or replication.
+It reaches no key reader, and no role it reaches may read or change the key or signer tables. In addition:
+
+- a login holds `personRole` exactly when its signer has `person`;
+- it holds `batchRole` exactly when its signer has `batch`;
+- each with SET only, without INHERIT or ADMIN, and nothing else.
+
+Otherwise installation, a signer change and inspection refuse with `identity-login-invalid`, as today.
+UMF makes these checks at installation, at a signer change and at inspection. It does not make them when a
+host starts.
+
+**Keys.** Each key belongs to exactly one signer. One or two keys are active per signer. Key commands take
+the signer. Removing a signer's key refuses every value it signed. The key and signer tables have the
+same protection: the owner role owns them, every other grant is revoked, and nobody else may read or change
+them. Installation and inspection prove that, with `identity-key-exposed` and `identity-signers-exposed`.
+
+**The value and its signature do not change.** A `0.2` value is signed over the same bytes as a `0.1`
+value: the HMAC input still begins with the literal `umf.signed-identity/0.1`. That string names the value's
+format, not the installation's profile, and the two must be kept apart. `fixtures/signed-identity/vectors-0.1.json`
+stays valid for `0.2`.
 
 **Verification.** Today's steps 1 to 6 are unchanged. Step 7 becomes: find the signer of the key that
-verified, then require:
+verified, in the same call that reads the key, then require:
 
-- the session user is one of that signer's logins (`wrong-signer-login`);
+- the session user is one of that signer's logins (`wrong-signer-login`, which replaces `wrong-login`);
 - the value's kind is in its `kinds` (`wrong-signer-kind`);
-- for a `person` value: the subject starts with one of its `subjectPrefixes` (`wrong-signer-subject`), every
-  role is in its `roles` (`wrong-signer-role`), and every group starts with one of its `groupPrefixes`
+- for a `person` value: the subject starts with one of its `subjectPrefixes`, by bytes
+  (`wrong-signer-subject`), every role is in its `roles` (`wrong-signer-role`), and it carries no group
   (`wrong-signer-group`);
 - a `batch` value is checked against `kinds` only. Its roles and groups are already empty by the value's
   rules, and its subject is the batch subject, which no prefix governs.
 
-Rule functions keep their behaviour: any refusal is no access. The causes are checked in the order listed.
+The causes are checked in that order, after `wrong-kind`. Rule functions keep their behaviour: any refusal
+is no access. The number of verifications still does not grow with the number of rows.
 
-**The signer's name.** A new function, `umf_identity_signer()`, executable by `personRole` and `batchRole`.
-It verifies the current value as the session function does, raises `28000` on refusal, and returns the
-verifying signer's name. `umf_identity_session(expected)` keeps its result shape in both profiles, so rules
-and sessions compiled for `0.1` are not affected.
+**The signer's name.** A new function, `umf_identity_signer()`, executable by `personRole` and `batchRole`,
+verifies the current value as the session function does, raises `28000` on refusal, and returns the
+verifying signer's name. `umf_identity_session(expected)` keeps its result shape. No function lists signers
+or logins to a runtime role. Tools that need the map read the table as the operator.
 
-**Changes to an installed configuration are migrations, not new installations,** under the exclusive
-lifecycle lock:
+**A `0.2` installation is a new installation.** An installation cannot change its identity profile, as
+CONTRACT-087 already says and as the owner decided on 2026-12-21 (install again, do not convert). There is no
+migration from `0.1` to `0.2`. Issue 335 (two logins, so a password can rotate without an outage) is met for
+every `0.2` installation. It is not the only answer to that issue: a host that signs in as a role made with
+`databricks_create_role`, with a credential it mints, has no password to rotate (batten SD-038 section 12).
 
-- adding a login to a signer, adding a signer, and removing a login or a signer (with its keys) are each
-  one migration of the configuration and the key table. Each runs every login and overlap check again,
-  changes no bundle head, and does not change the table model's source digest, which is what running hosts
-  compare (SD-040 3.8). Hosts therefore keep serving through such a migration; adding a second login to
-  rotate a password causes no outage, which is the point of issue 335;
-- migrating a `0.1` installation to `0.2` is one such migration. It makes one signer from
-  `identityHostLogin` with `kinds` `person` and `batch`, or `person` alone with a second, batch-only signer
-  from `identityBatchLogin` when one is named. The signer's subject prefixes are given by the operator, its
-  roles are `["*"]`, its groups `[]`, and the active keys are assigned to it. The value's format does not
-  change, so values signed before the migration verify after it until they expire.
+**`0.1` keeps working, proved byte for byte.** A `0.1` configuration compiled by the new UMF must give the
+same statements as the `0.10.24` bundle, byte for byte, or inspection of an existing `0.1` installation
+reports `identity-catalog-mismatch`. This is proved by a case, not assumed.
 
-This closes UMF issue 335 for installations already deployed: an operator migrates to `0.2` and adds a
-second login to the signer. A third host is a signer added the same way.
+**One copy of the identity SQL.** The `0.2` statements, the signer grammar, the overlap check and the
+statements of a signer change exist once, in UMF's Rust core, behind the one dispatch (UMF ADR-010).
+Inspection compares the installed functions with the bundle's own verified steps instead of regenerating
+them in a second copy.
 
-**Profile.** The value's format does not change; the configuration does, so it is `0.2`. A `0.1`
-installation keeps working unchanged until it is migrated.
+**What must be proved.** UMF names the fixture files with ADR-011 `Fixtures:` lines in CONTRACT-087.
 
-**Conformance additions:** the signer table's protection and its comparison with the retained
-configuration; `umf_identity_signers()` returning names and logins only; every new cause through the session and as no access through direct SQL; the
-overlap check, including equal prefixes and one prefix inside another; a value signed by one signer's key
-on another signer's login; a `batch` value from a person-only signer; each configuration migration, with
-values signed before it; and the `0.1` to `0.2` migration.
+- Operation cases: each signer refusal, equal and nested prefixes, byte semantics, the batch rule, a login
+  in two signers, and the `0.1` byte identity.
+- Database cases on PostgreSQL 18:
+  - each `wrong-signer-*` cause through the session (`28000`) and as no rows through direct SQL;
+  - one signer's value on another signer's login;
+  - a `batch` value from a person-only signer;
+  - a removed signer's key;
+  - the signer table's protection;
+  - the login rule per signer;
+  - a signer change with values signed before it, and a host's head observation unchanged across it.
+- The database harness today connects with one login per run, so `session_user` is fixed. The central
+  cases need a login per session, and the harness must gain that first.
 
-**It needs a UMF release** (and its `umf-migration-runtime` asset, ADR-025 decision 2) before batten can use
-it. It rides an ordinary UMF release once the change is reviewed and merged. No release is cut only to move
-batten's pin. The owner tags it and is asked then. UMF's side is about 5 to 7 days: configuration and its
-migrations, codegen of the functions, install and inspection checks, signer key commands, fixed examples
-and the conformance list. It is scheduled with UMF's other work after this record is accepted.
+**It needs a UMF release** (and its `umf-migration-runtime` asset, batten ADR-025 decision 2) before batten
+can use it. It rides an ordinary UMF release once the change is reviewed and merged. No release is cut only
+to move batten's pin, and the owner tags it, asked at the time. The UMF-side review sizes it at about 8 to 11
+agent-days in six slices (U0 to U5): design, the pure core, retiring the second copy, the database corpus
+with a login per session, the host layer, and the release notes with the managed-service run. Dropping group
+prefixes and the listing function, as above, brings it to about 7 to 10. The host layer (U4) is written after
+UMF's prepared-tables slices rewrite the same head and session entry points. So it rides **0.11.1**, or 0.11.0
+if U4 merges before that release; 0.11.0 is not held for it.
 
 ## 6. Seams with SD-038 and SD-039
 
@@ -680,7 +739,9 @@ signer, key, login and host material:
 2. **A forged cross-host signature is refused by the database.** On the outside login, with the outside
    key, three values each read no rows by direct SQL and are refused by the session: one for a
    `workspace-user:` subject, one with a staff role, and one of kind `batch`. The staff key used on the
-   outside login is refused. A host started with the other host's key refuses to start.
+   outside login is refused (`wrong-signer-login`). A host started with the other host's key refuses to
+   start, and so does a host whose login holds `batchRole` while its signer has no `batch`. A login added
+   to a signer with `tables-migrate --signer` while both hosts serve stops neither.
 3. **A forged admission aimed at the staff door admits nobody.** The outside login writes an
    `invitation_admissions` row with a `workspace-user:` person id, a staff role and a real staff user id.
    The staff host does not admit by it, signs nothing new for it, and that staff person's role is
@@ -711,7 +772,8 @@ Also tested:
 - a roster on the container host refuses the start;
 - audit frames name the signer, and audit rows the login that wrote them;
 - the outside login cannot insert a first admission for a `workspace-user:` subject;
-- a `0.1` installation serves as before.
+- a `0.1` installation serves one host as before, on the UMF release that brings `0.2`; UMF proves its
+  statements unchanged byte for byte (section 5).
 
 Until SD-038's host exists, the second host in these tests is a second Databricks host deployment with its
 own subset, signer and login. When it exists, the same tests run with one host of each kind.
@@ -741,22 +803,27 @@ run can use SD-038's host from any machine on the public path, as the host exper
 | 1 | Subsets with channels: the documents, the loader's cut, refusals, `subsets` command, acceptance 1 | acceptance of this record | 2.5 to 3.5 |
 | 2 | Two-host test harness on one database (two Databricks deployments); relay check; permanent ids, `user:` audience refusal; the writer and time columns, the channel policy, purge on poll (3.7); acceptance 6 | slice 1 | 3.5 to 4 |
 | 3 | Removal and version across hosts (3.6, 3.8): `identity_removals`, the per-call read, `503` on a changed model; acceptance 5 and 7 | slice 2 | 2 to 3 |
-| U | UMF `0.2` (section 5), in an ordinary UMF release | this record accepted; the owner's tag | UMF 5 to 7 |
-| 4 | Signers in batten (3.3): UMF bump, start check and probe, `signer` in audit, per-signer keys and `--signers` in `tables-migrate`; acceptance 2 | U; SD-038 slice 2; lock pull requests 296 and 299 | 3 to 4 |
+| U | UMF `0.2` (section 5): UMF's slices U0 to U5, in UMF 0.11.1, or 0.11.0 if its host layer merges first | this record accepted; UMF's prepared-tables host slices; the owner's tag | UMF 7 to 10 |
+| 4 | Signers in batten (3.3): the UMF `0.11.x` bump, the probe with `umf_identity_signer()`, the start login check, `signer` in audit, per-signer keys and `--signer` in `tables-migrate`; acceptance 2 | U; SD-038 slice 2; lock pull requests 296 and 299 | 3.5 to 4.5 |
 | 5 | Person-only signer, one admitting door and the outside role (3.4, 3.5, 3.9): entitlement reads as the person, `joined` from the invitation, column grants, `--person-only-login`, host material per host, the outside-invitable mark, the job function pin, the audit `login` column and the `people_seen` policy; acceptance 3 and 4 | slice 4 | 5.5 to 6.5 |
 | 6 | The same tests with SD-038's host as the second host | slice 5, SD-038, SD-039 | 1 |
 | 7 | The workspace run (section 8) | slice 6 | 2 |
 
-Batten: 20.5 to 25.5 days. The first draft had 15 to 19. The review rounds added:
+Batten: 21 to 26 days. The first draft had 15 to 19. The review rounds added:
 
 - the admissions fix with the outside-invitable mark, about 2 days;
 - grants per component with column grants and policies, about 2;
 - channels in subsets and the realtime bound, about 1.5;
 - the job function pin, about 0.5;
-- host material per host, about 0.25.
+- host material per host, about 0.25;
+- the start login check and the signer command, about 0.5.
 
-UMF: 5 to 7 days, with the signer table and its listing function inside that. Slices 1 to 3 need nothing
-from UMF, SD-038 or SD-039, and can start once this record is accepted. After SD-038 and SD-039 land,
+UMF: about 7 to 10 agent-days, from the UMF-side review's 8 to 11 for six slices (U0 to U5) with no
+conversion of `0.1` installations, less group prefixes and the listing function, which this record drops.
+Retiring UMF's second copy of the identity SQL stays in. It rides UMF 0.11.1, or 0.11.0 if its host layer
+merges before that release. Batten moves to UMF 0.11.0 for UMF's prepared tables anyway, so slice 4 is then
+a patch bump. Slices 1 to 3 need nothing from UMF, SD-038 or SD-039, and can start once this record is
+accepted. After SD-038 and SD-039 land,
 slices 6 and 7 remain: about 3 days.
 
 **Job definitions.** Pinning each job's function (slice 5) changes the job definitions of every deployed
@@ -774,7 +841,8 @@ does not run.
 
 **Decided in this record; the owner sees them at acceptance.**
 
-- The outside signer signs people only, never the batch identity, and never a staff role (3.4).
+- The outside signer signs people only, never the batch identity (3.4). Its roles are limited to outside
+  roles; in the database that limit takes effect when UMF's role rules exist (3.3).
 - Batch work caused by outside input is limited by the rule in 3.5. The container host starts `joined`
   and no other job, and every job's function is pinned in its definition. `joined` takes role and
   scope from the invitation, and refuses staff roles and every role or scope kind the release does not mark
@@ -795,7 +863,7 @@ decisions or who is online?
 policies of 3.9, a fully compromised container host can still:
 
 - read and change the data of every outside person of every client, which holding the outside key gives
-  anyway;
+  anyway, acting in its own process with any in-app role, since no database rule reads roles yet;
 - place any outside person in any outside-invitable role and scope, and in any scope staff have invited
   anyone to (forging);
 - read every invitation and admission, the permission ledger, and who is connected (reading);
@@ -805,7 +873,8 @@ policies of 3.9, a fully compromised container host can still:
 
 It cannot act as a staff person or the batch identity, admit anybody to the staff host, run any job but
 `joined`, forge an approval, read the audit, write an audit row as another login, read a staff-only realtime
-channel, or reach staff tokens, agent sessions or secret scopes.
+channel, learn the staff host's login, use its key from any other login, or reach staff tokens, agent
+sessions or secret scopes.
 
 - **Option 1, accept:** the cost is in the slices above.
 - **Option 2, split the stores by host with row rules:** about 3 to 4 more days. It removes the reading of
