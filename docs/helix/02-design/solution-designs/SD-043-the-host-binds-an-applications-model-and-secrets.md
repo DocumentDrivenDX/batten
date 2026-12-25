@@ -52,20 +52,21 @@ The operator approves that chain. The application's code then builds the rest:
 
 None of these values is in an approved document.
 
-One application on batten keeps a file of its own, `quoin-settings.json`, next to the documents
-in the deployment folder. It holds four values for its jobs: a model endpoint, a token ceiling,
-an owner-check switch and a secret scope. Its App takes the endpoint and the ceiling from two
-environment names of its own. Batten never reads that file, and the digest does not cover it or
-the environment names.
+An application on batten today keeps a settings file of its own next to the documents in the
+deployment folder. The file holds four values for the application's jobs: a model endpoint, a token
+ceiling, an owner-check switch and a secret scope. The application's App takes the endpoint and the
+ceiling from two environment names of its own. Batten never reads that file, and the digest covers
+neither the file nor the environment names.
 
 The question: what is the smallest change in batten after which an application needs no file or
-environment name of its own, and everything a job or the App reads to bind a model or a secret is
+environment name of its own, and everything the App or a job reads to bind a model or a secret is
 in the documents the operator approves?
 
 ## 2. What batten does today
 
 The facts below were read in the code at `main` (`b67cfe60`). `databricks/` means
-`packages/batten-local/src/batten/hosting/databricks/`.
+`packages/batten-local/src/batten/hosting/databricks/`. Tether means the version that batten pins
+(0.4.2).
 
 ### 2.1 The job command
 
@@ -80,7 +81,7 @@ runs `_job_command.py:job_command` in this order:
      parameters.
 2. `_environment.admit`. It loads the documents against `BATTEN_ENVIRONMENT_SHA256` and compares
    `BATTEN_POSTGRES_RESOURCE` with the document.
-   - With a Lakebase pin, it also compares `PGHOST`, `PGDATABASE` and `ENDPOINT_NAME` with the
+   - With a Lakebase pin it also compares `PGHOST`, `PGDATABASE` and `ENDPOINT_NAME` with the
      approved pin, and refuses `PGPASSWORD` and `BATTEN_DATABASE_URL`
      (`lakebase/_endpoint.py:from_environment`).
    - It then checks the installed environment against the `databricks-apps` lock, the declared
@@ -88,83 +89,139 @@ runs `_job_command.py:job_command` in this order:
 3. The run request, the audit directory, and `check_entry`.
 4. `_job_principal.check_principal`. The workspace must say that the process is the service
    principal in the host document's jobs binding (`runAs`).
-5. `bindings()`. This is the application's factory, called with no arguments. It must set
-   `jobs_api` and `jobs_task`.
-6. The ledger key, the manifest authors, the host material and the identity key are read from
-   the environment **after** the factory returns. That is why the jobs guide tells the factory to
-   put them into `os.environ` itself.
+5. `bindings()`, the application's factory, called with no arguments. It must set `jobs_api` and
+   `jobs_task`.
+6. The ledger key, the manifest authors, the host material and the identity key are read from the
+   environment **after** the factory returns. That is why the jobs guide tells the factory to put
+   them into `os.environ` itself.
 7. `execute_job`. It builds the bindings through the same functions the App uses
    (`effective_bindings`, `with_ledger`, `with_realtime`, `with_settings`, `compose_capabilities`).
 
-The App does not take a factory. `EmbeddedHost.from_environment(bundle, deployment, bindings=...)`
-takes a built `DatabricksBindings`.
+**The App.**
+- It takes a built `DatabricksBindings`, not a factory:
+  `EmbeddedHost.from_environment(bundle, deployment, bindings=...)`.
+- The stock standalone entry passes no bindings. `effective_bindings` then supplies only the
+  authors.
+- The App runs no principal check. It reads the workspace host from `DATABRICKS_HOST`
+  (`_environment.py:verifier_from_environment`).
 
 ### 2.2 The model
 
-- The release declares aliases only: `{id, purpose?, max_output_tokens?, structured?}`
-  (`model/_values.py:parse_aliases`). `max_output_tokens` is optional; without it the cap is 1,024
-  (`DEFAULT_OUTPUT_TOKENS`). No host value caps it.
-- The endpoint, the provider, the `Budget` and the identity mode live in `AliasBinding`, inside
-  `DatabricksBindings.model`. Application code builds it with
+- **What the release declares.** Aliases only: `{id, purpose?, max_output_tokens?, structured?}`,
+  parsed in portable `batten.model` (`_values.py:parse_aliases`), which refuses any other field.
+  `max_output_tokens` is optional; without it the cap is 1,024 (`DEFAULT_OUTPUT_TOKENS`). No host
+  value caps it.
+- **What code binds.** The endpoint, the provider, the `Budget` and the identity mode live in
+  `AliasBinding`, inside `DatabricksBindings.model`. Application code builds it with
   `serving_alias(endpoint, budget, limits, workspace=..., identity=...)` (`_model_serving.py`).
   - `limits` is Tether's `ModelExecutionLimits`: response bytes, tool-argument bytes, attempts,
     request timeout and retry delay. It is required.
-  - `workspace` is the bare workspace host name, which the application must find itself.
-- The deployment adds one thing. When the stores binding lists `model`, `model_binding` replaces
-  the spend counter with `PostgresSpend`, so every instance and every job share one count.
-- An agent needs its alias bound with identity `caller` (`_agents.py`). `complete` refuses a
-  `caller` alias (`model/_client.py`). Both refusals fail closed.
-- An agent's context window is set in the application's `AgentOperator`, keyed by alias, with a
-  `profile_id`. Tether compares that id with the one on a stored summary and refuses a summary
-  made under another profile (`context_incompatible`). One application uses the endpoint name as
-  this id.
-- The ledger request for a model is `model/alias/<id>`, and for a secret `secrets/use/<purpose>`
-  (`capabilities/_permissions.py`). **No request key carries the endpoint or the scope.**
+  - Tether's own defaults are a 5 s timeout, 512 bytes of tool arguments and 2 attempts, too
+    tight to be a silent default.
+  - `workspace` is the bare workspace host name. It is the base address of every model call, and
+    the application must find it itself.
+- **The spend counter.** When the stores binding lists `model`, `model_binding` replaces the spend
+  counter with `PostgresSpend`, so every instance and every job share one count.
+- **Identity.** An agent needs its alias bound with identity `caller` (`_agents.py`), which sends
+  the signed-in person's token. `complete` refuses a `caller` alias at call time
+  (`model/_client.py`). Both refusals fail closed.
+- **A second home for the same numbers.** An agent's model calls are limited by a second
+  `ModelExecutionLimits`, `AgentBindingConfig.model_limits` (`batten/tether/_runtime.py`). It is
+  one value for every agent alias, because Tether's client takes one.
+- **The context window.** The application builds Tether's `ContextConfig` itself (field
+  `AgentBindingConfig.context`). Its `limits` map holds, per alias, a `ModelLimits`:
+  - `profile_id` and `revision`, both required;
+  - the window size;
+  - `output_tokens`, which repeats the alias's `max_output_tokens`;
+  - a safety margin.
+
+  An application today uses the endpoint name as `profile_id`.
+- **How Tether uses the profile id.** A stored summary records the profile id and revision it was
+  made under. When they differ from the current ones, Tether skips that summary and builds new
+  ones (`engine/context/catalog.py:compatible`). It refuses only a plan that names an incompatible
+  summary (`context/validation.py`).
+- **What the ledger request carries.** The request for a model is `model/alias/<id>`, with params
+  `structured` and `max_output_tokens` (`capabilities/_declared.py`). The request for a secret is
+  `secrets/use/<purpose>`. **No request key carries the endpoint, the workspace host or the
+  scope.**
 
 ### 2.3 Secrets
 
-- The release declares secret purposes (CONTRACT-028). On Databricks the binding, purpose to key
-  plus the source, is `DatabricksBindings.secrets`, built in code. Batten ships the source
-  (`secrets/databricks.py:DatabricksScopeSource`), but no document names a scope.
-- The stores binding's `notify` settings in the host document already name the secret **keys** of
-  the notification channels. They are read through the code-built `bindings.secrets.source`
-  (`_capabilities.py:notifications`, `_notify.py`). So the key names are approved, but the scope
-  they are read from is not.
-- Batten's own three secrets come only from the environment:
+- **Application secrets.** The release declares secret purposes (CONTRACT-028). On Databricks the
+  binding, purpose to key plus the source, is `DatabricksBindings.secrets`, built in code. Batten
+  ships the source (`secrets/databricks.py:DatabricksScopeSource`), but no document names a scope.
+- **Notification keys.** The stores binding's `notify` settings in the host document already name
+  the secret **keys** of the notification channels. They are read through the code-built
+  `bindings.secrets.source` (`_capabilities.py:notifications`, `_notify.py`). So the key names are
+  approved, but the scope they are read from is not.
+- **Batten's own three secrets, in the App and the job.** They come only from the environment:
   - `BATTEN_LEDGER_KEY`, when the stores list `permissions`;
   - `BATTEN_HOST_MATERIAL`, when the deployment serves UMF tables;
   - `BATTEN_IDENTITY_KEY`, for a shared installation.
 
+  An app-data binding with a stored connection address (`connection: dsn`, no Lakebase pin) also
+  needs `BATTEN_DATABASE_URL`, in the App and in every job (`_relational.py:connection_for`). With a
+  Lakebase pin, that name is refused (`lakebase/_endpoint.py`).
+
   The App gets them from App secret resources. Serverless job compute has no environment
   variables, so in a job the application's factory reads them from a scope and writes them into
   `os.environ`.
-- The local host already binds secrets from a typed operator profile
+- **Batten's own secrets in the operator's tools.** The approval App (`approval.py`) and the
+  `permissions` command (`_permissions_cli.py`) read `BATTEN_LEDGER_KEY` from the environment.
+  Neither of them loads the deployment documents. Provisioning takes the identity key by
+  `--identity-key-file` or `--identity-key-secret` (`_data_commands.py`).
+- **The local host.** It already binds secrets from a typed operator profile
   (`hosting/local/_profile.py:_secrets`): `{purposes: {purpose: key}, directory | databricks_scope}`.
   - It does not check that the bound purposes are the declared ones.
   - The bundled local host passes no workspace client, so `databricks_scope` is refused there.
+  - `FileSecretSource` reads one key as one file name directly in its directory. A key cannot name
+    a path below it.
 
-### 2.4 Authors and policy
+### 2.4 Authors, policy and approvers
 
-- `DatabricksBindings.authors` and `.policy` come from the factory. Without a factory, authors
-  come from `BATTEN_MANIFEST_AUTHORS`, a task parameter. Neither is in an approved document.
-- Authors stop self-approval: the ledger refuses an approver who is an author or the requester
+- `DatabricksBindings.authors` and `.policy` come from the code that builds the bindings. Neither
+  value is in an approved document.
+- **The environment's author list is used only when no bindings are passed at all** and the
+  deployment has no hooks (`_capabilities.py:effective_bindings`). In every other case the given
+  bindings are returned unchanged.
+  - An application that passes bindings without `authors` therefore submits every request with
+    `authors=()`.
+  - Its `BATTEN_MANIFEST_AUTHORS` line, in the App's configuration or a job's task parameters, is
+    read and then dropped.
+  - **The stop on an author approving their own release is off today, for that revision's whole
+    life, for every application that passes bindings and sets no authors.**
+- A small fix of its own is in progress: it honours the variable when an application's bindings
+  set no authors. Its result is not assumed here. Decision 10 then replaces the variable with the
+  document.
+- **Authors stop self-approval.** The ledger refuses an approver who is an author or the requester
   (`permissions/_ledger.py:_authorize`).
-- The first submit of a revision fixes its authors for good. Request ids leave authors out, and
-  only new ids are recorded. A wrong or empty list on the first start of a revision removes that
-  stop for the revision's life.
-- The policy sets automatic decisions, grant lifetimes and `max_open` at submit. Only
+- **The first submit of a revision fixes its authors for good.** Request ids leave the authors out,
+  and only new ids are recorded. A wrong or empty list on the first start of a revision removes
+  the stop for that revision's whole life.
+- **The policy** sets automatic decisions, grant lifetimes and `max_open` at submit. Only
   `LOCAL_POLICY` is refused on a deployed host. Approvals made through the operator command use
   batten's `Policy()`.
-- The approval command takes the approver as typed text (`--as`). Whether that should be an
-  authenticated identity is an open question before the owner, separate from this record.
+- **The approver's identity is typed text.** The approval command takes the approver with `--as`.
+  Whether that should be an authenticated identity is an open question before the owner, separate
+  from this record.
+- **The approval App's approvers.** The approval App takes its approvers from a file named in the
+  environment, checked against a SHA-256 that is also in the environment
+  (`BATTEN_APPROVERS_FILE`, `BATTEN_APPROVERS_SHA256`). Neither is in the deployment's chain.
 
 ### 2.5 `people`
 
 - A job asks whether a person is still admitted with `context.person(subject)`, declared as
   `people` (CONTRACT-021, rule 5). The ledger request is `people/read/roster`.
-- An absent, pending, denied, revoked or expired grant, and an unreadable ledger, all reach the
-  application as one code, `permission_denied`. `people` does not use the `_CODES` map
-  (`permission_revoked`, `permission_expired`) that other capabilities use.
+- **Three answers:**
+  - `None`: not admitted;
+  - a `Person`: admitted, with roles that may be incomplete;
+  - `not_known`: the roster can never say. This is the answer when a workspace group admits
+    people and the subject is not on the pinned roster (`databricks/_people.py`). A person
+    admitted by invitation is answered from the invitations.
+- **One code for every refusal.** An absent, pending, denied, revoked or expired grant, and an
+  unreadable ledger, all reach the application as `permission_denied`. `people` does not use the
+  `_CODES` map (`permission_revoked`, `permission_expired`) that other capabilities use.
+  `permission_pending` exists in CONTRACT-027, but not for `people`.
 - The jobs guide says that a refused answer fails the run and is never read as "not admitted".
 
 ### 2.6 Files in the deployment folder
@@ -174,45 +231,61 @@ takes a built `DatabricksBindings`.
   - in standalone mode, the renderer files;
   - for a non-table release, the worker and the install plan;
   - the declared install file, by path and hash.
-- Nothing lists the folder. The start check walks `site-packages`, not the folder, and refuses
-  any `sys.path` entry outside the standard library and `site-packages`. So a file in the folder
-  can only ever be data, never imported code.
+- Nothing lists the folder. The start check walks `site-packages`, not the folder, and refuses any
+  `sys.path` entry outside the standard library and `site-packages`. So a file in the folder can
+  only ever be data, never imported code.
 - ADR-024 decision 4 (accepted) makes the deployment the control: "deploy the prepared source
   unchanged". Its file-by-file comparison of the uploaded source with the prepared folder is the
   operator's deploy step, and it is not built.
-- An embedded application's own page files are not pinned. Batten pins `app.js` and `app.css`
-  only in standalone mode.
+- An embedded application's own page files are not pinned. Batten pins `app.js` and `app.css` only
+  in standalone mode.
 
-## 3. Who can change what
+## 3. Who can change what, and what stays outside
 
 | Who | What they can change today without a new approval | After this record |
 |---|---|---|
-| Whoever can write the deployment folder | A file the application reads: endpoint, budget, scope, owner-check switch. An embedded application's page files | Changing a document changes the digest, and the host then refuses to start. Batten reads no unprepared file, and no application needs one for these values. Page files: unchanged (section 7) |
-| Whoever can edit the job definition, or the App's `app.yaml` | The digest anchor itself, the `--setting` values (CA file, authors), the task template, and the application's own environment names (endpoint, budget) | The anchor, the CA file and the task template: unchanged. Authors leave the parameters. The application has no environment names left |
-| The approver in the ledger | Whether the release may use an alias, a secret purpose, or the roster | Unchanged. The grant covers the **use** of an alias or purpose, not which endpoint or scope it is bound to |
+| Whoever can write the deployment folder | A file the application reads (endpoint, budget, scope, owner-check switch). An embedded application's page files | Changing a document changes the digest, and the App and the job then refuse to start. Neither batten nor a conforming application reads a file there that preparation did not write. Page files: unchanged (section 7) |
+| Whoever can edit the job definition, or the App's configuration | The digest anchor, the `--setting` values (CA file, authors), the task template, and the application's own environment names (endpoint, budget) | The anchor, the CA file and the task template: unchanged. Authors leave the parameters. The application has no environment names left **for the model, its secrets, batten's keys, the jobs client or the authors**. Environment names of its own for other things, such as its own reviewers or paths, are outside this record. The workspace host is compared with the document (decision 12) |
+| The approver in the ledger | Whether the release may use an alias, a secret purpose, or the roster | Unchanged. The grant covers the **use** of an alias or purpose, not which endpoint, workspace or scope it is bound to |
 
-**How far the claim goes.** The digest anchor is a task parameter and a line of `app.yaml`.
-- "Covered by the operator's approval" therefore means covered as far as the job definition and
-  the App's configuration are protected.
-- Someone who can edit the job definition and also write a folder can point a job at a document
-  set nobody approved.
-- This record does not change that. It moves the values from places outside the chain into the
-  chain, which helps wherever the writers of the folder and the editors of the job differ.
-- The endpoint and scope are approved by whoever pins the digest, not by the ledger's approver.
-  That is why preparation must show them (decision 11).
+**What stays outside the chain after every slice.** No one should read this change for more than it
+is.
+
+- **The anchor itself.** `BATTEN_ENVIRONMENT_SHA256` is a task parameter and a line of the App's
+  configuration.
+  - "Covered by the operator's approval" means covered as far as the job definition and the App's
+    configuration are protected.
+  - Someone who can edit the job definition and also write a folder can point a job at a document
+    set nobody approved.
+- **The App's identity verification mode** (`BATTEN_IDENTITY_VERIFICATION`) and its origin
+  (`BATTEN_APP_ORIGIN`).
+- **The task parameters' CA file** (`BATTEN_LAKEBASE_CA_FILE`), which replaces the trust root for
+  the database connection. Also the telemetry endpoint and protocol (`BATTEN_OTLP_*`), the audit
+  directory and `PGPORT`.
+- **The task template:** compute and libraries.
+- **The approval App's approvers file and its digest**, both from the environment.
+- **The bootstrap workspace credential.** It is the platform's own, and it is what unlocks the
+  scope (decision 5).
+- **An embedded application's own page files** (section 7).
+- **The operator's tools' own reads of batten's keys** (decision 5).
+- **An application's own environment names for things this record does not bind,** such as who
+  reviews its content or where a repository lives.
+
+The endpoint, the workspace host and the scope are approved by whoever pins the digest, not by the
+ledger's approver. That is why preparation must show them (decision 11).
 
 ## 4. Decisions
 
 ### Decision 1. One path
 
-On the Databricks host, the host document is the only source of the model binding and the
-secrets binding.
+On the Databricks host, the host document is the only source of the model binding and the secrets
+binding.
 - No form built in code beside it.
 - No "document if present, otherwise code".
 - No zero-argument factory kept for a release.
 
-The break is taken once. Every deployment is prepared again, which gives a new digest and so a
-new approval.
+The break is taken once. Every deployment is prepared again, which gives a new digest and so a new
+approval.
 
 *Not chosen:*
 - **An optional binding with the code path kept.** It keeps two paths forever.
@@ -221,37 +294,74 @@ new approval.
 
 ### Decision 2. Batten builds; the application receives nothing to look up
 
-Batten builds the model binding, the secrets binding and the jobs client itself, the same way for
-the App and for a job.
-- `DatabricksBindings` loses `model`, `secrets`, `jobs_api`, `jobs_task`, `authors` and `policy`,
-  so setting them is a type error, not a runtime refusal.
-- `serving_alias` leaves the public interface.
-- The factory, and the instance the App passes, keep only what is really code: hooks, `execution`,
-  transports, the egress, ontology, governed, storage, graph and messaging providers, and
-  `agents`.
-- `job_main` and `EmbeddedHost.from_environment` keep their signatures.
-- The jobs client is the workspace's jobs API as the process's own identity, which batten already
-  builds for the principal check. Its task factory refuses to create definitions; creating them
-  stays with `job-definitions`.
-- Tests keep an internal seam to put a scripted backend behind an alias. It is not public.
+Batten builds the model binding, the secrets binding and the jobs client itself. One function
+serves every entry point: the embedded App, the stock standalone App and the job.
 
-*Not chosen:* **handing the factory a read-only view** of the application id, workspace host,
-operations, built model and secrets, and a jobs client.
+**What leaves the code.**
+- `DatabricksBindings` loses `model`, `secrets`, `jobs_api`, `jobs_task`, `authors` and `policy`.
+  Setting them is then a type error, not a runtime refusal.
+- `serving_alias` leaves the public interface.
+- `job_main` and `EmbeddedHost.from_environment` keep their signatures.
+
+**What the application's code keeps.** Only what is really code:
+- hooks and `execution`;
+- transports;
+- the egress, ontology, governed, storage, graph and messaging providers;
+- `agents`;
+- one value of model execution limits (decision 7).
+
+The code cannot set an endpoint, a budget, a workspace or an identity.
+
+**The jobs client.** It is the workspace's jobs API, as the process's own identity, built from the
+workspace client that batten already builds for the principal check. Its task factory refuses to
+create definitions; creating them stays with `job-definitions`.
+
+**Tests, batten's and an application's.** An application tests its own host, and today its harness
+puts batten's keys into the environment. After this record, tests use a public fake **platform**,
+not a second way to bind:
+- `batten.hosting.databricks.testing.FakeWorkspace(host, secrets={key: value},
+  models={endpoint: backend}, principal=...)` stands in for the workspace:
+  - it answers scope reads for the bound scope;
+  - it answers serving calls to the bound endpoints with a scripted backend;
+  - it answers the principal check and the jobs API.
+- The bindings still come from the test's own prepared documents. The fake only answers for what
+  those documents name, so a test exercises the production path, refusals included.
+- Only the direct `EmbeddedHost(...)` constructor and a test entry for one job run accept it.
+  `from_environment`, `job_main` and the stock entries take no such argument, so a deployed process
+  cannot be given one.
+
+**The release's operations.** An application may keep reading the manifest of the bundle it was
+started with, to choose its own hooks and settings. The bundle is pinned and admitted, so that
+read is inside the chain.
+
+*Not chosen:* **handing the factory a read-only view** of the application id, the workspace host,
+the operations, the built model and secrets, and a jobs client.
 - The application needs none of these once batten builds the bindings.
 - Handing back built bindings invites code to wrap or rebuild them.
 - A raw jobs client is wider than anything else the application is given.
 
+**Consequence: the stock standalone host.** Through the same function, it builds its secrets binding
+from the document. `effective_bindings` changes with it.
+- The standalone host takes no code, so it has no model execution limits (decision 7). It therefore
+  refuses, at load, a release that declares `model`.
+- Today such a release starts there and every call is refused as `capability_unavailable`.
+- When limits have a declared home (decision 7, not chosen), the standalone host can serve the
+  model too.
+
 ### Decision 3. One binding per requirement, found by requirement
 
 The host document gains a binding for the requirement `model` and one for `secrets`, shaped like
-the jobs bindings, with the consumer, the requirement id, a provider, a resource and `settings`.
-The secret scope is the secrets binding's `resource`. The loader finds each binding by its
-requirement, not by its position. `_declared_bindings` counts positions today and must change.
+the jobs bindings: the consumer, the requirement id, a provider, a resource and `settings`.
+- The model binding's `resource` names the workspace host (decision 12).
+- The secrets binding's `resource` names the source: `databricks-scope:<scope>` on Apps and jobs,
+  or `directory:<absolute path>` on a container platform (decision 4).
+- The loader finds each binding by its requirement, not by its position. `_declared_bindings`
+  counts positions today and must change.
 
 ```json
 {"requirement": "model", "provider": "batten.model.databricks-serving",
  "placement": "in-process", "ownership": "borrowed",
- "resource": "databricks:serving-endpoints",
+ "resource": "databricks-workspace:workspace.example.invalid",
  "settings": {"model": {"aliases": {
    "screening": {"endpoint": "example-endpoint", "tokens": 100000},
    "assistant": {"endpoint": "example-endpoint", "tokens": 400000, "windowSeconds": 86400}}}}}
@@ -262,9 +372,11 @@ requirement, not by its position. `_declared_bindings` counts positions today an
  "settings": {"secrets": {"purposes": {"crm-api": "crm-token"}}}}
 ```
 
-(Both also carry `consumer`, as every binding does.)
+Both also carry `consumer`, as every binding does. `windowSeconds` is optional, with batten's
+default of 86,400 seconds.
 
-**One bend.** The secrets binding is required whenever anything in the deployment reads a secret:
+**One bend.** The secrets binding is required whenever anything in the App or the job reads a
+secret:
 - a declared purpose;
 - a notify key;
 - one of batten's own keys (decision 5).
@@ -280,31 +392,45 @@ still `secrets`, not a new name.
 - **Batten's own scope in a second binding.** That would be a second source for the same kind of
   value.
 
-### Decision 4. One shape across hosts
+### Decision 4. One shape across hosts and platforms
 
-- **Secrets.** The binding's `settings.secrets` uses the local profile's shape and its parser:
-  `purposes`, a map from purpose to key.
-  - The parser moves out of `hosting/local/_profile.py` into one shared place.
-  - The source comes from the binding's resource on Databricks, and from `directory` or
-    `databricks_scope` in the local profile.
-  - The parser gains the check it lacks, on both hosts: every declared purpose is bound, and
-    nothing else.
-- **Model.** The shape is defined once, `{aliases: {<alias>: {endpoint, tokens, windowSeconds?}}}`,
-  so that the local profile can take the same section later. This record does not build the local
-  side.
+**Secrets.** The binding's `settings.secrets` uses the local profile's shape and parser: `purposes`,
+a map from purpose to key.
+- The parser moves out of `hosting/local/_profile.py` into one shared place.
+- The source comes from the binding's `resource` on Databricks, and from `directory` or
+  `databricks_scope` in the local profile.
+- The parser gains the check it lacks, on both hosts: every declared purpose is bound, and nothing
+  else.
+
+**Directory sources.** For a `directory:` source, a key is a relative file path below that
+directory.
+- A key resolves inside the directory, never with `..`, never absolute.
+- This fits a platform that mounts all secrets into one directory, and also one that mounts each
+  secret at a path of its own below a common root.
+- `FileSecretSource` gains this, under the same rule.
+
+**On the container platform of SD-038:**
+- `directory:` is the secrets binding's resource.
+- `databricks-scope:` is refused there. Its principal's secret would then read the identity key
+  too, so one leaked secret would reach what SD-038 keeps apart by holding the identity key as a
+  separate secret.
+
+**Model.** The shape is defined once, `{aliases: {<alias>: {endpoint, tokens, windowSeconds?}}}`, so
+that the local profile can take the same section later. This record does not build the local side.
 
 *Not chosen:* **a Databricks-only field set** (for example `scope` beside `databricks_scope`). It
 means two parsers for one shape.
 
-### Decision 5. Batten's own secrets come through the bound secret source only
+### Decision 5. In the App and the job, batten's own secrets come through the bound source only
 
-On the App and on the job alike, batten reads the ledger key, the host material and the identity
-key through the secrets binding's source, as the process's own identity, and keeps them in
-memory.
-- They never pass through the application's code and never through the environment.
-- A process whose environment sets `BATTEN_LEDGER_KEY`, `BATTEN_HOST_MATERIAL` or
-  `BATTEN_IDENTITY_KEY` is refused at start, so that the old route cannot linger unseen.
-- The App's secret resources for these three go away.
+**In the App and in the job,** batten reads the ledger key, the host material and the identity key
+through the secrets binding's source, as the process's own identity, and keeps them in memory.
+- They never pass through the application's code, and never through the environment.
+- An App or job process whose environment sets `BATTEN_LEDGER_KEY`, `BATTEN_HOST_MATERIAL`,
+  `BATTEN_IDENTITY_KEY` or, under a stored address, `BATTEN_DATABASE_URL` is refused at start, so that the old route cannot linger unseen.
+- The App's secret resources for these three go away. The App's service principal needs `READ` on
+  the scope instead. The operator grants it once, with the workspace's secret ACL, the same grant
+  the jobs' principal needs when both run as one principal.
 
 **Each key's name lives in the binding that needs it,** because the key is required exactly when
 that binding says so:
@@ -314,16 +440,45 @@ that binding says so:
   `secretKeys: {hostMaterial: "<key>", identity: "<key>"}`. They are required when the binding
   serves tables or is shared.
 
+- **Stored connection address.** Where the app-data binding uses a stored connection address
+  (`connection: dsn`), its key is named beside the others as `secretKeys.database`. It is read
+  through the bound source, and `BATTEN_DATABASE_URL` is refused in the App and the job like the
+  other three names.
+  - With a Lakebase pin there is no stored address. `secretKeys.database` is refused, as the pin
+    already refuses the environment name.
+  - The open question about stored passwords may remove this key later. Nothing else in this
+    record depends on its answer.
+
 `load` refuses a missing or extra key name. It also refuses an application purpose or a notify key
-that names one of batten's keys. Otherwise an operator could hand the ledger key to the
-application through `secrets`.
+that names one of batten's keys. Otherwise an operator could hand the ledger key to the application
+through `secrets`.
+
+**The one input outside the binding** is the bootstrap workspace credential: the platform's own
+credential, which reads the scope and so cannot come from it.
+- On Apps, the platform injects it.
+- On the container host it is read as a variable or a file (SD-038).
+- In a job it is the compute's ambient identity.
+
+**Readers that remain.** These are the operator's tools, which load no deployment documents:
+- the approval App;
+- the `permissions` command;
+- provisioning's identity key options.
+
+They keep their current inputs in this record, and any step script that feeds them is unaffected.
+**An operator's approval step does not change:** the `permissions` command and the approval App
+take the ledger key as they do today.
+They should follow once operator commands are tied to the admitted deployment. That is open work on
+the approval command and not part of this record.
 
 *Not chosen:*
 - **All three under a `host` section of the secrets binding.** It works, but it mixes batten's keys
   into the application's binding, and the refusals then depend on a section rather than on the
   binding that needs the key.
-- **The environment or a `NAME_FILE` reader** (draft PR 315). Serverless jobs have no environment,
-  so only the scope works for both processes. A second reader is a second path.
+- **An environment or `NAME_FILE` reader beside the binding** (draft PR 315). Serverless jobs have
+  no environment, so only a bound source works for both host processes. A second reader is a second
+  path.
+- **Moving the operator's tools now.** They do not load the documents. Tying them to the deployment
+  is its own piece of work.
 
 ### Decision 6. The alias's identity is derived
 
@@ -341,51 +496,85 @@ application through `secrets`.
   refusal case.
 - **A release field.** No use for a non-agent `caller` alias exists yet. Add one when it does.
 
-### Decision 7. Execution limits are the author's, declared beside `max_output_tokens`
+### Decision 7. Execution limits stay the author's constants in code, in one home
 
-Each alias in the release may carry `limits`:
+**The one home.** The application gives one `ModelExecutionLimits` as
+`DatabricksBindings.model_limits`.
+- It is required when the release declares `model`. Batten supplies no silent default: Tether's own
+  are too tight, and a default here would be a number nobody chose.
+- The value is a constant in the application's wheel, so the wheel pin (ADR-024) covers it.
 
-```json
-{"id": "screening", "max_output_tokens": 4096,
- "limits": {"timeout_seconds": 120, "response_bytes": 131072,
-            "tool_argument_bytes": 65536, "attempts": 1}}
-```
+**What batten does with it.**
+- Batten passes the value to every alias it builds, agent aliases and others alike.
+- Batten also passes it to the agent binding as Tether's client limits.
+- `AgentBindingConfig.model_limits` is removed, so the same numbers have one home.
+- No application repeats `max_output_tokens` in code. Batten takes each alias's output cap from
+  the release's declaration, or 1,024 when none is declared.
 
-- Every field is optional and has batten's default. Batten fixes the retry delay.
-- This matches how `max_output_tokens` is handled today: declared per alias in the release,
-  optional with a default, and not capped by a host value.
-- The host document has no model limits today. This record adds none, so nothing caps these
-  values except the declaration itself, which is approved with the release.
-- An agent's context `profile_id` is set by batten to the alias's bound endpoint. The application
-  writes the window sizes but no endpoint. Changing the endpoint then starts fresh summaries,
-  because Tether refuses a summary made under another profile.
+**The agent's context profile, exactly.**
+- The application gives the window sizes only. `AgentBindingConfig.context` becomes a batten type
+  with Tether's `ContextConfig` fields except `limits`. In place of `limits` it has
+  `windows: {alias: ContextWindow(context_window_tokens, safety_margin_tokens)}`.
+- From these values batten builds Tether's `ModelLimits` for each agent alias:
+  - `profile_id`: the bound endpoint;
+  - `revision`: the first 12 hex digits of the SHA-256 of the window, the safety margin and the
+    output cap;
+  - `context_window_tokens` and `safety_margin_tokens`: as given;
+  - `output_tokens`: the declared cap.
+- When the operator changes the bound endpoint, or the author changes a size, the profile or
+  revision changes. Tether then skips summaries made under the old profile and builds new ones.
+- The application never names an endpoint.
+
+**A limit this leaves.** The context window size stays in the application's code, while the
+operator chooses the endpoint in the host document. A smaller model, bound later, would overflow
+without a check. This is true today too, but after this record the two values sit in different
+documents. The hosting guide must state the window that a release assumes, and the operator must
+bind an endpoint at least that large.
 
 *Not chosen:*
-- **The factory passes limits per alias.** That keeps model configuration in code beside the
-  binding.
+- **Limits declared per alias in the release**, beside `max_output_tokens`. This changes
+  CONTRACT-024's portable version-1 declaration and `ai-model.schema.json` for every host. It
+  leaves open:
+  - the defaults;
+  - whether the limits enter the `model/alias/<id>` request params, and so change every request
+    id and grant;
+  - whether the local host honours or refuses them;
+  - fixed batten maxima.
+
+  It can be made later, as a contract amendment of its own. The standalone host can then serve
+  the model too.
 - **The operator sets them in the host document.** They describe what the author's code needs
-  (a research draft's tool arguments), not a cost.
+  (for example the size of a tool argument), not a cost.
+- **A map of limits per alias in code.** Tether's agent client takes one value for every agent
+  alias. Add a map when an application needs different limits for different aliases.
 
-**A reason against declaring them:** they are Tether's adapter fields, so the release schema then
-follows Tether's. The record keeps the four that describe the call and leaves the retry delay to
-batten.
+### Decision 8. A refused `people` call fails the run; `not_known` is an answer
 
-### Decision 8. A refused `people` call fails the run
+A job's `people` call that is **refused** is an error.
+- The run fails.
+- The refusal is never read as "not admitted" or as "not checked".
+- Never run without the check.
 
-As the jobs guide says, a job's `people` call that is refused is an error. The run fails, and the
-answer is never read as "not admitted" or as "not checked". Never run without the check.
-- `people` should report a revoked, expired or pending grant apart from an unreadable ledger, as
-  other capabilities do (`permission_revoked`, `permission_expired`, and `permission_pending`,
-  which is new), and `unavailable` for a ledger it cannot read. Then the failure tells the
-  operator what to do: approve, re-approve, or look at the ledger.
-- An operator who does not want the lookup stops the schedule, or ships a release that does not
-  declare `people`.
+`people` should report each refusal apart, as other capabilities do, so that the failure tells the
+operator what to do: approve, re-approve, or look at the ledger.
+- `permission_pending`;
+- `permission_revoked`;
+- `permission_expired`;
+- `unavailable`, for a ledger it cannot read.
 
-*Not chosen:* **skip the run with a distinct recorded code** (one application's reader prefers
-this).
+**`not_known` is an answer, not a refusal.** It means the roster cannot say.
+- The application treats the person as not confirmed and skips the work for them.
+- Consequence: on a deployment that admits people by workspace group, scheduled work for a person
+  admitted only through a group is skipped until the host can answer for them.
+- Answering for group-admitted people belongs to group admission, not to this record.
+
+An operator who does not want the lookup stops the schedule, or ships a release that does not
+declare `people`.
+
+*Not chosen:* **skip the run with a distinct recorded code on a refusal.**
 - It keeps the guarantee that nothing runs unchecked.
-- But a lapsed grant or an unreadable ledger then shows as a quiet run of skips behind successful
-  runs. A visible failure is better.
+- But a lapsed grant or an unreadable ledger then shows as a quiet series of skips behind
+  successful runs. A visible failure is better.
 
 ### Decision 9. Notify keys come through the bound source
 
@@ -394,35 +583,62 @@ source, also when the release declares no purposes.
 
 ### Decision 10. Authors and the ledger policy come under the approval
 
-This is a slice of its own (slice 4).
+This is a slice of its own, and the first (slice 1).
 - **Authors.** They come from the environment document, as a list of principals, written by
-  preparation from `--authors`. `BATTEN_MANIFEST_AUTHORS` leaves the task parameters.
+  preparation from `--authors`. `BATTEN_MANIFEST_AUTHORS` leaves the task parameters and the App's
+  configuration.
 - **Policy.** It is batten's default `Policy()` on a deployed host. The factory field goes.
 
 **What this control can stop:**
 - An author approving their own release by mistake.
 - An author approving it on purpose, when the author does not write the documents and cannot edit
   the job or App definition.
-- A first start that fixes an empty author list because a parameter was forgotten.
+- A first start that fixes an empty author list because a parameter was forgotten, or because
+  whichever process happened to submit first carried none.
 
 **What it cannot stop:**
 - An operator who is also an author and prepares the documents. They can leave themselves out.
 - Anyone who can type another person's name at the approval command. The approver is typed text
   today (section 2.4). Until the approver's identity is authenticated, authors keep honest people
   apart; they do not stop a hostile one.
-- A change of authors after a revision's first submit. The first submit fixes them. A new list
-  needs a new release revision.
+- A change of authors after a revision's first submit. The first submit fixes them, so a new list
+  needs a new release revision. A new list also changes the digest, so it needs a new approval.
 
-*Not chosen:* **authors in the release.** The author would write the list meant to stop the
-author.
+*Not chosen:* **authors in the release.** The author would write the list meant to stop the author.
 
 ### Decision 11. Preparation shows what is pinned
 
-- Preparation prints each binding with the endpoint and budget per alias, the scope, and the key
-  names, next to the digest. The person who pins the digest then sees what they pin.
+- Preparation prints each binding next to the digest:
+  - the workspace host;
+  - the endpoint and budget per alias;
+  - the secret source;
+  - the key names.
+
+  The person who pins the digest then sees what they pin.
 - A budget must be a positive integer, and `windowSeconds`, when given, a positive number.
 - No ceiling in the host's limits. The budget is already the operator's own ceiling, in the same
   document and written by the same person, so a second number adds nothing.
+
+### Decision 12. The workspace host is pinned and compared
+
+The model binding's `resource` names the bare workspace host. At start, batten compares the
+process's workspace host with it and refuses a difference, the way the Lakebase pin compares the
+database host today.
+- **App:** `DATABRICKS_HOST`.
+- **Job:** the host of the workspace client that batten builds for the principal check.
+
+The same client makes the scope reads and the jobs calls, so one comparison covers every workspace
+call batten makes in that process.
+
+**Why.** The workspace host is the base address of every model call, and an agent's call carries
+the person's own token. A wrong host would send people's tokens and content elsewhere.
+
+Both processes can be compared, and nothing stays outside here. On Apps and on serverless jobs the
+platform sets the value, so the comparison catches a changed configuration, not a platform that
+lies.
+
+*Not chosen:* **leaving the host to the process's configuration**, which is what section 2.2
+describes today.
 
 ## 5. What each process does after the change
 
@@ -434,210 +650,319 @@ author.
   - the budget is positive.
 - Secrets:
   - every declared purpose is bound, and nothing else;
-  - the scope and keys match the scope source's patterns.
+  - the source matches the platform (`databricks-scope:` on Apps and jobs, `directory:` on the
+    container platform);
+  - the keys match the source's patterns.
 - Batten's own keys are named where needed, and no purpose or notify key names one of them.
 - Unknown fields are refused.
 
-**At start:**
-- Batten reads its own secrets through the bound source.
-- It builds `ModelBindingConfig`, with the workspace host taken from the workspace configuration
-  the principal check already uses, the derived identity, the declared limits, and `PostgresSpend`
-  when listed.
-- It builds the `SecretsBinding`, the notify binding over the same source, and the jobs client.
+**At start, in the App and the job:**
+- Refuse batten's three environment names.
+- Compare the workspace host with the model binding's resource.
+- Read batten's own secrets through the bound source.
+- Build `ModelBindingConfig`:
+  - the derived identity;
+  - the application's `model_limits`;
+  - the declared output caps;
+  - `PostgresSpend`, when the stores list `model`.
+- Build the agent context profiles from the application's windows.
+- Build the `SecretsBinding`, the notify binding over the same source, and the jobs client.
 
-The App and the job call one function for this.
+One function does this for every entry point.
 
-**The application's code** returns hooks, `execution`, transports, providers and `agents`. It reads
-no environment name, no file and no scope.
+**The application's code** returns hooks, `execution`, transports, providers, `agents` with window
+sizes, and `model_limits`. For the model, its secrets, batten's keys, the stored connection address,
+the jobs client and the authors, it reads no environment name, no settings file and no scope.
 
 ## 6. What an application changes
 
-### Quoin
+### An application with a settings file of its own
 
 Two steps, with no release that reads both the old and the new form.
 
-1. **Now, without batten.**
-   - The owner check always asks. Quoin already declares `people`, so the file's switch could
-     never widen anything without the ledger grant: today, switched off means every run is
-     skipped.
-   - Remove `owner_check` from the file, the `asks` chain (`Hooks`, `CollectHooks`, `Admission`,
-     `owner_check=True` on the local host) and the runbook.
-   - Under decision 8, a refused answer fails the run. It is not caught as "owner not active".
-2. **After batten's slices 1 to 3.** One pull request moves the batten pin and changes the App and
-   the job together. It deletes:
-   - `quoin-settings.json`, `_settings`, `_need`, `SETTINGS`, `DEFAULT_SCOPE`, `WorkspaceSecrets`,
-     the loop that writes batten's secrets into `os.environ`, the workspace host lookups (job and
-     App), and the bundle reads in both entry points;
-   - `QUOIN_MODEL_ENDPOINT`, `QUOIN_MODEL_TOKENS`, the `alias(...)`/`serving_alias` construction,
-     and the per-release choice of aliases;
-   - `Scheduled.secrets`, `Scheduled.api`, `_no_definitions`;
-   - the `valueFrom` lines for batten's secrets in `app.yaml`.
+**Step 1. Now, without batten.**
+- The owner check always asks.
+- Such an application may already declare `people`. Its file's switch then could never widen
+  anything without the ledger grant: switched off meant that every run was skipped.
+- Remove the switch from the file, from the chain of flags that carries it, and from the runbook.
+- Under decision 8:
+  - catch only `not_known`, as "not confirmed", and skip;
+  - let every refusal fail the run, with its code.
 
-   Quoin's model execution limits move into its release's alias declarations (decision 7). Its
-   agent binding keeps the window sizes and drops the endpoint as the profile id.
+**Step 2. After batten's slices 2 to 4.** One pull request moves the batten pin and changes the App
+and the job together. It deletes:
+- the settings file and the code that reads and checks it;
+- the application's own secret-scope reader, and the loop that writes batten's secrets into
+  `os.environ`;
+- the workspace host lookups, in the job and in the App;
+- the application's environment names for the endpoint and budget;
+- its `serving_alias` construction, and its per-release choice of aliases;
+- the jobs client and the "no definitions" task factory it passes;
+- the second copy of its execution limits and of its output cap in the agent binding.
 
-   The runbook gains the prepare-time binding files and loses the settings file. The job and the
-   App then build the same bindings, apart from the App's `agents` and the job's public-web
-   transport.
+What it keeps:
+- It keeps reading its pinned bundle's manifest for its own operations.
+- Its `model_limits` constant moves to `DatabricksBindings.model_limits`.
+- Its agent binding gives window sizes, and no longer names the endpoint as the profile id.
+
+The job and the App then build the same bindings, apart from the App's `agents` and the job's own
+transports.
+
+**Deploy-side changes:**
+- The App's secret resources for batten's keys, and the matching environment lines, go.
+- The App's service principal is granted `READ` on the scope, once, with the workspace's secret
+  ACL. Where the jobs' principal already has that grant and is the same principal, the grant moves
+  to the install step, once for both.
+- The stores and app-data binding inputs gain `secretKeys`. The key names must match the names the
+  install wrote, for example the identity key's.
+- Preparation gains the model and secrets binding inputs, and `--authors` (after slice 1). The
+  App's configuration loses `BATTEN_MANIFEST_AUTHORS`.
+- The App's start line is the launcher's, if SD-038 has landed by then.
 
 ### An application that builds its bindings in code
 
-The batten examples and tests show the shape: `serving_alias` in the factory, a `SecretsBinding`
-over a scope, `jobs_api` and `jobs_task`, and `os.environ` writes for batten's secrets. Such an
-application:
+The batten examples and tests show the shape:
+- `serving_alias` in the factory;
+- a `SecretsBinding` over a scope;
+- `jobs_api` and `jobs_task`;
+- `os.environ` writes for batten's secrets.
+
+Such an application:
 - removes those fields from its `DatabricksBindings`;
-- moves its model execution limits into its release;
-- gives preparation a model binding and a secrets binding file;
-- drops its environment names and App secret resources for batten's keys;
+- gives one `model_limits`;
+- gives its agents window sizes instead of a `ContextConfig` with limits;
+- gives preparation a model binding and a secrets binding;
+- drops its environment names and App secret resources for batten's keys (and for a stored
+  connection address), and grants its App's principal `READ` on the scope;
+- moves its own host tests from environment keys to `FakeWorkspace`;
 - prepares again and is approved again.
 
-Its hooks, `execution`, transports and agents do not change.
+Its hooks, `execution` and transports do not change. An application that sets none of the removed
+fields in code changes only its pin, its deploy files, its release builder's binding inputs and
+its test harness.
 
 ## 7. Files preparation did not write
 
 - ADR-024 decision 4 stays the control. A job reads its deployment folder at every run.
-- After this record, no batten code and no conforming application reads a file there that
+- After this record, neither batten nor a conforming application reads a file there that
   preparation did not write. So building the file-by-file comparison guards nothing new for these
   values.
-- **Proposal:** it stays on the ROADMAP item for comparing deployed source with the prepared
-  folder. That item names the job's folder as well as the App's source.
-- An embedded application's own page files are not pinned today. A changed script runs in every
-  signed-in person's browser with their session. This record does not cover them. The ROADMAP
-  item should name them, or a later record can pin a declared page folder as standalone mode pins
-  its renderer.
+- **Proposal:** it stays on the ROADMAP item for comparing the deployed source with the prepared
+  folder, and that item names the job's folder as well as the App's source.
+- **An embedded application's own page files** are not pinned today. A changed script runs in every
+  signed-in person's browser with their session. This record does not cover them. The ROADMAP item
+  should name them, or a later record can pin a declared page folder, as standalone mode pins its
+  renderer.
 
 ## 8. Other work in flight
 
 These are requests to each owner. This record edits none of them.
 
+**SD-038 and draft 315 are amended by their owners after this record is accepted, not before.**
+
 | Pull request | Bearing | Request |
 |---|---|---|
-| 317 (ready): operator credential reads through the secrets resolver, recorded | The secrets slice builds on it (`provider_secrets`, recorded host reads, notify credentials read per send) | Land it first. Slice 2 starts from it |
-| 315 (draft, SD-038 slice 1) | Adds `batten.lakebase.read_secret` (`NAME` or `NAME_FILE`) for the same three secrets, and touches `_deployment.py`, `_environment.py`, `embedded.py`, `_job.py`, `_job_principal.py`, `_model_serving.py`, the prepare script and `public-api.json` | Under decision 5, batten's secrets have one reader: the bound secret source. On a container platform that source can be a directory in the same binding shape (decision 4). Please drop `read_secret` for these three, or let it read through the bound source. The owner orders SD-038 and this record. Slice 1 here (model) can go either side of 315 with a rebase; slice 2 here must not land beside a second reader |
-| 304 (draft, SD-038) | The design behind 315; same decision about the embedded host's inputs | The same request, in the record |
+| 317 (ready): operator credential reads through the secrets resolver, recorded | Slice 3 builds on it (`provider_secrets`, recorded host reads, notify credentials read per send) | Land it first. Slice 3 starts from it |
+| 315 (draft, SD-038 slice 1) | Adds `batten.lakebase.read_secret` (`NAME` or `NAME_FILE`) for the same three keys and for the workspace client's secret. Adds a required `platform` field to the host document. Touches the same files as slices 2 and 3 | Return the three key reads to `main`'s plain reads, so that slice 3 moves them into the binding. Keep the reader private, for the bootstrap workspace credential only, and out of `public-api.json` |
+| 304 (draft, SD-038) | The design behind 315 | Amend the record as section 10 says |
 | 303 (draft, SD-040, one release on two hosts) | A second host for the same release needs the same model and secrets shapes | Please take the shapes of decisions 3 and 4 for the second host's document, rather than define new ones |
-| 327 (ready, approve a release's expected requests) | Authors decide who may approve | No change needed, and no order. After slice 4 the authors it checks against come from an approved document |
+| 327 (ready, approve a release's expected requests) | Authors decide who may approve | No change needed. After slice 1, which goes first, the authors it checks against come from an approved document |
 
-**The shared role's database address** (`BATTEN_DATABASE_URL` for a shared person role, needed by
-its App and its jobs) is out of scope. It hangs on an open question about stored passwords. When
-that is answered, its key name goes beside the host material and the identity key in the app-data
-binding's `secretKeys`, read through the same source.
+**Order:**
+1. SD-043 slice 1 (authors and policy), at once. It touches none of these drafts.
+2. PR 315, reduced as above.
+3. SD-043 slice 2 (model), either side of PR 315.
+4. SD-043 slice 3 (secrets, `directory:` included), on top of PR 315's platform field and strict
+   workspace client.
+5. SD-038 slices 2 and 3, with slice 3 using the binding.
+
+PR 315's `platform` field and this record's bindings both force a new preparation and a new
+digest. They should ship in one batten release, so that each application prepares and is approved
+once. Guide and example changes in these slices use the launcher's start line.
+
+**The cost to the container host design** (SD-038, on the first-release path of at least one
+application), from its designer's note:
+- under 60 lines in draft 315;
+- about half a day of text in SD-038;
+- its estimate unchanged within half a day.
 
 ## 9. What needs a workspace
 
 Everything in sections 4 and 5 can be proven locally:
 - parsing and every refusal;
 - the digest changing with a binding;
-- building the bindings from the documents with a fake scope reader and a scripted backend;
+- building the bindings from the documents with a fake source and a scripted backend;
+- the workspace host comparison;
 - the job command end to end with fakes for the principal and the scope;
 - App start;
 - a clean `os.environ`;
-- parity of the two hosts' secrets parser.
+- parity of the two hosts' secrets parser;
+- directory keys below a root.
 
 A workspace is needed for:
-- a scope read as the service principal from serverless job compute, and from the App, in place of
-  App secret resources;
-- a serving call from a job with the workspace host taken from the SDK configuration;
+- a scope read as the service principal from serverless job compute, and from the App with a
+  `READ` grant in place of App secret resources (whether an App secret resource already grants
+  that read has not been checked);
+- a serving call from a job, with the workspace host compared;
 - the embedded job entry point itself.
 
-A first run of the embedded job entry point on the dev workspace is under way as separate work.
-Its facts are pending and are not assumed here.
+A first run of the embedded job entry point on the dev workspace is under way as separate work. Its
+facts are pending and are not assumed here.
 
 ## 10. Records that change
 
 Each change is made in the pull request of its slice, with these sentences or close to them.
-Nobody edits ADR-024 or ADR-025.
 
-- **CONTRACT-004 (proposed).** Add: "On the Databricks host, the host document binds each declared
-  `model` and `secrets` requirement in a binding of its own, found by requirement. The secret
-  scope is the secrets binding's `resource`. The secrets binding is present whenever the deployment
-  reads a secret, with empty `purposes` when the release declares none."
-- **SD-002.** Replace "Bindings are operator code, not part of the approved descriptors" with:
-  "The model aliases, the secret scope and its keys, the jobs client, the authors and the ledger
-  policy are bound by the host from the approved documents (SD-043). Operator code supplies hooks,
-  execution, transports and the egress, ontology, governed, storage, graph and messaging
-  providers."
-- **ADR-018 (proposed).** Replace the consequence on `job_main` with: "An application's own entry
-  point hands batten its hooks and providers only. Batten builds the model, secrets and jobs
-  bindings from the approved documents and reads its own secrets through the bound secret source.
-  A job's task parameters carry no authors."
-- **CONTRACT-024, Databricks note.** "The host document binds each alias to an endpoint and a token
-  budget (`tokens`, `windowSeconds`). The host derives the identity mode: an alias used by an agent
-  is `caller`, every other alias `application`. An alias may declare `limits` (`timeout_seconds`,
-  `response_bytes`, `tool_argument_bytes`, `attempts`) beside `max_output_tokens`." The schema
-  `ai-model.schema.json` gains the optional `limits`.
-- **CONTRACT-028, Databricks note.** "The secrets binding uses the local profile's `purposes` shape.
-  Admission refuses an unbound declared purpose, a bound undeclared one, and a key that the host
-  itself uses."
-- **CONTRACT-021.** Add to rule 5: "A refused ask fails the run. `people` reports
-  `permission_pending`, `permission_revoked` and `permission_expired` apart from `unavailable`."
-- **Guides.**
-  - `jobs.md`: drop the `os.environ` advice and `--setting` authors; add the bindings.
-  - `hosting.md`: drop `serving_alias` from the agent example and "your `bindings` function must
-    set `BATTEN_HOST_MATERIAL`".
-  - Also `secrets-and-egress.md`, `deployment-schemas.md`, `ai-model.md`, `permission-requests.md`
-    and `api-reference.md`.
-- **`scripts/public-api.json`.** `serving_alias` is removed. The `DatabricksBindings` fields named
-  in decision 2 are removed.
+**No accepted record's text changes:**
+- Nobody edits ADR-024 or ADR-025.
+- CONTRACT-024's accepted amendment stays true under a derived identity ("the host sets the
+  mode").
+- CONTRACT-024's version-1 declaration and its schema do not change.
+- CONTRACT-028's binding sentence stays true; its note only says where the source comes from.
+
+**CONTRACT-004 (proposed).** Add:
+
+> On the Databricks host, the host document binds each declared `model` and `secrets` requirement
+> in a binding of its own, found by requirement. The model binding's resource is the workspace
+> host, compared at start. The secrets binding's resource is its source: a secret scope on Apps and
+> jobs, a directory on a container platform. The secrets binding is present whenever the App or the
+> job reads a secret, with empty `purposes` when the release declares none.
+
+**SD-002.** Replace "Bindings are operator code, not part of the approved descriptors" with:
+
+> The model aliases, the workspace host, the secret source and its keys, the jobs client, the
+> authors and the ledger policy are bound by the host from the approved documents (SD-043).
+> Operator code supplies hooks, execution, transports, model execution limits, agent windows and
+> the egress, ontology, governed, storage, graph and messaging providers.
+
+**ADR-018 (proposed).** Replace the consequence on `job_main` with:
+
+> An application's own entry point hands batten its hooks, providers and model execution limits
+> only. Batten builds the model, secrets and jobs bindings from the approved documents and reads
+> its own secrets through the bound source. A job's task parameters carry no authors.
+
+**CONTRACT-024, a Databricks note.** No change to the declaration or the schema:
+
+> The host document binds each alias to an endpoint and a token budget (`tokens`, `windowSeconds`),
+> on the workspace its resource names. The host derives the identity mode: an alias used by an
+> agent is `caller`, every other alias `application`. Execution limits are the host operator code's
+> one `model_limits` value.
+
+**CONTRACT-028, a Databricks note.**
+
+> On Databricks the source is the secrets binding's resource: `databricks-scope:<scope>`, or
+> `directory:<path>` on a container platform, where a key is a relative path below it. Admission
+> refuses an unbound declared purpose, a bound undeclared one, and a key that the host itself uses.
+
+**CONTRACT-021.** Add to rule 5:
+
+> A refused ask fails the run. `people` reports `permission_pending`, `permission_revoked`,
+> `permission_expired` and `unavailable` apart. `not_known` is an answer, not a refusal: the
+> application treats the person as not confirmed.
+
+**SD-038 (draft 304).** By its owner, after acceptance, from the SD-038 designer's own note:
+- **3.6:** "batten's own keys and SD-039's client secret are read through the secrets binding's
+  source (SD-043); on the container host that source is a mounted directory (`directory:`)."
+- **3.6, the bootstrap credential:** "the only secret read outside the binding is the workspace
+  credential, `DATABRICKS_CLIENT_SECRET` or `DATABRICKS_CLIENT_SECRET_FILE`."
+- **3.6, the table:** the three key rows point to the binding.
+- **3.3:** "read through the bound source".
+- **3.9:** the three environment names are refused.
+- **Section 6:** the reader test covers the workspace credential only, plus the three keys from the
+  directory.
+- **Section 8:** slice 1 narrows to the workspace credential; slice 3 gains the `directory:`
+  binding and depends on SD-043 slice 3.
+- **Section 9:** names SD-043.
+
+**Guides.**
+- `jobs.md`: drop the `os.environ` advice and the authors `--setting`; add the bindings and
+  `model_limits`.
+- `hosting.md`:
+  - drop `serving_alias` from the agent example, and drop "your `bindings` function must set
+    `BATTEN_HOST_MATERIAL`";
+  - say which context window a release assumes;
+  - add the scope `READ` grant for the App's principal;
+  - use the launcher's start line.
+- Also `secrets-and-egress.md`, `deployment-schemas.md`, `ai-model.md`, `permission-requests.md`
+  and `api-reference.md`.
+
+**`scripts/public-api.json`.**
+- `serving_alias` is removed.
+- The `DatabricksBindings` fields named in decision 2 are removed, and `model_limits` is added.
+- `AgentBindingConfig.model_limits` is removed, and its `context` changes type.
 
 ## 11. Slices, order and size
 
 Sizes are rough, including tests.
 
-1. **Model binding.**
-   - The `model` binding in the host document, found by requirement.
-   - `load` refusals and the derived identity.
-   - `limits` on the release's aliases.
-   - One builder for the App and the job, and the agent profile id from the endpoint.
-   - `DatabricksBindings.model` and the public `serving_alias` removed.
+1. **Authors and policy.** First: it is independent of the other slices and of drafts 315 and 317,
+   and it restores a control that is silently off today (section 2.4).
+   - `authors` in the environment document, from `--authors`.
+   - `BATTEN_MANIFEST_AUTHORS` leaves `NAMES`.
+   - `authors` and `policy` removed from `DatabricksBindings`.
+
+   About 200 lines. It replaces the variable that the fix in progress honours.
+
+   *An application can then delete:* the authors line of its App configuration and its job
+   parameters.
+2. **Model binding.**
+   - The `model` binding with the workspace host as resource, found by requirement.
+   - The load refusals, the derived identity and the host comparison.
+   - `DatabricksBindings.model_limits` as the one home of limits, and the agent windows with the
+     profile and revision batten sets.
+   - One builder for every entry point; the standalone host refuses `model`.
+   - The model part of `FakeWorkspace`.
+   - `DatabricksBindings.model`, the public `serving_alias` and `AgentBindingConfig.model_limits`
+     removed.
    - Preparation writes and prints the binding.
 
-   About 500 lines, plus tests moved from code-built aliases.
+   About 700 lines, plus tests moved from code-built aliases.
 
-   *Quoin can then delete:* the endpoint and token values, its two environment names, the
-   `serving_alias` construction and the workspace host lookup in the App.
-2. **Secrets binding.** After PR 317, and after the owner has ordered SD-038 and this record.
-   - The `secrets` binding with the scope as resource.
+   *An application can then delete:* its endpoint and budget values and environment names, its
+   `serving_alias` construction, its workspace host lookups and its second copy of the limits.
+3. **Secrets binding.** After PR 317 and the reduced PR 315.
+   - The `secrets` binding, with `databricks-scope:` or `directory:` as resource and keys as paths
+     below a directory.
    - The shared parser and the declared-purpose check on both hosts.
-   - Batten's three keys named in the stores and app-data bindings and read through the source,
-     with the environment names refused.
+   - Batten's keys, and a stored connection address, named in the stores and app-data bindings and
+     read through the source in the App and the job, with the environment names refused there.
    - Notify through the same source.
    - The collision refusals.
+   - The secrets part of `FakeWorkspace`.
    - `DatabricksBindings.secrets` removed.
 
-   About 500 lines.
+   About 650 lines.
 
-   *Quoin can then delete:* `secret_scope`, `WorkspaceSecrets`, the `os.environ` loop and the App's
-   secret resources for batten's keys.
-3. **Jobs client.**
+   *An application can then delete:* its secret scope value and reader, the `os.environ` loop, and
+   the App's secret resources for batten's keys and the stored address (after the `READ` grant).
+4. **Jobs client.**
    - Batten builds the jobs API and a task factory that refuses definitions.
    - `jobs_api` and `jobs_task` removed.
 
    About 150 lines.
 
-   *Quoin can then delete:* `Scheduled.api`, `_no_definitions` and its workspace client.
-   `quoin-settings.json` is gone after slices 1 to 3.
-4. **Authors and policy.**
-   - `authors` in the environment document, from `--authors`.
-   - `BATTEN_MANIFEST_AUTHORS` leaves `NAMES`.
-   - `authors` and `policy` removed from `DatabricksBindings`.
-
-   About 200 lines.
+   *An application can then delete:* its jobs client and task factory. After slices 2 to 4 it has
+   no settings file left.
 5. **`people` codes.**
-   - Pending, revoked, expired and unavailable reported apart.
+   - Pending, revoked, expired and unavailable reported apart; `not_known` stays an answer.
    - CONTRACT-021 and the jobs guide.
 
-   About 100 lines. Independent; it can go first.
+   About 100 lines. Independent; it can go at any time.
 
-After slice 2, the workspace run of section 9.
+After slice 3: the workspace run of section 9.
 
-## 12. Questions for the owner
+## 12. What the owner may want to look at first
 
-1. **Should batten's own three secrets have one reader, the bound secret source of this record,
-   replacing SD-038's environment and file reader in draft PR 315?** Recommendation: yes.
-   Serverless jobs have no environment, so the bound source is the only form that works for the
-   App and the job, and on a container host it can be a directory in the same shape.
-2. **Should an embedded application's own page files be pinned by preparation, as the standalone
-   renderer is, as part of this work?** Recommendation: no, not here. Name them in the ROADMAP item
-   for comparing the deployed source with the prepared folder, and pin a declared page folder in a
-   record of its own.
+These are decisions of the record, each one open to the owner's overrule:
+
+1. **Authors come from the environment document, and that slice goes first,** because the stop on
+   an author approving their own release is silently off today for applications that pass bindings
+   (decision 10, section 2.4).
+2. **One reader for batten's keys in the App and the job:** the bound source, with the environment
+   names refused there, and SD-038 and draft 315 amended to match. The operator's tools keep their
+   reads until they are tied to the deployment (decision 5).
+3. **The workspace host is pinned in the model binding and compared at start** (decision 12).
+4. **Execution limits stay in the application's code,** in one home, rather than being declared in
+   the release (decision 7).
+5. **A refused roster question fails the run,** and `not_known` is an answer (decision 8).
+6. **An embedded application's page files are left for a record of their own** (section 7).
