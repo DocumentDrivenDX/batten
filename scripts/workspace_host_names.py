@@ -64,7 +64,8 @@ def plan(names: HostNames) -> list[str]:
 
 
 def workspace(profile: str) -> tuple[str, str, str]:
-    """The operator's email and SCIM id, and the workspace id (the proxy forwards `id@workspace`)."""
+    """The operator's email and SCIM id, and the workspace id (the proxy forwards
+    `id@workspace`)."""
     me = json.loads(databricks(profile, "current-user", "me"))
     env = json.loads(databricks(profile, "auth", "env"))["env"]
     found = re.search(r"adb-(\d+)", env["DATABRICKS_HOST"])

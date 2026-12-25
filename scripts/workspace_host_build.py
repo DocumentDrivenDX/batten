@@ -223,7 +223,8 @@ def build_wheels(root: Path) -> tuple[Path, str]:
 
 
 def pinned_release(profile: str, names: HostNames, folder: Path, resource: str) -> str:
-    """Prepare the deployment documents for the fabricated release; returns the environment digest."""
+    """Prepare the deployment documents for the fabricated release; returns the environment
+    digest."""
     email, scim, workspace_id = workspace(profile)
     endpoint = json.loads(
         databricks(profile, "postgres", "get-endpoint", names.endpoint)
