@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import ssl
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Literal, cast
 
-from batten.capabilities import NotifyBindingConfig
+from batten.capabilities import NotifyBindingConfig, provider_secrets
 from batten.network.egress import Transport
 from batten.notify import ChannelBinding, Directory, Limits, SendLedger, Template
 from batten.notify.https import HttpsBackend, HttpsBackendConfig
@@ -21,12 +21,13 @@ HTTPS = {
 SMTP = {"kind", "host", "port", "sender", "tls", "credential", "timeout"}
 CREDENTIAL = {"secret", "header", "scheme"}
 SMTP_CREDENTIAL = {"secret_user", "secret_password"}
+Read = Callable[[], Awaitable[str]]
 
 
 @dataclass(frozen=True)
 class BuiltNotify:
     binding: NotifyBindingConfig
-    secrets: tuple[tuple[str, str], ...]
+    secrets: tuple[tuple[str, Read], ...]
 
 
 def _mapping(value: object, name: str) -> Mapping[str, object]:
@@ -71,18 +72,33 @@ def _templates(value: object, name: str) -> dict[str, Template]:
     return found
 
 
-def _secret_key(
-    section: object, name: str, field: str, key_for: Mapping[str, str] | None
-) -> str:
-    ref = _mapping(section, name).get(field)
-    if not isinstance(ref, str) or not ref:
-        raise ValueError(f"notify setting {name}.{field} must name a secret")
-    if key_for is None:
-        return ref
-    mapped = key_for.get(ref)
-    if mapped is None:
-        raise ValueError(f"notify setting {name}.{field} names an unconfigured secret")
-    return mapped
+@dataclass(frozen=True)
+class _Credentials:
+    channel: str
+    source: SecretSource
+    key_for: Mapping[str, str] | None
+    needed: list[tuple[str, Read]]
+
+    def read(self, section: object, name: str, field: str, purpose: str) -> Read:
+        ref = _mapping(section, name).get(field)
+        if not isinstance(ref, str) or not ref:
+            raise ValueError(f"notify setting {name}.{field} must name a secret")
+        key: str | None = ref
+        if self.key_for is not None:
+            purpose, key = ref, self.key_for.get(ref)
+        if key is None:
+            raise ValueError(
+                f"notify setting {name}.{field} names an unconfigured secret"
+            )
+        secrets = provider_secrets(
+            f"notify:{self.channel}", {purpose: key}, self.source
+        )
+
+        async def read() -> str:
+            return (await secrets.resolve(purpose)).reveal()
+
+        self.needed.append((f"{name}.{field}", read))
+        return read
 
 
 def _format(value: object) -> Literal["plain", "html", "chat"]:
@@ -107,10 +123,8 @@ def _pair(value: object) -> tuple[str, object] | None:
 def _https(
     section: Mapping[str, object],
     name: str,
-    secrets: SecretSource,
-    key_for: Mapping[str, str] | None,
+    credentials: _Credentials,
     transport: Transport,
-    needed: list[tuple[str, str]],
 ) -> HttpsBackend:
     _only(name, section, HTTPS)
     raw = {k: v for k, v in section.items() if k != "kind"}
@@ -120,17 +134,10 @@ def _https(
         _only(
             f"{name}.credential", _mapping(credential, f"{name}.credential"), CREDENTIAL
         )
-        secret = _secret_key(credential, f"{name}.credential", "secret", key_for)
-        needed.append((f"{name}.credential.secret", secret))
+        key = credentials.read(credential, f"{name}.credential", "secret", "credential")
         cred = _mapping(credential, name)
         header = cast("str", cred.get("header", header))
         scheme = cast("str", cred.get("scheme", scheme))
-
-        async def key() -> str:
-            value = await secrets.read(secret)
-            if value is None:
-                raise RuntimeError("secret unreadable")
-            return value
 
     success = raw.get("success_json")
     statuses = raw.get("refused_statuses", [])
@@ -157,10 +164,8 @@ def _https(
 def _smtp(
     section: Mapping[str, object],
     name: str,
-    secrets: SecretSource,
-    key_for: Mapping[str, str] | None,
+    credentials: _Credentials,
     context: ssl.SSLContext | None,
-    needed: list[tuple[str, str]],
 ) -> SmtpBackend:
     _only(name, section, SMTP)
     credential = section.get("credential")
@@ -171,20 +176,16 @@ def _smtp(
             _mapping(credential, f"{name}.credential"),
             SMTP_CREDENTIAL,
         )
-        user = _secret_key(credential, f"{name}.credential", "secret_user", key_for)
-        word = _secret_key(credential, f"{name}.credential", "secret_password", key_for)
-        needed += [
-            (f"{name}.credential.secret_user", user),
-            (f"{name}.credential.secret_password", word),
-        ]
-
-        async def provider() -> tuple[str, str] | None:
-            pair = (await secrets.read(user), await secrets.read(word))
-            return (
-                (pair[0], pair[1])
-                if pair[0] is not None and pair[1] is not None
-                else None
+        user, word = (
+            credentials.read(credential, f"{name}.credential", field, purpose)
+            for field, purpose in (
+                ("secret_user", "username"),
+                ("secret_password", "password"),
             )
+        )
+
+        async def provider() -> tuple[str, str]:
+            return await user(), await word()
 
     try:
         if section.get("tls", "starttls") not in ("starttls", "implicit"):
@@ -232,19 +233,20 @@ def build_notify(
 ) -> BuiltNotify:
     channels = _mapping(settings.get("channels", {}), "channels")
     built: dict[str, ChannelBinding] = {}
-    needed: list[tuple[str, str]] = []
+    needed: list[tuple[str, Read]] = []
     for ident, item in channels.items():
         name = f"channels.{ident}"
         section = _mapping(item, name)
         _only(name, section, CHANNEL)
         spec = _mapping(section.get("backend"), f"{name}.backend")
         kind = spec.get("kind")
+        credentials = _Credentials(ident, secrets, key_for, needed)
         if kind == "https":
             backend: HttpsBackend | SmtpBackend = _https(
-                spec, f"{name}.backend", secrets, key_for, transport, needed
+                spec, f"{name}.backend", credentials, transport
             )
         elif kind == "smtp":
-            backend = _smtp(spec, f"{name}.backend", secrets, key_for, context, needed)
+            backend = _smtp(spec, f"{name}.backend", credentials, context)
         else:
             raise ValueError(
                 f"notify setting {name}.backend.kind must be https or smtp"

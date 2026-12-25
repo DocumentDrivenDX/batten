@@ -1,13 +1,20 @@
 import json
 
 import pytest
+from batten.capabilities import (
+    HostCapabilities,
+    PermissionBindingConfig,
+    permission_drafts,
+)
+from batten.contracts import Actor, ArtifactRef, ExecutionScope
 from batten.hosting.databricks._notify import RosterDirectory, notify_binding
 from batten.hosting.local import load_profile
 from batten.network.egress import RawResponse
-from batten.notify import Limits
+from batten.notify import Limits, NotifyError
 from batten.notify.https import HttpsBackend
 from batten.notify.memory import MemorySendLedger
 from batten.notify.smtp import SmtpBackend
+from batten.permissions import Approver, Ledger, MemoryStore, Policy
 
 SECRET_VALUE = "fabricated-secret-marker"
 HTTPS = {
@@ -231,3 +238,55 @@ async def test_an_unreadable_credential_secret_is_refused_at_startup_without_its
     with pytest.raises(ValueError) as error:
         await build(secrets=Secrets({}))
     assert "channels.mail.backend.credential.secret" in str(error.value)
+
+
+class Gate:
+    def scope_active(self, scope):
+        return True
+
+
+class Capture:
+    def __init__(self):
+        self.reads = []
+
+    async def capture(self, actor, operation, invocation, status, mutation):
+        if operation.startswith("secret:"):
+            self.reads.append((actor.subject, operation, invocation, status))
+
+
+async def test_a_send_records_the_credential_read_and_a_refused_send_has_none():
+    sam = "user:sam@example.test"
+    settings = {"channels": [{"id": "mail", "kind": "email", "templates": ["welcome"]}]}
+    ops = Approver("ops", frozenset({"operator"}))
+    ledger = Ledger(MemoryStore(), Policy())
+    (asked,) = await ledger.submit(
+        "app", "r1", "1" * 64, permission_drafts(settings), requested_by="author"
+    )
+    await ledger.decide(asked.id, "approve", ops, decision_id="d", expected_version=1)
+    capture = Capture()
+    capabilities = HostCapabilities(
+        Gate(),
+        capture,
+        settings,
+        notify=await build(),
+        permissions=PermissionBindingConfig(
+            ledger, "app", "r1", await ledger.grants("app", "r1")
+        ),
+    )
+
+    async def send(invocation):
+        scope = ExecutionScope(
+            ArtifactRef("app", "d"), Actor(sam), invocation, 10**9, "l"
+        )
+        mail = capabilities.context(scope).notify().channel("mail")
+        await mail.send(sam, "welcome", {"name": "Sam"}, key=invocation)
+
+    await send("req-1")
+    read = (sam, "secret:credential:host:notify:mail", "req-1", "resolved")
+    assert capture.reads == [read]
+
+    (grant,) = [i.grant for i in await ledger.listing("app") if i.grant]
+    await ledger.revoke(grant, "stopped", ops)
+    with pytest.raises(NotifyError, match="permission_denied"):
+        await send("req-2")
+    assert capture.reads == [read]

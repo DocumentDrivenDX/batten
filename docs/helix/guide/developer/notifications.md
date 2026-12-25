@@ -73,6 +73,8 @@ On Databricks the same channel settings go in the `notify` setting of the stores
 A local profile can carry the same settings in a `notify` section (`channels` and a `directory`
 of identity to `{email, chat}`); a credential names a purpose from `secrets.purposes`.
 
+To stop a channel, deny or revoke `notify/channel/<id>`, or take its credential out of the source.
+
 ## Limits
 
 - SMTP and the generic HTTPS backend ship. SMTP is tested against a local sink and the HTTPS backend against a fake transport; neither has run against a real relay or provider.
