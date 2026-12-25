@@ -68,11 +68,13 @@ gcloud compute addresses describe "$PSA_RANGE" --global >/dev/null 2>&1 ||
 [ -n "$(gcloud services vpc-peerings list --network "$NETWORK" --format='value(peering)')" ] ||
   gcloud services vpc-peerings connect --service=servicenetworking.googleapis.com --ranges="$PSA_RANGE" --network "$NETWORK"
 
+address=(--no-assign-ip)
+[ -z "${PUBLIC_AUTHORIZED_NETWORKS:-}" ] || address=(--assign-ip "--authorized-networks=$PUBLIC_AUTHORIZED_NETWORKS")
 gcloud sql instances describe "$SQL_INSTANCE" >/dev/null 2>&1 ||
   gcloud sql instances create "$SQL_INSTANCE" --database-version=POSTGRES_18 --edition=ENTERPRISE \
     --tier=db-f1-micro --region "$GCP_REGION" --availability-type=ZONAL --no-backup \
     --storage-type=SSD --storage-size=10 --no-storage-auto-increase \
-    --network="projects/$GCP_PROJECT/global/networks/$NETWORK" --allocated-ip-range-name="$PSA_RANGE" --no-assign-ip \
+    --network="projects/$GCP_PROJECT/global/networks/$NETWORK" --allocated-ip-range-name="$PSA_RANGE" "${address[@]}" \
     --ssl-mode=ENCRYPTED_ONLY --server-ca-mode=GOOGLE_MANAGED_CAS_CA --no-deletion-protection
 gcloud sql instances patch "$SQL_INSTANCE" --update-labels="$LABEL" --quiet >/dev/null
 gcloud sql databases describe batten --instance "$SQL_INSTANCE" >/dev/null 2>&1 || gcloud sql databases create batten --instance "$SQL_INSTANCE"
@@ -94,10 +96,14 @@ sql_file "ALTER ROLE $RUNTIME_USER NOCREATEROLE NOSUPERUSER;"
 
 dns_name="$(gcloud sql instances describe "$SQL_INSTANCE" --format='value(dnsName)')"
 [ -n "$dns_name" ] || dns_name="$(gcloud sql instances describe "$SQL_INSTANCE" --format='value(dnsNames[0].name)')"
-private_ip="$(gcloud sql instances describe "$SQL_INSTANCE" --format='value(ipAddresses[0].ipAddress)')"
+private_ip="$(gcloud sql instances describe "$SQL_INSTANCE" --format=json | python3 -c 'import json,sys; print(next((a["ipAddress"] for a in json.load(sys.stdin).get("ipAddresses", []) if a["type"] == sys.argv[1]), ""))' PRIVATE)"
 db_host="${dns_name:-$private_ip}"
 gcloud sql instances describe "$SQL_INSTANCE" --format='value(serverCaCert.cert)' | secret_put "${P}-sql-ca"
 opts="sslmode=verify-full&sslrootcert=/certs/ca.pem"
+if [ -n "${PUBLIC_AUTHORIZED_NETWORKS:-}" ]; then
+  public_ip="$(gcloud sql instances describe "$SQL_INSTANCE" --format=json | python3 -c 'import json,sys; print(next((a["ipAddress"] for a in json.load(sys.stdin).get("ipAddresses", []) if a["type"] == sys.argv[1]), ""))' PRIMARY)"
+  printf 'postgresql://%s:%s@%s:5432/batten?sslmode=verify-full' "$RUNTIME_USER" "$runtime_pw" "${dns_name:-$public_ip}" | secret_put "${P}-public-database-url"
+fi
 printf 'postgresql://%s:%s@%s:5432/batten?%s' "$RUNTIME_USER" "$runtime_pw" "$db_host" "$opts" | secret_put "${P}-database-url"
 printf 'postgresql://%s:%s@%s:5432/batten?%s' "$PROVISION_USER" "$provision_pw" "$db_host" "$opts" | secret_put "${P}-provision-url"
 gcloud secrets describe "${P}-host-material" >/dev/null 2>&1 || openssl rand -base64 64 | tr '+/' '-_' | tr -d '=\n' | secret_put "${P}-host-material"

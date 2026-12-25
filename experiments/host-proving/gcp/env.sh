@@ -19,7 +19,7 @@ BUCKET="${P}-sql-${GCP_PROJECT}"
 RUNTIME_USER="batten_app_login"
 PROVISION_USER="${PU}_provision"
 IMAGE="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT}/${AR_REPO}/batten-host-proving:proof"
-SECRETS=("${P}-database-url" "${P}-provision-url" "${P}-host-material" "${P}-sql-ca" "${P}-runtime-password" "${P}-provision-password")
+SECRETS=("${P}-database-url" "${P}-provision-url" "${P}-host-material" "${P}-sql-ca" "${P}-runtime-password" "${P}-provision-password" "${P}-public-database-url")
 
 export CLOUDSDK_CORE_PROJECT="$GCP_PROJECT"
 export CLOUDSDK_CORE_DISABLE_PROMPTS=1

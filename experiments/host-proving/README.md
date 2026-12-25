@@ -14,8 +14,9 @@ merge".
 | `tools/proof_client.py` | Standard-library client checks (stream, row security, identity, first byte, probe) |
 | `tools/timed_start.py` | Times `docker run` to first byte |
 | `local/run.sh` | The local proof: PostgreSQL 18 with a throwaway CA, `verify-full` |
-| `gcp/` | `env.sh`, `run.sh`, `teardown.sh`, `COSTS.md` |
-| `cloudflare/` | `env.sh`, `run.sh`, `teardown.sh`, `COSTS.md`, `worker/` (Worker plus Durable Object) |
+| `local/workers_dev.sh` | The same checks through the Worker and Durable Object under the local Workers runtime (`wrangler dev`) |
+| `gcp/` | `env.sh`, `run.sh`, `teardown.sh`, `COSTS.md`, `PLAN.md` (project, billing, public address, one-day cost, teardown) |
+| `cloudflare/` | `env.sh`, `run.sh`, `teardown.sh`, `COSTS.md`, `PARKED.md`, `worker/` (Worker plus Durable Object). `run.sh` still targets Neon; the owner chose the Cloud SQL instance instead, see `PARKED.md` |
 
 Results files go to `results/` (ignored by git). Passwords, host key material and database
 URLs are generated at run time and never written to the repository or to a results file.
@@ -65,6 +66,25 @@ PostgreSQL 18.7 container over TCP, `sslmode=verify-full` with a throwaway CA ge
 | Compiled wheels import on amd64 | Pass | `x86_64`, glibc 2.36, `umf`, `umf._rust_core`, `psycopg` 3.3.10 (binary, libpq 18.7), `pydantic_core`, `cryptography`, `cffi`, `jiter`, `regex`, `tiktoken`, `wrapt`, `protobuf`, `psutil` all import |
 | Start time, `docker run` to first byte | 0.49 s to the shim's `/_proof/healthz`; 5.4 s to the host's first `200` from `/api/session` | one run, emulated amd64 |
 | linux/arm64 | **Does not build** | `pip --require-hashes` fails on `cffi`: the lock's hashes are x86_64 only |
+
+### Through the local Workers runtime
+
+`local/workers_dev.sh` runs the Worker and Durable Object under `wrangler dev` (the version pinned
+in `cloudflare/worker/package.json`), which starts the image as a local container, with a local
+PostgreSQL 18 over `verify-full` behind `host.docker.internal`. Throwaway keys and passwords are
+generated at run time in a temporary folder. One run, 2026-12-25:
+
+| Criterion | Result | Measured |
+|---|---|---|
+| Tables installed over TCP to the local database | Pass | runtime login not superuser, no CREATEROLE |
+| Stub Access JWT maps to an invited person through Worker and Durable Object | Pass | `ana@example.org` |
+| Row security through the host's routes | Pass | ana lists her row, cam lists none |
+| SSE through the Durable Object past 300 s | Pass (local runtime only) | 330.3 s, 66 ticks |
+| Cold request to first byte | 11.3 s to the shim, 16.5 s to the host's first `200` | emulated amd64, includes the container start |
+| `unshare` | Refused, as in the plain Docker run | same seccomp profile |
+
+Not covered locally: Access itself, `enableInternet: false` interception, real sleep and wake, and
+reaching the database from Cloudflare's network.
 
 ## What the local run found
 
@@ -132,6 +152,7 @@ None of these has been run. Check each against the page named before the first c
 |---|---|---|
 | `gcp/run.sh` | `gcloud sql instances create` with `--edition=ENTERPRISE`, tier `db-f1-micro` on POSTGRES_18, `--allocated-ip-range-name`, `--server-ca-mode=GOOGLE_MANAGED_CAS_CA` | https://cloud.google.com/sql/docs/postgres/create-instance and `gcloud sql instances create --help` |
 | `gcp/run.sh` | per-instance DNS name (`dnsName`) and a usable `serverCaCert` for that CA mode, and whether the name resolves from direct VPC egress | https://cloud.google.com/sql/docs/postgres/configure-ssl-instance |
+| `gcp/run.sh` | `--assign-ip` with `--authorized-networks` on `gcloud sql instances create`; `gcloud projects create --labels`; `gcloud billing projects link` | https://cloud.google.com/sql/docs/postgres/authorize-networks and the gcloud reference pages for `projects create` and `billing projects link` |
 | `gcp/run.sh` | `gcloud sql import sql --user=<provisioning user>` without the user's password known to the API | https://cloud.google.com/sql/docs/postgres/import-export/import-export-sql |
 | `gcp/run.sh` | `--update-labels` on `gcloud sql instances patch` and `gcloud storage buckets update` | the two gcloud reference pages |
 | `gcp/run.sh` | `gcloud beta run deploy --iap`, `gcloud beta iap web add-iam-policy-binding --resource-type=cloud-run`, the extra `run.invoker` grant to the IAP service agent | https://cloud.google.com/run/docs/securing/identity-aware-proxy-cloud-run |
