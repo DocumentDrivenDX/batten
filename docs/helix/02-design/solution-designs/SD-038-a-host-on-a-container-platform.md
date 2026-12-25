@@ -355,7 +355,10 @@ gets a fresh one and a current credential.
 **TLS** is `verify-full` on both platforms. On the container host the default root is the `certifi`
 bundle from the lock, a file whose bytes the lock's `RECORD` digest pins, so the trust store changes only
 with a lock change. The operator may name another file with `BATTEN_LAKEBASE_CA_FILE`. The host never
-falls back to `sslmode=require` and never to `system` on this platform.
+falls back to `sslmode=require` and never to `system` on this platform. The same variable and the same
+default cover the sign-in source's calls to issuers (SD-039): one CA setting for the host. It keeps its
+name because shipped code reads it today: the Apps host, the job settings passed to serverless jobs and
+the operator guides.
 
 ### 3.8 Readiness, liveness, drain, the audit directory, and what answers without a session
 
@@ -411,8 +414,9 @@ At start, on the container host:
 
 On a request: no `X-Forwarded-*` header is read for identity or host name. A request with forged Apps
 headers and no session is refused like any request with no session, and one with a session is that
-session's person, whatever the headers say. `X-Forwarded-Access-Token` is removed before the application
-sees the request, as on Apps.
+session's person, whatever the headers say. The gate removes `X-Forwarded-Email`, `X-Forwarded-User`,
+`X-Forwarded-Host` and `X-Forwarded-Access-Token` before the application sees the request, so the
+application's own routes cannot trust them by mistake either (SD-039).
 
 ### 3.10 Jobs
 
