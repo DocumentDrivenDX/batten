@@ -182,13 +182,17 @@ python -P -m batten.hosting.databricks permissions approve-release BUNDLE DEPLOY
 - **`--dry-run`** decides nothing. Where the real run would refuse `--as` as the requester or an
   author, it prints `failed` with `approval_self`. Where a credential would still need another
   approver after this one, counted from the policy and the ledger's decisions, it prints `left` with
-  `needs_second_approver`. Everything else is `would_approve`. It does not check deny envelopes or
-  decisions made by others between the dry run and the real run, so a dry run that exits 0 does not
-  promise that the real run will.
+  `needs_second_approver`. Everything else is `would_approve`. It does not check three things: deny envelopes;
+  decisions made by others between the dry run and the real run; and the ledger's refusal of an
+  approval when an earlier approval carries a condition the request's key does not enforce. So a dry
+  run that exits 0 does not promise that the real run will.
 - **The database.** Admission checks the deployment's `BATTEN_POSTGRES_RESOURCE`, but the command
   writes to the ledger at `BATTEN_DATABASE_URL`, and nothing ties the two together. Point
   `BATTEN_DATABASE_URL` at the deployment's own database. On another ledger the command finds
   nothing of the release, or approves requests that the App does not read.
+  A connection string to another installation whose `BATTEN_LEDGER_KEY` differs is refused when the
+  ledger is read, because every row's integrity value is checked. Two installations that share a
+  ledger key are not protected this way.
 
 `--as` is taken as given, as for `approve`: nothing ties it to whoever runs the command, and the
 ledger refuses it only when it is the requester or one of the release's `authors`.

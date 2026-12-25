@@ -212,6 +212,40 @@ async def test_an_expected_request_that_was_denied_is_named_and_fails_the_run(
     assert (lines[-1]["ended"], lines[-1]["complete"]) == (1, False)
 
 
+WIDER = Draft(HOST.key, {"methods": ["GET", "POST"]}, True, "external")
+
+
+@pytest.mark.parametrize("way", ["deny envelope", "operator reject"])
+async def test_an_approved_request_replaced_by_a_refused_one_is_not_approved(
+    tmp_path: Path, way: str
+) -> None:
+    found = await submitted(tmp_path / "p.db", HOST)
+    keys = expect(tmp_path, HOST.key)
+    assert (await release(found, keys))[0] == 0
+    if way == "deny envelope":
+        await found.add_envelope("no-post", HOST.key, "deny", OPERATOR)
+    await found.submit("desk", "r2", SHA, [WIDER], requested_by="databricks-host")
+    if way == "operator reject":
+        (wider,) = [i for i in await found.listing("desk") if i.status == "pending"]
+        reject = ["reject", wider.request.id, "--as", "user:second@example.com"]
+        await cli.apply(found, cli.parser().parse_args(reject))
+    code, lines = await release(found, keys)
+    assert code == 1
+    assert by_key(lines) == {("desk", HOST.key): ("denied", "ended")}
+    assert (lines[-1]["already_approved"], lines[-1]["ended"]) == (0, 1)
+    assert (await found.grants("desk", "r2")).status(HOST.key) == "denied"
+
+
+async def test_an_expected_request_withdrawn_from_the_release_is_ended(
+    tmp_path: Path,
+) -> None:
+    found = await submitted(tmp_path / "p.db", HOST, MODEL)
+    await found.submit("desk", "r2", SHA, [HOST], requested_by="databricks-host")
+    code, lines = await release(found, expect(tmp_path, HOST.key, MODEL.key))
+    assert code == 1
+    assert by_key(lines)[("desk", MODEL.key)] == ("withdrawn", "ended")
+
+
 async def test_an_expected_request_already_approved_is_counted(
     tmp_path: Path,
 ) -> None:

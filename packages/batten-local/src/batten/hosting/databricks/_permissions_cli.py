@@ -9,7 +9,14 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from batten.asgi.approval import decision_id
-from batten.permissions import Approver, Ledger, Listed, PermissionsError, Policy
+from batten.permissions import (
+    Approver,
+    GrantSet,
+    Ledger,
+    Listed,
+    PermissionsError,
+    Policy,
+)
 from batten.postgres import ConnectionSource, SourceSettings
 from batten.postgres.permissions import COMPONENT, LedgerKeys, PostgresEventStore
 from batten.umf_postgres.local.hosted_worker import require_tls_dsn
@@ -215,23 +222,24 @@ def forecast(
 
 
 def beyond_pending(
-    ours: Sequence[Listed], expected: set[str]
+    ours: Sequence[Listed], expected: set[str], held: GrantSet
 ) -> list[dict[str, object] | None]:
     by_key: dict[str, list[Listed]] = {}
     for item in ours:
         by_key.setdefault(item.request.key, []).append(item)
+    read = {i.key: i for i in held.items}
     found: list[dict[str, object] | None] = []
     for key in sorted(expected):
-        states = {i.status for i in by_key.get(key, [])}
-        if not states:
+        if key not in by_key:
             found.append({"key": key, "status": "not_requested"})
-        elif "pending" in states:
-            continue
-        elif "approved" in states:
-            found.append(None)
-        else:
+        elif key not in read:
             last = by_key[key][-1]
-            found.append(line(last, last.status, "ended"))
+            found.append(line(last, "withdrawn", "ended"))
+        elif read[key].status == "approved":
+            found.append(None)
+        elif read[key].status != "pending":
+            (item,) = (i for i in by_key[key] if i.request.id == read[key].request)
+            found.append(line(item, read[key].status, "ended"))
     return found
 
 
@@ -257,6 +265,7 @@ async def approve_release(
 
     items = await ledger.listing()
     ours = [i for i in items if (i.request.application, i.request.revision) == release]
+    held = await ledger.grants(*release)
     others = sum(i.status == "pending" for i in items) - sum(
         i.status == "pending" for i in ours
     )
@@ -280,7 +289,7 @@ async def approve_release(
         out(line(item, status, reason))
         stopped = status == "failed"
     ended, already = 0, 0
-    for found in beyond_pending(ours, expected):
+    for found in beyond_pending(ours, expected, held):
         if found is None:
             already += 1
             continue
