@@ -66,6 +66,10 @@ def edge(source: str, target: str, symbol: str) -> None:
                     "PackagePath",
                 ),
                 ("batten.hosting.databricks._lock", "importlib.util", "find_spec"),
+                # The Apps launcher runs the application's own module or script as
+                # `__main__` after naming the platform (SD-038 3.1).
+                ("batten.hosting.databricks.apps", "runpy", "run_module"),
+                ("batten.hosting.databricks.apps", "runpy", "run_path"),
                 # The operator's `databricks` CLI for bundle deploys: an argument list, no
                 # shell, no application input in it (reviewed with the platform CLI).
                 ("batten.hosting.databricks._bundle", "subprocess", "run"),
@@ -122,13 +126,10 @@ ENVIRONMENT_INPUTS = {
     "batten.hosting.databricks.__main__": {"DATABRICKS_APP_PORT"},
     "batten.hosting.databricks.embedded": {"DATABRICKS_APP_PORT"},
     "batten.hosting.databricks._environment": {
-        "BATTEN_HOST_MATERIAL",
-        "BATTEN_IDENTITY_KEY",
         "BATTEN_ENVIRONMENT_SHA256",
         "BATTEN_POSTGRES_RESOURCE",
         "BATTEN_APP_ORIGIN",
         "BATTEN_AUDIT_DIRECTORY",
-        "BATTEN_LEDGER_KEY",
         "BATTEN_MANIFEST_AUTHORS",
         "BATTEN_IDENTITY_VERIFICATION",
         "BATTEN_PERSON_TOKEN_SECONDS",
@@ -136,7 +137,6 @@ ENVIRONMENT_INPUTS = {
     },
     "batten.hosting.databricks._permissions_cli": {
         "BATTEN_DATABASE_URL",
-        "BATTEN_LEDGER_KEY",
     },
     "batten.hosting.databricks.approval": {
         "DATABRICKS_HOST",
@@ -145,7 +145,6 @@ ENVIRONMENT_INPUTS = {
         "BATTEN_APPROVERS_SHA256",
         "BATTEN_APP_ORIGIN",
         "BATTEN_AUDIT_DIRECTORY",
-        "BATTEN_LEDGER_KEY",
         "BATTEN_STORE_SCHEMA",
         "DATABRICKS_APP_PORT",
     },
@@ -185,6 +184,8 @@ WHOLE_ENVIRONMENT = {
     # own closed `NAMES` list from the task's parameters, once, before anything reads them.
     ("batten.hosting.databricks._job_settings", "os.environ"),
     ("skills.helix.scripts.check-comments", "os.environ"),
+    # SD-038 3.6: one reader for NAME and NAME_FILE
+    ("batten.lakebase._workspace", "os.environ"),
     # ADR-023
     ("scripts.host_locks", "os.environ"),
     # ADR-024
@@ -246,6 +247,21 @@ def effects(tree: ast.AST, name: str) -> None:
                 raise ValueError(f"{name}: ambient configuration/path mutation")
 
 
+APPS_SOURCE = "batten.hosting.databricks._apps_headers"
+
+
+def platform_headers(tree: ast.AST, name: str) -> None:
+    if not name.startswith("batten.") or name == APPS_SOURCE:
+        return
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and "x-forwarded-" in node.value.lower()
+        ):
+            raise ValueError(f"{name}: a platform header outside the Apps source")
+
+
 def cycles(graph: dict[str, set[str]]) -> None:
     visited: set[str] = set()
     active: set[str] = set()
@@ -287,6 +303,7 @@ def inspect(root: Path, paths: list[Path], inventory: dict[str, list[str]]) -> N
         tree = trees[name]
         owner(name)
         effects(tree, name)
+        platform_headers(tree, name)
         graph[name] = set()
         for target, symbol in imports(tree, name, path.name == "__init__.py"):
             edge(name, target, symbol)

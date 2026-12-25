@@ -5,6 +5,7 @@ import re
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any, Literal
 
+from batten.lakebase import workspace_client
 from batten.model import AliasBinding, Budget
 
 if TYPE_CHECKING:
@@ -27,9 +28,7 @@ class ApplicationCredential:
 
     def _from_workspace(self) -> str | None:
         if self._headers is None:
-            from databricks.sdk import WorkspaceClient
-
-            self._headers = WorkspaceClient().config.authenticate
+            self._headers = workspace_client().config.authenticate
         return self._headers().get("Authorization")
 
     def __repr__(self) -> str:

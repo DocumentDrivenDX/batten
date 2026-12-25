@@ -84,6 +84,7 @@ ROOTS = {
         "postgres",
         "postgres.messaging",
     ),
+    "hosting.sources": ("contracts",),
     "hosting.invited": (
         "contracts",
         "capabilities",
@@ -93,6 +94,7 @@ ROOTS = {
     ),
     "hosting.databricks": (
         "hosting.invited",
+        "hosting.sources",
         "contracts",
         "entitlements",
         "asgi",
@@ -149,6 +151,7 @@ ROOTS = {
         "vector",
     ),
     "hosting.local": (
+        "hosting.sources",
         "contracts",
         "entitlements",
         "runtime",
@@ -309,6 +312,7 @@ VENDORS = {
     },
     "hosting.databricks": {"uvicorn", "starlette", "psycopg", "tether", "databricks"},
     "hosting.invited": {"starlette"},
+    "hosting.sources": {"starlette"},
     "hosting.local": {
         "opentelemetry",
         "grpc",

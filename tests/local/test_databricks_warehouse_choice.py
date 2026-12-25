@@ -31,7 +31,6 @@ from test_databricks_capabilities import (
     DurableStore,
     Provider,
     approve,
-    request_for,
 )
 from test_databricks_jobs_deployment import JOBS, SP, USER, build, identities
 
@@ -145,7 +144,7 @@ async def _start(
 async def _call(host, identity, steps, actor, token, action, warehouse, key):
     steps.action, steps.warehouse = action, warehouse
     call = OperationCall("submit", {}, actor, key)
-    with identity.bind(actor, request_for(token)):
+    with identity.vault.hold(actor, token):
         return await call_in_scope(host, call, True)
 
 

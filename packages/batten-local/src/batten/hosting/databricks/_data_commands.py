@@ -9,7 +9,7 @@ from typing import Any
 
 import psycopg
 from batten.hosting.local.artifacts import parse_json
-from batten.lakebase import LakebaseCredentials, LakebaseError
+from batten.lakebase import LakebaseCredentials, LakebaseError, workspace_client
 from batten.umf_postgres.hosted import connect_once
 from batten.umf_postgres.local.provision import create_login_role
 from psycopg.conninfo import conninfo_to_dict
@@ -319,9 +319,7 @@ def key_command(data: DataBinding, args: argparse.Namespace) -> int:
 
 
 def workspace_secrets() -> Any:
-    from databricks.sdk import WorkspaceClient
-
-    return WorkspaceClient().secrets
+    return workspace_client().secrets
 
 
 def key_store(file: Path | None, secret: str | None) -> Any:

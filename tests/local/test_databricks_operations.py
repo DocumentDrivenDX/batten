@@ -15,6 +15,7 @@ from batten.contracts import Actor, Operation
 from batten.hosting.databricks import _deployment
 from batten.hosting.databricks.__main__ import create_app
 from batten.hosting.databricks._deployment import Deployment
+from batten.hosting.databricks._platforms import APPS_PLATFORM
 from batten.hosting.databricks._relational import DataBinding
 from batten.hosting.databricks.embedded import DatabricksBindings, EmbeddedHost
 from batten.hosting.databricks.identity import DatabricksIdentities, TokenVerifier
@@ -274,7 +275,7 @@ def start(
         "verifier": verifier,
     }
     if deployment.mode == "embedded":
-        EmbeddedHost(deployment, DSN, **given)
+        EmbeddedHost(deployment, DSN, platform=APPS_PLATFORM, **given)
     else:
         create_app(deployment, DSN, **given)
 

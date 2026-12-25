@@ -14,6 +14,7 @@ from app_install import declare_install, write_operator_install
 from batten.contracts import ArtifactRef, Operation
 from batten.hosting.databricks._channels import profile_of
 from batten.hosting.databricks._deployment import (
+    APPS,
     CAPABILITIES_MODULE,
     CAPABILITY_REQUIREMENTS,
     EMBEDDED,
@@ -331,6 +332,7 @@ def prepare(
                     *([CAPABILITIES_MODULE] if composed else []),
                 ],
                 "identity": IDENTITY,
+                "platform": APPS,
                 "limits": {"bytes": 1_048_576, "items": 1000, "depth": 32},
                 "cohort": installed_cohort(),
                 "bindings": [

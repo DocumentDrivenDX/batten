@@ -205,6 +205,12 @@ An embedding application supplies services through Batten's public API. It can l
 
 An application can be the root of a Databricks App and keep its own pages and routes:
 
+Start it through Batten's Apps launcher, which names the platform and then runs your script or
+module as `__main__`: `command: [python, -P, -m, batten.hosting.databricks.apps, app.py]`.
+`EmbeddedHost.from_environment` refuses to start when no launcher named the platform. An
+application with an entry module of its own calls `batten.hosting.databricks.apps.run(main)`.
+The deployment's `platform` (`apps`, written by the preparation) must agree with the launcher.
+
 ```python
 from batten.hosting.databricks.embedded import EmbeddedHost
 
@@ -235,6 +241,9 @@ batten.serve(app)
   App can ask it: the Databricks Apps proxy answers that path itself, 200 with no body, whatever
   state the host is in. From outside, use `readiness`. It tells a signed-in person whether the
   host can record the next call, and answers 503 when it cannot.
+  `/readyz` answers a probe without a person: 200 or 503 with `{"ready": true|false}` and nothing
+  else. Ready means open, not draining, the host running, the audit store ready and the identity
+  source ready.
 - **Prepare** the deployment with `scripts/prepare_databricks_app.py --embedded`. It needs no
   renderer files. The stores binding must list `audit`, or the host refuses the deployment.
 - **Provision** with the standalone host's `--provision` command before you deploy. The embedded

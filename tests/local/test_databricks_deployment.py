@@ -106,18 +106,22 @@ async def test_identity_requires_exact_forwarded_email_and_subject(
     email = (b"x-forwarded-email", b"person@example.org")
     subject = (b"x-forwarded-user", b"123@456")
 
-    assert identity.resolve(Request({"type": "http", "headers": [email]})) is None
+    assert await identity.resolve(Request({"type": "http", "headers": [email]})) is None
     assert (
-        identity.resolve(
+        await identity.resolve(
             Request({"type": "http", "headers": [email, subject, subject]})
         )
         is None
     )
     bad_subject = (b"x-forwarded-user", b"987@456")
     assert (
-        identity.resolve(Request({"type": "http", "headers": [email, bad_subject]}))
+        await identity.resolve(
+            Request({"type": "http", "headers": [email, bad_subject]})
+        )
         is None
     )
-    actor = identity.resolve(Request({"type": "http", "headers": [email, subject]}))
+    actor = await identity.resolve(
+        Request({"type": "http", "headers": [email, subject]})
+    )
     assert actor is not None and await identity.check(actor, "submit")
     assert identity.people[actor.subject]["roles"] == ["member"]

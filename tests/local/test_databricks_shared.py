@@ -8,10 +8,11 @@ from typing import Any, cast
 import pytest
 from approval_desk.operations import DECLARED, ENTITLEMENTS
 from batten.contracts import Actor
-from batten.hosting.databricks import _deployment, _job_command, embedded
+from batten.hosting.databricks import _deployment, _job_command, _platforms, embedded
 from batten.hosting.databricks._documents import digest
 from batten.hosting.databricks._environment import identity_key_from_environment
 from batten.hosting.databricks._job_command import job_command
+from batten.hosting.databricks._platforms import APPS_PLATFORM
 from batten.hosting.databricks._relational import (
     HOSTED,
     DataBinding,
@@ -227,6 +228,7 @@ def test_an_embedded_host_reads_the_key_from_the_environment(
         given.append(identity_key)
 
     monkeypatch.setattr(embedded.EmbeddedHost, "__init__", construct)
+    monkeypatch.setattr(_platforms, "_STARTED", [APPS_PLATFORM])
     monkeypatch.delenv("BATTEN_IDENTITY_KEY", raising=False)
     with pytest.raises(ValueError, match="BATTEN_IDENTITY_KEY required"):
         embedded.EmbeddedHost.from_environment(Path("bundle"), Path("deployment"))

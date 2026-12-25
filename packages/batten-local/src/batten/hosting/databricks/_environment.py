@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from batten.lakebase import read_secret
 from batten.umf_postgres.hosted_tables import host_material
 from batten.umf_postgres.signing import decode
 
@@ -32,23 +33,27 @@ def admit_operator(bundle: Path, deployment: Path) -> Deployment:
     return admit(bundle, deployment, OPERATOR)
 
 
+def required_secret(name: str) -> str:
+    value = read_secret(name)
+    if value is None:
+        raise KeyError(name)
+    return value
+
+
 def key_from_environment(deployment: Deployment) -> bytes | None:
     if not needs_key(deployment):
         return None
-    return ledger_key(os.environ["BATTEN_LEDGER_KEY"])
+    return ledger_key(required_secret("BATTEN_LEDGER_KEY"))
 
 
 def material_from_environment(deployment: Deployment) -> bytes | None:
     if not deployment.data.tables:
         return None
-    return host_material(os.environ["BATTEN_HOST_MATERIAL"])
+    return host_material(required_secret("BATTEN_HOST_MATERIAL"))
 
 
 def identity_key_from_environment(deployment: Deployment) -> str | None:
-    try:
-        raw: str | None = os.environ["BATTEN_IDENTITY_KEY"]
-    except KeyError:
-        raw = None
+    raw = read_secret("BATTEN_IDENTITY_KEY")
     if not deployment.data.shared:
         if raw is not None:
             raise ValueError(

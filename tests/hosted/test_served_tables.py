@@ -17,6 +17,7 @@ from batten.hosting.databricks import _deployment
 from batten.hosting.databricks.__main__ import create_app
 from batten.hosting.databricks._capabilities import DatabricksBindings
 from batten.hosting.databricks._deployment import Deployment
+from batten.hosting.databricks._platforms import APPS_PLATFORM
 from batten.hosting.databricks._relational import HOSTED, DataBinding
 from batten.hosting.databricks._server import serve
 from batten.hosting.databricks._stores import COMPONENTS, provision_stores
@@ -119,7 +120,13 @@ class Place:
                 self.deployment, self.connection(), origin=ORIGIN, **settings
             )
         return embedding(
-            EmbeddedHost(self.deployment, self.connection(), origin=ORIGIN, **settings)
+            EmbeddedHost(
+                self.deployment,
+                self.connection(),
+                origin=ORIGIN,
+                platform=APPS_PLATFORM,
+                **settings,
+            )
         )
 
     def sql(self, statement: str) -> list[tuple[Any, ...]]:

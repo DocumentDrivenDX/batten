@@ -268,7 +268,6 @@
     "DatabricksIdentities",
     "DatabricksPersonIdentities",
     "EffectivePeople",
-    "ForwardedPeople",
     "JobIdentity",
     "TokenVault",
     "TokenVerifier",
@@ -1053,7 +1052,9 @@
     "LakebaseCredentials",
     "LakebaseEndpoint",
     "LakebaseError",
-    "LakebasePin"
+    "LakebasePin",
+    "read_secret",
+    "workspace_client"
   ],
   "batten.nodehook": [
     "NodeHook",
@@ -1276,5 +1277,13 @@
     "mcp_key",
     "parse_catalog",
     "serve_stdio"
+  ],
+  "batten.hosting.sources": [
+    "IdentitySource",
+    "SignedIn"
+  ],
+  "batten.hosting.databricks.apps": [
+    "launch",
+    "run"
   ]
 }

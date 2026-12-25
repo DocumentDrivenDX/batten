@@ -14,6 +14,7 @@ from batten.contracts import Actor, Operation, OperationCall, OperationOutcome
 from batten.hosting.databricks.__main__ import create_app
 from batten.hosting.databricks._job import request_from
 from batten.hosting.databricks._job_command import _staged, execute_job
+from batten.hosting.databricks._platforms import APPS_PLATFORM
 from batten.hosting.databricks._relational import HOSTED, DataBinding
 from batten.hosting.databricks._stores import provision_stores
 from batten.hosting.databricks.embedded import DatabricksBindings, EmbeddedHost
@@ -93,7 +94,7 @@ async def started(
     }
     if mode == "embedded":
         return deployment, lambda: embedding(
-            EmbeddedHost(deployment, connection, **settings)
+            EmbeddedHost(deployment, connection, platform=APPS_PLATFORM, **settings)
         )
     return deployment, lambda: create_app(deployment, connection, **settings)
 

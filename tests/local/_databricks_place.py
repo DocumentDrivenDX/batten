@@ -22,6 +22,7 @@ from batten.hosting.databricks._capabilities import DatabricksBindings
 from batten.hosting.databricks._credentials import ForwardedCredentials
 from batten.hosting.databricks._deployment import Deployment, load
 from batten.hosting.databricks._model_serving import serving_alias
+from batten.hosting.databricks._platforms import APPS_PLATFORM
 from batten.hosting.databricks.embedded import EmbeddedHost
 from batten.hosting.databricks.identity import TokenVerifier
 from batten.model import Budget
@@ -230,6 +231,7 @@ class Place:
             self.deployment(),
             self.conninfo,
             origin=ORIGIN,
+            platform=APPS_PLATFORM,
             audit=audit,
             verifier=self.verifier,
             ledger_key=KEY,

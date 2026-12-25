@@ -19,6 +19,7 @@ from batten.hosting.databricks import _deployment, _serving
 from batten.hosting.databricks._capabilities import DatabricksBindings
 from batten.hosting.databricks._deployment import Deployment, load
 from batten.hosting.databricks._files import volumes_provider
+from batten.hosting.databricks._platforms import APPS_PLATFORM
 from batten.hosting.databricks.embedded import EmbeddedHost
 from batten.hosting.databricks.identity import ForwardedCredentials
 from batten.permissions import PermissionsError
@@ -138,6 +139,7 @@ class Place:
             deployment,
             database,
             origin=ORIGIN,
+            platform=APPS_PLATFORM,
             audit=audit,
             bindings=bindings,
             ledger_key=KEY,
