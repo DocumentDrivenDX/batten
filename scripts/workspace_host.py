@@ -18,6 +18,11 @@ by a stand-in, plus probe routes (`probes/host_app`). App `c` is the permission 
     uv run python scripts/workspace_host.py --state S call a /probe/ledger
     uv run python scripts/workspace_host.py --state S down
 
+`embedded-job` (after `stage`, with the same `--root`) stages an embedded release with one declared
+job, prints its definitions in the operator's locked environment, provisions its stores and creates
+and runs the job. It needs a `--root` that holds no job release yet, and its job creation is refused
+for an operator without `servicePrincipal.user` on the App's service principal.
+
 `up` creates everything and writes the names to the state file, so `down` can clean up after a
 failed run. `stage` builds the wheels, the release and the source folders under `R` (outside the
 checkout, not existing yet) and syncs them. The job provisions the stores schema; Apps `a` and `b`
@@ -39,6 +44,7 @@ import base64
 import json
 import re
 import secrets
+import subprocess
 import sys
 import time
 from dataclasses import asdict
@@ -46,6 +52,7 @@ from pathlib import Path
 from typing import Any
 
 from workspace_host_build import build
+from workspace_host_embedded import delete_jobs, embedded_job, job_ids, run_records
 from workspace_host_names import SCOPE_KEYS, HostNames, app_info, named, plan
 from workspace_host_run import call, deploy, logs, run_job, sync, watch
 from workspace_stores import (
@@ -128,6 +135,7 @@ def create(profile: str, names: HostNames) -> None:
 def cleanup(profile: str, names: HostNames) -> list[str]:
     for app in names.apps:
         databricks(profile, "apps", "delete", check_name(app), check=False)
+    delete_jobs(profile, names)
     databricks(profile, "secrets", "delete-scope", check_name(names.scope), check=False)
     databricks(
         profile,
@@ -161,6 +169,14 @@ def remaining(profile: str, names: HostNames) -> list[str]:
         for name in wanted:
             if re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", listing):
                 left.append(f"{command[0]}:{name}")
+    folder = f"/Workspace/Users/{user_name(profile)}/{check_name(names.folder)}"
+    shown = subprocess.run(
+        ["databricks", "--profile", profile, "workspace", "get-status", folder],
+        capture_output=True,
+    )
+    left += [f"folder:{names.folder}"] if shown.returncode == 0 else []
+    left += [f"job:{job}" for job in job_ids(profile, names)]
+    left += [f"run:{run}" for run in run_records(profile, names)]
     return left
 
 
@@ -177,6 +193,8 @@ def operate(args: argparse.Namespace, profile: str, names: HostNames) -> int:
         print(
             logs(profile, named(names, rest[0]), int(rest[1]) if len(rest) > 1 else 60)
         )
+    elif args.command == "embedded-job":
+        return embedded_job(profile, names, args.root)
     elif args.command == "job":
         return run_job(profile, names, json.loads(rest[0]))
     elif args.command == "call":  # LETTER PATH [METHOD [JSON BODY [HEADER=VALUE ...]]]
@@ -221,7 +239,18 @@ def main() -> int:
     parser.add_argument(
         "--root", type=Path, help="the staging folder (outside the checkout)"
     )
-    commands = ("plan", "up", "stage", "deploy", "job", "call", "watch", "logs", "down")
+    commands = (
+        "plan",
+        "up",
+        "stage",
+        "deploy",
+        "job",
+        "embedded-job",
+        "call",
+        "watch",
+        "logs",
+        "down",
+    )
     parser.add_argument("command", choices=commands)
     parser.add_argument("rest", nargs="*")
     args = parser.parse_args()

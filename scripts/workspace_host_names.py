@@ -42,6 +42,14 @@ class HostNames:
         return f"{self.branch}/endpoints/primary"
 
     @property
+    def job_prefix(self) -> str:
+        return f"{PREFIX}host-{self.token}-job"
+
+    @property
+    def job_names(self) -> tuple[str, str]:
+        return (f"{self.job_prefix}.job.stamp", f"{self.job_prefix}.schedule.tick")
+
+    @property
     def folder(self) -> str:
         return f"{PREFIX}host-{self.token}"
 
