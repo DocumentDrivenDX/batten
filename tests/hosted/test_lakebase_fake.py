@@ -44,36 +44,26 @@ def test_verify_full_against_the_fake_ca(lakebase_fake: LakebaseFake) -> None:
             assert db.pgconn.ssl_in_use
 
 
-def test_an_untrusted_server_certificate_is_refused(
-    lakebase_fake: LakebaseFake,
-) -> None:
-    with lakebase_fake.database() as name:
-        hosted, _ = connection(lakebase_fake, name)
-        bare = HostedConnection(
-            hosted.conninfo.replace(
-                f"sslrootcert={lakebase_fake.ca}", "sslrootcert=system"
-            ),
-            hosted.password,
-            hosted.invalidate,
-        )
-        with pytest.raises(psycopg.OperationalError):
-            bare.connect()
+def refusal(fake: LakebaseFake, name: str, host: str, root: str | None) -> str:
+    endpoint = LakebaseEndpoint(host, fake.proxy.port, name, APP, ENDPOINT)
+    hosted = lakebase_connection(endpoint, fake.credentials(), root_cert=root)
+    with pytest.raises(psycopg.OperationalError) as refused:
+        hosted.connect()
+    return connection_failure(refused.value)
 
 
-def test_the_default_roots_refuse_a_private_ca_and_say_so(
+def test_a_certificate_that_does_not_verify_or_name_the_host_is_refused_and_named(
     lakebase_fake: LakebaseFake,
 ) -> None:
-    with lakebase_fake.database() as name:
-        pin = LakebasePin(lakebase_fake.host, name, ENDPOINT)
-        endpoint = LakebaseEndpoint(
-            lakebase_fake.host, lakebase_fake.proxy.port, name, APP, pin.endpoint
-        )
-        hosted = lakebase_connection(endpoint, lakebase_fake.credentials())
-        with pytest.raises(psycopg.OperationalError) as refused:
-            hosted.connect()
-        assert connection_failure(refused.value).startswith(
-            "database_certificate_unverified: "
-        )
+    """The default roots do not hold the fake's private CA; with that CA, the certificate
+    names `localhost` and not `127.0.0.1`. Neither refusal repeats a host name."""
+    fake = lakebase_fake
+    with fake.database() as name:
+        unverified = refusal(fake, name, fake.host, None)
+        mismatch = refusal(fake, name, "127.0.0.1", str(fake.ca))
+    assert unverified.startswith("database_certificate_unverified: ")
+    assert mismatch.startswith("database_certificate_host_mismatch: ")
+    assert not any(h in unverified + mismatch for h in ("localhost", "127.0.0.1"))
 
 
 def test_a_cleartext_connection_is_refused_by_the_server(

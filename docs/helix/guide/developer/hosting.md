@@ -938,18 +938,33 @@ included. So:
 2. As the provisioning identity, create the login with nothing but `LOGIN`:
    `CREATE ROLE notebook_host LOGIN NOREPLICATION NOSUPERUSER NOCREATEROLE NOCREATEDB NOBYPASSRLS`. Then give
    it a long random password, generated inside a job in the workspace and written straight to a secret;
-   never print it. Send the server a SCRAM verifier made on the client, not the password, so the password
-   is not in the statement that a server log or `pg_stat_statements` may keep. With psycopg:
+   never print it. On **Lakebase** the provider accepts only a plaintext password in `ALTER ROLE` (a SCRAM
+   verifier is refused with `Neon only supports being given plaintext passwords`), so the provider receives the
+   password in plain text, and a copy in its logs cannot be ruled out; the operator cannot inspect them.
+   `sql.Literal` puts the value into the statement text, and a statement that fails is logged with its full text by
+   default (`log_min_error_statement = error`). So run it only inside a job: never in a notebook cell, a shell or
+   `psql`, and never pass the password as a job parameter or print it. Rotate it at once if the statement failed or
+   the value was printed or typed anywhere. With psycopg:
 
    ```python
    password = secrets.token_urlsafe(32)
+   db.execute(sql.SQL("ALTER ROLE notebook_host PASSWORD {}").format(sql.Literal(password)))
+   ```
+
+   On **local PostgreSQL** keep the client-side SCRAM verifier, which keeps the password out of the statement:
+
+   ```python
    verifier = db.pgconn.encrypt_password(
        password.encode(), b"notebook_host", b"scram-sha-256"
    ).decode()
    db.execute(sql.SQL("ALTER ROLE notebook_host PASSWORD {}").format(sql.Literal(verifier)))
    ```
 
-   This was checked on local PostgreSQL 18; the workspace run set the password in plain SQL.
+   Do not try the platform's roles API for this. On Autoscaling projects a role made through it gets a password
+   the platform generates, but the role carries `REPLICATION`, which neither `ALTER ROLE` (the role belongs to the
+   control plane) nor the API can remove. UMF's install check would refuse such a login as the host login because
+   of its `rolreplication`, which the trial read from the catalog on a throwaway project on 2026-12-25; no UMF
+   install was run against it. The login created in SQL, as above, stays the route.
 3. Put the whole connection string in that secret: `host`, `port`, `dbname`, `user`, `password`,
    `sslmode=verify-full` and `sslrootcert=/etc/ssl/certs/ca-certificates.crt`.
 4. Bind the data with the DSN binding, `{"connection": "dsn", "identity": "shared"}`, and name the login as
@@ -970,8 +985,14 @@ deploy the App at once; on the dev workspace the calls failed for about 27 secon
 This needs the `umf-migration-runtime` wheel of UMF 0.10.24 or later, which can write the key; it is a
 release asset of the UMF release, not on PyPI, so check it against the release's `SHA256SUMS`. It ran on
 local PostgreSQL 18 with Lakebase imitated, and on the dev workspace on 2026-12-23 with one person, the
-password login above and the key in a Databricks secret (SD-035 5.2). That two people see only their own
-rows is shown by the native tests, not on a workspace. Invitations on a shared installation have not run end to end on the Databricks
+password login above and the key in a Databricks secret (SD-035 5.2). It ran again on 2026-12-25 on the
+[shared-notes example](../../../../examples/shared-notes/README.md), still with one person.
+`--identity-key-secret` writes the secret with `WorkspaceClient()` in the command's own process. A child process
+of a serverless job cannot sign in by itself, and the install stops with `identity_key_store_failed`, leaving
+nothing installed. Give the child `DATABRICKS_HOST` and `DATABRICKS_TOKEN` in the `env=` of that one subprocess
+call only: the job's own token from its client, never a personal one, never in `os.environ`, a command line, a
+file or a job parameter, and print nothing from that environment. The same holds for `--add-key` with a secret.
+That two people see only their own rows is shown by the native tests, not on a workspace. Invitations on a shared installation have not run end to end on the Databricks
 host: the start allows them, and the door and signing are each tested, but no test has an invited person
 join and then call the tables there.
 
@@ -1272,7 +1293,17 @@ batten = EmbeddedHost.from_environment(
   row, and their table calls are `unavailable`.
 - **Table commands are not operations.** A browser, a GraphQL query or an agent tool that names
   one is refused, whatever roles the person holds. An operation may have the same name as a
-  command; the application's code answers it.
+  command; the application's code answers it. In an application with its own operations, on the
+  local host and on Databricks, no person can call a table command directly: a call is looked up
+  among the application's operations, and a table command is not one of them. Tests cover this
+  over HTTP on both hosts. An operation id that starts with `tables.` is refused when the
+  `LocalApplication` is built or the bundle is read.
+- **The table grant.** The table port checks the caller's `tables.<command>` grant. On the local
+  host the application lists it in the person's `operations`. On Databricks batten gives every
+  table command of an own-operations release to every admitted person, so the operation lookup,
+  not the grant, is what keeps a table command from being called directly. A rule that must hold
+  whatever application code runs belongs in the model (checks and unique indexes for values and
+  single completion, related rules for another row) or behind a batch-listed write.
 - **Roles and rows.** The roles decide who may call an operation. What its code then reads or
   writes is decided by UMF's row rules for that person. Table commands have no roles of their own
   here, so the code must not run a command for a person who should not cause it.
