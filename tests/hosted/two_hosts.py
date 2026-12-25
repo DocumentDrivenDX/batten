@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -72,24 +72,48 @@ class Host:
         async with self.client.stream(
             "GET", f"/api/realtime/{channel}", headers=self.sign(person)
         ) as response:
-            found = Stream(response)
-            if response.status_code == 200:
-                await found.until(": open")
-            yield found
+            found = Stream(response.status_code, response.aiter_text())
+            try:
+                if found.status == 200:
+                    await found.until(": open")
+                yield found
+            finally:
+                await found.close()
 
 
 class Stream:
-    """The frames of one open event stream, read as they arrive."""
+    """The frames of one open event stream, read as they arrive by one background task, so that
+    a wait that times out leaves the stream readable and can be repeated."""
 
-    def __init__(self, response: httpx.Response) -> None:
-        self.status = response.status_code
-        self._chunks = response.aiter_text()
+    def __init__(self, status: int, chunks: AsyncIterator[str]) -> None:
+        self.status = status
         self._seen = ""
+        self._arrived = asyncio.Event()
+        self._ended: BaseException | None = None
+        self._reader = asyncio.create_task(self._read(chunks))
+
+    async def _read(self, chunks: AsyncIterator[str]) -> None:
+        try:
+            async for chunk in chunks:
+                self._seen += chunk
+                self._arrived.set()
+        except Exception as error:
+            self._ended = error
+        else:
+            self._ended = EOFError("the stream ended")
+        self._arrived.set()
 
     async def until(self, text: str, seconds: float = 3.0) -> None:
         async with asyncio.timeout(seconds):
             while text not in self._seen:
-                self._seen += await anext(self._chunks)
+                if self._ended is not None:
+                    raise self._ended
+                self._arrived.clear()
+                await self._arrived.wait()
+
+    async def close(self) -> None:
+        self._reader.cancel()
+        await asyncio.gather(self._reader, return_exceptions=True)
 
     def messages(self) -> list[dict[str, Any]]:
         return [
