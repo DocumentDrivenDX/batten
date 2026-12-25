@@ -1280,7 +1280,17 @@ batten = EmbeddedHost.from_environment(
   row, and their table calls are `unavailable`.
 - **Table commands are not operations.** A browser, a GraphQL query or an agent tool that names
   one is refused, whatever roles the person holds. An operation may have the same name as a
-  command; the application's code answers it.
+  command; the application's code answers it. In an application with its own operations, on the
+  local host and on Databricks, no person can call a table command directly: a call is looked up
+  among the application's operations, and a table command is not one of them. Tests cover this
+  over HTTP on both hosts. An operation id that starts with `tables.` is refused when the
+  `LocalApplication` is built or the bundle is read.
+- **The table grant.** The table port checks the caller's `tables.<command>` grant. On the local
+  host the application lists it in the person's `operations`. On Databricks batten gives every
+  table command of an own-operations release to every admitted person, so the operation lookup,
+  not the grant, is what keeps a table command from being called directly. A rule that must hold
+  whatever application code runs belongs in the model (checks and unique indexes for values and
+  single completion, related rules for another row) or behind a batch-listed write.
 - **Roles and rows.** The roles decide who may call an operation. What its code then reads or
   writes is decided by UMF's row rules for that person. Table commands have no roles of their own
   here, so the code must not run a command for a person who should not cause it.
