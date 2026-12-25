@@ -140,7 +140,7 @@ Group rows do not change. A group is named by the id the host's identity provide
   id)`).
   - It is one line in `_judge`, but it is two rules that never end: writers keep writing logins, and
     every reader of grant rows must handle both forms. That covers the start check below, a directory
-    lookup, the link check of section 5 and the access record.
+    lookup, the re-key at a link of section 5 and the access record.
   - A deny row keeps the weakness of its form: a deny written under a login still stops applying
     when the email changes.
   - SD-040 3.4's person-read rule still cannot match login rows.
@@ -236,8 +236,19 @@ alternatives:
   row before the link can be done.
 - **(iv) Nothing, and the operator guide warns.** Fails open. Rejected.
 
-None of these touches the application's other rows. Applications keep moving their own owner columns,
-in `linked` if it is accepted, and nothing in batten depends on it.
+None of these touches the application's other rows. **What an application does with its own rows
+after a link is its own policy, and this record does not change it.** A link joins only `invited:` ids,
+whose grants are id-keyed under every alternative of section 3, so the question of this record and the
+link are independent.
+
+- An application whose grants all come from `joined` needs nothing more for grants: `person-link` runs
+  `joined` again, which writes the invitation's allow rows again for the earlier id.
+- An application that keeps rows or grants of its own under the newer id must move them if it wants
+  them to follow the person, deny rows first. With proposal (i) its rows in the grant record are
+  already moved.
+- An application whose policy is never to link a person who owns rows needs the link to stop before it
+  happens. Today that is the operator's check before running `person-link`. `linked`, if accepted,
+  runs after the link and is not that hook; a refusal hook before the link is not designed here.
 
 ## 6. The form of the workspace id
 
@@ -326,8 +337,8 @@ who have never signed in are unmapped.
 | 4 | The re-key command (section 7), only if a lasting installation exists when slice 1 lands | 0.5 |
 | 5 | Records, reference, guide and changelog (below) | 0.5 |
 
-**Total:** about 3.5 to 5 days, slice 4 included. It comes after #315 and #319, which it builds on. The Databricks directory
-provider is not in it.
+**Total:** about 3.5 to 5 days, slice 4 included. It comes after #315 and #319, which it builds on.
+The Databricks directory provider is not in it.
 
 **Tests:**
 - The decision on every row of the section 2 table, with a grant under the login now refused.
@@ -367,10 +378,22 @@ provider is not in it.
 
 **Assumed of the two applications being built on batten:** the coordinator has them read this record
 before the owner sees it.
-- **The first** runs on the local and Databricks hosts, on a shared installation, and later on the
-  container host. Its owner fields hold the permanent id. Its own operations write person grants, today
-  by login. It has a `joined` operation. Its operators name staff by email. Whether it carries a linked
-  person's rows over or refuses such links is its own open question, and nothing here depends on it.
+- **The first**, as its planner read it, runs only shared installations: the local host, the staff App
+  on Databricks in the embedded shape, a detached embedded host later, and the container host for
+  outside people (not built). Its owner fields hold the permanent id.
+  - No operation used in real work writes grants yet. Its fixture loader writes allow rows under the
+    fixture login. Planned writers are an import, account setup and invitations.
+  - `joined` is planned for invitations on the container host, not built. It has no `linked`.
+  - It writes no deny rows and plans none: revoking removes rows.
+  - It names no staff by email today. Assigning one staff member by email, planned for later account
+    setup, needs that person on the roster until a Databricks directory provider exists. Which of the
+    two to rely on is that application's owner's decision, not batten's.
+  - Whether it carries a linked person's rows over or refuses such links is its own open question.
+    Nothing here depends on it.
+  - `call.person_id` on per-person installations changes nothing for it. Its planner sizes the switch
+    at about half a day with the grant subject behind one function. The switch must land before its
+    first lasting installation with real staff grants. The start guard would refuse its present local
+    data directories and its development App, which are throwaway.
 - **The second**, as its reviewer read it, runs only per-person installations, on the local host and
   the Databricks App. Its person rows are deny rows only, keyed by the login an administrator types;
   its allows are group rows. It has no invitations, no `joined` and so no link. It also decides access
@@ -378,8 +401,9 @@ before the owner sees it.
   the access rows its row rules read. It needs the map of section 3; without it, its exclusions would
   fail open at the row level. Its reviewer sizes its change at 1.5 to 2 days once batten gives the
   map, plus a pin change.
-- **What changes for each:** every person grant it writes takes the permanent id, from `call.person_id`,
-  the map of installed people or a lookup.
+- **What changes for each:** every person grant it writes, and the subject rule of its grant writers.
+  The subject becomes the permanent id, from `call.person_id`, the map of installed people or a
+  lookup.
 - **The examples in this repository** write group grants only. The approval desk's seed row is a group
   row, so they do not change.
 
@@ -403,3 +427,9 @@ with, as today for staff and development people?**
     person's exclusions. An application cannot keep its access records by the permanent id, because
     batten gives it no way to turn a sign-in name into one.
 - **(b) Both, for a while.** Not recommended: two rules with no end date.
+
+Choosing (c) also accepts the proposals inside it, each with its alternatives in its section: the map of
+installed people carrying ids (3), the `people` lookup reading the pins (4), batten re-keying the grant
+record at a link (5), and the guard, the check at write and the re-key command (7). The form of the
+workspace id (6) is a separate owner question, and it must be answered before any lasting installation
+writes grants.
