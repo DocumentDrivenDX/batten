@@ -326,7 +326,9 @@ Five changes go with it:
   subscribers.
 - **The outside role reads and writes only its own channels.** `realtime_events` has a row policy for the
   outside role: it may select and insert only rows whose channel is in the `outside` subset. `stores-migrate`
-  writes that list when it runs with the container host's deployment. The staff role has no such limit. Staff
+  writes that list when it runs with the container host's deployment. Once row security is on, every
+  non-owner role needs a policy or it sees no rows, so the same migration gives the staff runtime role a
+  permissive policy over every row: it reads, inserts and purges every channel. Staff
   content on staff-only channels therefore never reaches the outside login, and an event it inserts on a
   staff-only channel is refused by the database.
 - **The database sets who wrote an event and when.** `realtime_events` gains `login`, with a default of
@@ -393,10 +395,24 @@ second runtime role, granted only the components that deployment lists, with the
 | agent schema, graph store | Never granted | Staff conversations and graphs are never reachable from it |
 
 Stores grants gain columns (`Grant` with a column list) for `audit_events`, `realtime_events`,
-`invitations` and `invitation_admissions`, and stores components gain row policies for the second role
-(`people_seen`, `realtime_events`). `invitations` and `audit_events` gain a `login` column filled from
+`invitations` and `invitation_admissions`, and stores components gain row policies (`people_seen`,
+`realtime_events`): the limits of 3.5 and 3.7 for the second role, and in the same migration a permissive
+policy over every row for the first, without which the staff host would see no rows once row security is
+on. `invitations` and `audit_events` gain a `login` column filled from
 `session_user`, as `realtime_events` does. Both roles get the same column grants, so nobody can set
 `login`.
+
+Two more pieces of the identity component are SD-039's, and their grants are set here:
+
+- **The verified email of each admission.** `invitation_admissions` gains `email`, the verified email of the
+  person who joined. The outside role inserts it with the admission and may not update it. Both roles may
+  read it. It is part of item 3 of 4.1. A known email arriving under a new sign-in identity is not refused:
+  the new identity is admitted only by its own invitation, as a new person, and the audit row carries
+  `known_email` so that an operator can link the two. Nothing in this record depends on a refusal there.
+- **Person links.** The operator's `person-link` command writes `identity_links (application, issuer,
+  subject, person_id, linked_at, linked_by)`. It runs as the operator, in the operator profile. The outside
+  role may only select from it, to find a person by a linked pair. The staff role has no grant on it. No
+  runtime role may insert, update or delete a link.
 
 **Secrets each host holds.** SD-038 3.6 points to this table.
 
@@ -475,7 +491,7 @@ used the batch identity on the Databricks host, and confirm shape 1 for each:
 It asks batten for a scheduled job every 5 minutes, which CONTRACT-020 already covers, and for `joined`
 as 3.5 defines it.
 
-## 4. What it does not cover## 4. What it does not cover
+## 4. What it does not cover
 
 ### 4.1 What a fully compromised container host can still do
 
@@ -516,6 +532,7 @@ design above, each item is marked **reading**, **forging** or **denying service*
 - **Reading staff-only realtime channels, writing to them, deleting events, keeping events past 30
   seconds:** the channel policy, no `DELETE`, the database's time, and purge on poll (3.7).
 - **Messaging, vector, model, services and platform:** refused for a person-only deployment.
+- **Person links:** written only by the operator's command; the outside role may only read them.
 - **Agent and graph stores:** never granted.
 - **Host material:** one per host.
 - **Secret scopes, other jobs, `CAN_MANAGE`, volumes and the model:** 3.9.
@@ -577,7 +594,9 @@ configuration. The verifier reads it once per query, in the same uncorrelated su
 **Listing signers.** A new function, `umf_identity_signers()`, executable by `personRole` and `batchRole`,
 returns each signer's name and logins, and nothing else: no keys, prefixes or roles. A host uses it at start,
 to check that its own login belongs to the signer its deployment names before it signs anything, and an
-audit reader uses it to name the host behind a `login`.
+audit reader uses it to name the host behind a `login`. It is open to the person and batch roles rather
+than to the login directly, because the host calls it before it has signed anything, and it returns no
+secret.
 
 **Keys.** `umf_identity_keys` gains `signer`, the signer's name. One or two keys are active per signer. Key
 commands take the signer. Removing a signer's key refuses every value it signed.
@@ -604,8 +623,10 @@ and sessions compiled for `0.1` are not affected.
 lifecycle lock:
 
 - adding a login to a signer, adding a signer, and removing a login or a signer (with its keys) are each
-  one migration of the configuration and the key table. Each runs every login and overlap check again and
-  changes no bundle head;
+  one migration of the configuration and the key table. Each runs every login and overlap check again,
+  changes no bundle head, and does not change the table model's source digest, which is what running hosts
+  compare (SD-040 3.8). Hosts therefore keep serving through such a migration; adding a second login to
+  rotate a password causes no outage, which is the point of issue 335;
 - migrating a `0.1` installation to `0.2` is one such migration. It makes one signer from
   `identityHostLogin` with `kinds` `person` and `batch`, or `person` alone with a second, batch-only signer
   from `identityBatchLogin` when one is named. The signer's subject prefixes are given by the operator, its
@@ -676,7 +697,8 @@ signer, key, login and host material:
 6. **Realtime crosses hosts** in both directions, on a channel both subsets serve. A message to one person
    reaches only them. The outside login cannot select or insert an event on a staff-only channel. An event
    older than the retention is gone within one poll of the staff host, whatever `at` a writer tried to set.
-   `"everyone"` on a staff-only channel reaches no outside person.
+   `"everyone"` on a staff-only channel reaches no outside person. The staff role reads and purges every
+   channel.
 7. **Migrations run once.** The operator command migrates, and neither host migrates at start. A host whose
    release differs from the installed model refuses to start. A running one answers `503` after the
    migration until it is deployed again.
@@ -737,6 +759,11 @@ UMF: 5 to 7 days, with the signer table and its listing function inside that. Sl
 from UMF, SD-038 or SD-039, and can start once this record is accepted. After SD-038 and SD-039 land,
 slices 6 and 7 remain: about 3 days.
 
+**Job definitions.** Pinning each job's function (slice 5) changes the job definitions of every deployed
+release, on the Databricks host alone too. The operator regenerates them with the release that ships slice
+5. A job left with the old definition, whose function is a parameter, is refused by the new job entry and
+does not run.
+
 **Start refusals.** Every new refusal at start in these slices extends the one table of start refusals in
 `signing.observe_head` (batten pull request 310), which both hosts use. None adds a second mapping.
 
@@ -756,7 +783,15 @@ slices 6 and 7 remain: about 3 days.
 
 **The owner's word at release time.** The UMF tag for `0.2`, on an ordinary UMF release (section 5).
 
-**The one question.** Accept the items left in table 4.1 for the first release? With the grants and
+**The one question, in short.** If the client host were fully taken over, the attacker could read and
+change every client person's data across all clients, add outside people to client resources, read every
+invitation, admission and permission decision and see who is online, put false live messages on screens both
+hosts share, and disrupt service. It could not act as staff, run any job but `joined`, approve anything, read
+the audit or any staff-only data, or reach staff tokens or secrets. Do you accept this for the first release
+(recommended), or spend 3 to 4 more days so that it can no longer read invitations, admissions, permission
+decisions or who is online?
+
+**In full.** Accept the items left in table 4.1 for the first release? With the grants and
 policies of 3.9, a fully compromised container host can still:
 
 - read and change the data of every outside person of every client, which holding the outside key gives
