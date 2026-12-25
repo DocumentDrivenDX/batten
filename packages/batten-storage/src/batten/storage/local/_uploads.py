@@ -216,22 +216,23 @@ class Uploads:
                 raise StorageError("io_failure")
             return previous
         try:
-            digest = Digest(**value["digest"]) if value["digest"] else None
-            completed = await self.transfers.write(
-                scope,
-                value["key"],
-                self._source(value, parts),
-                condition(value["condition"]),
-                digest,
-                attempt,
-            )
+            try:
+                digest = Digest(**value["digest"]) if value["digest"] else None
+                completed = await self.transfers.write(
+                    scope,
+                    value["key"],
+                    self._source(value, parts),
+                    condition(value["condition"]),
+                    digest,
+                    attempt,
+                )
+            except BaseException:
+                value["state"] = "unknown" if attempt.effect == "unknown" else "open"
+                await worker(self.state.save, upload, value)
+                raise
             value["state"], value["receipt"] = "complete", asdict(completed)
             await worker(self.state.save, upload, value)
             return completed
-        except BaseException:
-            value["state"] = "unknown" if attempt.effect == "unknown" else "open"
-            await worker(self.state.save, upload, value)
-            raise
         finally:
             os.close(lock)
 

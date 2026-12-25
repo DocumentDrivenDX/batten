@@ -188,12 +188,9 @@ def call(
         url.rstrip("/") + path,
         method=method,
         data=None if body is None else json.dumps(body).encode(),
-        headers={
-            "Authorization": f"Bearer {token}",
-            "Content-Type": "application/json",
-            **(headers or {}),
-        },
+        headers={"Content-Type": "application/json", **(headers or {})},
     )
+    request.add_unredirected_header("Authorization", f"Bearer {token}")
     try:
         with urllib.request.urlopen(request, timeout=120) as response:
             return response.status, response.read(1_000_000).decode()
