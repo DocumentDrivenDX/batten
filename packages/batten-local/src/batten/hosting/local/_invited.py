@@ -150,6 +150,12 @@ class LocalPeople(LocalIdentities):
         held = self._held(actor.subject)
         return None if held is None else (str(held["key"]), "invitation")
 
+    def permanent_id(self, actor: Actor) -> str | None:
+        if self.first_admissions is None:
+            return None
+        found = self.permanent(actor)
+        return None if found is None else found[0]
+
     def person(self, actor: Actor) -> str:
         if actor.subject not in self.outside:
             return actor.subject

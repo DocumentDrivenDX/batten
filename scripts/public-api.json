@@ -294,6 +294,7 @@
     "Operation",
     "OperationCall",
     "OperationOutcome",
+    "PersonIdentity",
     "PreparedSelectedExecution",
     "RequestScopedSelectedExecution",
     "SelectedCallSpec",

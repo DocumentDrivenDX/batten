@@ -69,6 +69,10 @@ The provider interface is:
 - `prepare(declaration, context)` is asynchronous and returns a component handle,
   provided capability IDs/versions, dependency references, and readiness outcome.
 - `invoke(handle, call)` is asynchronous and returns the module-defined outcome.
+- `permanent_id(actor)` of an identity service is optional (`PersonIdentity`). It returns the
+  caller's permanent person id on a shared installation (SD-035 3.10), or `None`. The runtime
+  sets `OperationCall.person` from it for every call, replacing any value passed in; an execution
+  or a hook reads it there. The signer of table work calls the same method.
 - `still_admitted(actor)` of an identity service is optional (`StandingIdentity`). It says whether the
   service still admits the person at all. Work that outlives a request asks it through
   `Host.still_admitted` (CONTRACT-033). It never grants an operation; `check` does.
