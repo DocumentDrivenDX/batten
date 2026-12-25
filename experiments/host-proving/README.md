@@ -33,9 +33,22 @@ in front maps a platform JWT (Cloudflare Access, IAP) to an invited person and s
 forwarded headers the host reads. **The shim does not verify the JWT signature.** It is a
 stub, safe only because the platform is the only way in.
 
-`image/build.sh` also builds `:amd64-variant`, which adds `umf-codegen` and switches the
-installed-distribution check off (`image/lockless.py`). The variant exists only to learn what
-fails after the first gap; it is not a candidate for deployment.
+The image installs the lock exactly as the repository holds it. This branch is based on main
+after #296, which put `umf-codegen` 0.10.24 and `umf-weft` 0.4.59 into the `databricks-apps`
+lock. Nothing is added to the image beyond that lock and Batten's four wheels.
+
+### Earlier workaround, now removed
+
+Before the rebase onto #296 the lock lacked both packages. The first local runs used a variant
+image that did this on top of the stock image, as `root`, in `/opt/app`:
+
+    /opt/app/bin/pip install --no-deps umf-codegen==0.10.24
+
+and started the host through a small launcher that replaced `_environment.check_installed`
+with a function that does nothing (`batten.hosting.databricks._environment`), because the
+host's own installed-distribution check refuses an environment that differs from the lock.
+`umf-weft` was not added. That is why table calls answered `BUSY` (see below). The variant,
+the launcher and the entry-point switch are deleted; nothing remains of them in this folder.
 
 ## Local result (Docker on an arm64 laptop, amd64 image under emulation)
 
@@ -43,33 +56,42 @@ PostgreSQL 18.7 container over TCP, `sslmode=verify-full` with a throwaway CA ge
 
 | Criterion | Result | Measured |
 |---|---|---|
-| Start against PostgreSQL 18 over TCP, `verify-full` | **Pass for the connection**, **fail for the host on the stock image** (finding 1) | `provision`, `rls_sql` and the variant host all connected with `verify-full`; `pg_stat_ssl.ssl` is true; server 18.7 |
+| Image starts against PostgreSQL 18 over TCP, `verify-full` | Pass | host serves on the stock lock with its installed-distribution check on; `pg_stat_ssl.ssl` true; server 18.7 |
 | Provisioning user installs the tables | Pass | operator environment ran `tables-prepare`, `tables-migrate --install`, `--grant-batch`; the provisioning login has CREATEROLE and CREATEDB, no superuser |
 | Runtime login neither superuser nor CREATEROLE | Pass | `rolsuper` false, `rolcreaterole` false, `rolcreatedb` false, `rolbypassrls` false |
-| Person refused another person's row under `SET LOCAL ROLE` | Pass at SQL level; **not proved through the host's routes** (finding 2) | `approval_ana` inserts and sees her row; `approval_cam` sees none and updates 0 rows; `approval_ben` sees it because reviewers may |
-| SSE stream lives past 300 s | Pass (no platform proxy) | 330.2 s open, 66 ticks, `done` received |
+| Person refused another person's row under `SET LOCAL ROLE` | Pass, at SQL level and through the host's routes | SQL: `approval_ana` inserts and sees her row, `approval_cam` sees none and updates 0 rows, `approval_ben` sees it because reviewers may. HTTP: ana submits and lists her row, cam lists none |
+| SSE stream lives past 300 s | Pass (no platform proxy) | 330.3 s open, 66 ticks, `done` received |
 | `unshare --user --net` | **Refused** | `unshare failed: Operation not permitted`; `max_user_namespaces` 128565; Docker default seccomp on OrbStack |
 | Compiled wheels import on amd64 | Pass | `x86_64`, glibc 2.36, `umf`, `umf._rust_core`, `psycopg` 3.3.10 (binary, libpq 18.7), `pydantic_core`, `cryptography`, `cffi`, `jiter`, `regex`, `tiktoken`, `wrapt`, `protobuf`, `psutil` all import |
-| Start time, `docker run` to first byte | 0.65 s to the shim's `/_proof/healthz`; 3.34 s to the host's first `200` from `/api/session` | variant image only; the stock image's host never starts |
+| Start time, `docker run` to first byte | 0.49 s to the shim's `/_proof/healthz`; 5.4 s to the host's first `200` from `/api/session` | one run, emulated amd64 |
 | linux/arm64 | **Does not build** | `pip --require-hashes` fails on `cffi`: the lock's hashes are x86_64 only |
-
 
 ## What the local run found
 
-1. **The approval-desk release cannot start on the stock `databricks-apps` lock.** The host
-   fails at start with `ModuleNotFoundError: No module named 'umf_codegen'`
-   (`umf_access.lifecycle.head._original_source`, called when the host opens its installed
-   tables). `umf-codegen` is in the operator lock and the `authoring` extra, not in the apps
-   lock. None of the study's seven adapters is this: it is a gap in the lock. Adding the
-   package fails the host's own check (`dependency_unapproved`). The study's criteria that need
-   the host on the stock image stop here. The variant image shows what follows.
-2. **With `umf-codegen` added and the check off, the host starts** (about 3 s to a first
-   `200` from `/api/session` after the container is up, see the table) and maps the invited
-   person. Table calls then answer `provider_unconfirmed`: UMF's native session returns
-   `BUSY` for every read and write, PostgreSQL logs no error, and I did not find the cause
-   (the sanitising `except Exception` in `umf_access/unified/session_binding.py` hides it).
-   Row security was therefore proved at SQL level (`rls_sql`), not through the host's HTTP
-   routes. The HTTP check stays in the cloud scripts and will report whatever the host does.
+1. **The host starts on the stock lock once #296 is in it.** On the earlier base the host failed
+   at start with `No module named 'umf_codegen'`. With `umf-codegen` and `umf-weft` in the
+   `databricks-apps` lock the host passes its installed-distribution check and serves, and
+   table calls work through the shim, including the row-security check over HTTP.
+2. **The `BUSY` answers were the experiment's setup, not a host defect in table handling.**
+   The variant image had `umf-codegen` but not `umf-weft`.
+   - Path: `umf_access/unified/table_reads.py:145` runs `from weft import
+     prepare_table_operation_module_json` the first time an operation is prepared. With
+     `umf-weft` absent that raises `ModuleNotFoundError`, which is not the `ValueError` the
+     code around it handles. It reaches the blanket `except Exception` in
+     `umf_access/unified/session_binding.py` (line 107 on the async path, line 66 on the sync
+     path), which returns `{"error": {"code": "BUSY"}}` for any read. Batten's table
+     execution then maps `BUSY` to `provider_unconfirmed` (`batten/tables/execution.py:99`).
+     Nothing is waiting on a connection, lock or role; PostgreSQL saw no error.
+   - Reproduction: in the running container,
+     `sys.modules["weft"] = None` before `python -P -m batten.hosting.databricks app.bab
+     deployment`, then `POST /api/operations/list_requests`: answer `unavailable`,
+     `provider_unconfirmed`, and an import spy shows the one attempt at
+     `table_reads.py:145`. The same call without the block returns rows.
+   - Not the cause: the lock check being off, emulation, a missing role or schema, pool size.
+   - What is a real weakness, in UMF and in the host's start checks rather than the setup: a
+     missing package is reported as a transient `BUSY` per call, not at start. The host
+     answered `/api/session` with 200 while every table call would fail. The lock check
+     catches it only because the lock lists the package. I did not change any code.
 3. **`unshare --user --net` is refused inside the container on this machine** (`Operation not
    permitted`, with `max_user_namespaces` large). That is Docker's default seccomp profile on
    OrbStack. It says nothing about Cloud Run gen2 or Cloudflare Containers; the cloud runs
@@ -87,9 +109,8 @@ PostgreSQL 18.7 container over TCP, `sslmode=verify-full` with a throwaway CA ge
   tells SD-038 only that the platform's header reaches the container and can be mapped.
 - The lock is the Apps lock, with `pip` and `setuptools`, and the image does not check that
   the host cannot write its environment. SD-038's `databricks-container` profile removes both.
-  Finding 1 matters to that design: SD-038 says the profile locks "the same set as Apps", so
-  it would inherit the `umf-codegen` gap unless slice 2's lock adds it or the host stops
-  needing it at start.
+  Finding 2 matters to that design: a package missing from the lock is reported as `BUSY` at
+  call time, not at start.
 - The release carries a roster (`identities.json`); SD-038's container host has none and
   admits by invitation only.
 - The image installs the tables in a second, operator environment inside the same image.
@@ -102,6 +123,25 @@ Cloud SQL's and Neon's certificates, whether `SET LOCAL ROLE` and row security h
 SQL and Neon, how long a cold start takes, whether a stream survives 300 s through IAP and
 through a Durable Object, whether user namespaces exist on each platform, and whether
 `enableInternet: false` breaks the TCP connection to Neon.
+
+## Flags and API shapes not verified offline
+
+None of these has been run. Check each against the page named before the first cloud run.
+
+| Script | Unverified | Check against |
+|---|---|---|
+| `gcp/run.sh` | `gcloud sql instances create` with `--edition=ENTERPRISE`, tier `db-f1-micro` on POSTGRES_18, `--allocated-ip-range-name`, `--server-ca-mode=GOOGLE_MANAGED_CAS_CA` | https://cloud.google.com/sql/docs/postgres/create-instance and `gcloud sql instances create --help` |
+| `gcp/run.sh` | per-instance DNS name (`dnsName`) and a usable `serverCaCert` for that CA mode, and whether the name resolves from direct VPC egress | https://cloud.google.com/sql/docs/postgres/configure-ssl-instance |
+| `gcp/run.sh` | `gcloud sql import sql --user=<provisioning user>` without the user's password known to the API | https://cloud.google.com/sql/docs/postgres/import-export/import-export-sql |
+| `gcp/run.sh` | `--update-labels` on `gcloud sql instances patch` and `gcloud storage buckets update` | the two gcloud reference pages |
+| `gcp/run.sh` | `gcloud beta run deploy --iap`, `gcloud beta iap web add-iam-policy-binding --resource-type=cloud-run`, the extra `run.invoker` grant to the IAP service agent | https://cloud.google.com/run/docs/securing/identity-aware-proxy-cloud-run |
+| `gcp/run.sh` | the IAP token audience (OAuth client id or not) | https://cloud.google.com/iap/docs/authentication-howto |
+| `gcp/run.sh` | the host's start-check log wording matched by the script | the host code in `batten.hosting.databricks` |
+| `cloudflare/run.sh` | creating a `self_hosted` Access application on a `*.workers.dev` hostname through the API, the account-level `/access/policies` shape with `policies: [id]`, `allowed_idps`, `auto_redirect_to_identity`, and creating the `onetimepin` provider with `config: {}` | https://developers.cloudflare.com/api/resources/zero_trust/subresources/access/ and https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/ |
+| `cloudflare/worker` | `cancellationOptions.portReadyTimeoutMS` on `startAndWaitForPorts`; whether an open SSE stream renews `sleepAfter` | https://developers.cloudflare.com/containers/container-package/ |
+| `cloudflare/teardown.sh` | `wrangler containers list` and `delete`, `wrangler containers images delete <name>:<tag>`, whether `wrangler delete --force` removes the Durable Object and the container application | https://developers.cloudflare.com/workers/wrangler/commands/ (containers section) |
+| `cloudflare/run.sh` | Neon create-project response fields (`connection_uris[0].connection_parameters`) and that the host is not the pooler host | https://api-docs.neon.tech/reference/createproject |
+| `cloudflare/COSTS.md` | Workers Paid proration, Neon free-plan limits, one-time PIN provider price | https://developers.cloudflare.com/workers/platform/pricing/ and https://neon.com/docs/introduction/plans |
 
 ## What cannot be proved without the cloud
 

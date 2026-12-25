@@ -14,7 +14,7 @@ RUN mkdir /tmp/runtime \
  && python -m venv /opt/operator \
  && /opt/operator/bin/pip install --find-links /tmp/runtime -r /srv/operator/operator-requirements.txt \
  && rm -rf /tmp/runtime
-COPY shim.py probe.py provision.py rls_sql.py lockless.py /opt/shim/
+COPY shim.py probe.py provision.py rls_sql.py /opt/shim/
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN useradd --system --uid 10001 --home-dir /nonexistent batten \
  && mkdir -p /tmp/batten-audit && chown batten /tmp/batten-audit

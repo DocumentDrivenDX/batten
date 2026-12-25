@@ -1,6 +1,0 @@
-ARG BASE
-FROM ${BASE}
-USER root
-RUN /opt/app/bin/pip install --no-deps umf-codegen==0.10.24
-USER batten
-ENV PROOF_LOCKLESS=1

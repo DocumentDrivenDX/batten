@@ -20,11 +20,7 @@ case "$command" in
   serve)
     : "${BATTEN_DATABASE_URL:?}" "${BATTEN_APP_ORIGIN:?}" "${BATTEN_HOST_MATERIAL:?}"
     export DATABRICKS_APP_PORT=8081
-    if [ "${PROOF_LOCKLESS:-}" = 1 ]; then
-      (cd /srv/app && exec /opt/app/bin/python -P /opt/shim/lockless.py app.bab deployment) &
-    else
-      (cd /srv/app && exec /opt/app/bin/python -P -m batten.hosting.databricks app.bab deployment) &
-    fi
+    (cd /srv/app && exec /opt/app/bin/python -P -m batten.hosting.databricks app.bab deployment) &
     host=$!
     (cd /opt/shim && exec /opt/app/bin/python shim.py) &
     shim=$!

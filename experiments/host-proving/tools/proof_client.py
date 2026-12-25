@@ -78,7 +78,10 @@ def rls(args: argparse.Namespace) -> None:
         status, raw = request(
             f"{args.url.rstrip('/')}/api/operations/{op}",
             h,
-            {"inputs": inputs, "key": str(uuid.uuid4()) if inputs else None},
+            {
+                "inputs": {k: {"string": v} for k, v in inputs.items()},
+                "key": uuid.uuid4().hex if inputs else None,
+            },
         )
         try:
             return status, json.loads(raw)

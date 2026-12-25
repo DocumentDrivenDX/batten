@@ -95,34 +95,20 @@ invites='{"ana@mail.example":"ana@example.org","ben@mail.example":"ben@example.o
 url="http://127.0.0.1:$port"
 is_true() { python3 -c 'import json,sys; print("true" if json.loads(sys.argv[1]).get("ok") else "false")' "${1:-{\}}" 2>/dev/null || echo false; }
 
-serve() {
-  t0="$(python3 -c 'import time; print(time.monotonic())')"
-  docker rm -f "$prefix-host" >/dev/null 2>&1 || true
-  docker run -d --name "$prefix-host" "${common[@]}" -p "127.0.0.1:$port:8080" \
-    -e BATTEN_DATABASE_URL="$(dsn batten_app_login "$app_pw")" \
-    -e BATTEN_APP_ORIGIN="https://$origin_host" -e BATTEN_HOST_MATERIAL="$host_material" \
-    -e PROOF_INVITES="$invites" "$1" serve >/dev/null
-}
-
 sql="$(docker run --rm "${common[@]}" -e BATTEN_DATABASE_URL="$(dsn batten_app_login "$app_pw")" "$image" rls-sql 2>&1 | tail -1)"
 record rls_sql "$(is_true "$sql")" "$sql" "runtime login with SET LOCAL ROLE: ana sees her row, cam and ben do not, cam cannot update it; connection is verify-full TLS"
 
-serve "$image"
-sleep 45
-state="$(docker inspect -f '{{.State.Status}}' "$prefix-host")"
-record host_start_stock "$([ "$state" = running ] && echo true || echo false)" "$(docker logs "$prefix-host" 2>&1 | grep -E 'Error|refused|No module' | tail -3 | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')" "stock image: the host with the databricks-apps lock and an installed-tables deployment"
 
-serve "$image-variant"
 ana_jwt="$(jwt ana@mail.example)"
 docker rm -f "$prefix-host" >/dev/null 2>&1 || true
 timing="$(python3 "$root/tools/timed_start.py" "$url" "cf-access-jwt-assertion=$ana_jwt" -- docker run -d --name "$prefix-host" "${common[@]}" -p "127.0.0.1:$port:8080" \
   -e BATTEN_DATABASE_URL="$(dsn batten_app_login "$app_pw")" \
   -e BATTEN_APP_ORIGIN="https://$origin_host" -e BATTEN_HOST_MATERIAL="$host_material" \
-  -e PROOF_INVITES="$invites" "$image-variant" serve || true)"
+  -e PROOF_INVITES="$invites" "$image" serve || true)"
 shim="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("shim") or "")' "${timing:-{\}}")"
 hostup="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("host") or "")' "${timing:-{\}}")"
-record first_byte_shim_seconds "$([ -n "$shim" ] && echo true || echo false)" "${shim:-null}" "docker run to first byte of /_proof/healthz (variant image, $platform, emulated on an arm64 machine)"
-record first_byte_host_seconds "$([ -n "$hostup" ] && echo true || echo false)" "${hostup:-null}" "docker run to first 200 from the host's /api/session (variant image, locks bypassed)"
+record first_byte_shim_seconds "$([ -n "$shim" ] && echo true || echo false)" "${shim:-null}" "docker run to first byte of /_proof/healthz ($platform, emulated on an arm64 machine)"
+record first_byte_host_seconds "$([ -n "$hostup" ] && echo true || echo false)" "${hostup:-null}" "docker run to first 200 from the host's /api/session"
 docker logs "$prefix-host" 2>&1 | tail -15 > "$work/hostlog.txt" || true
 
 ana=(--header "cf-access-jwt-assertion=$ana_jwt")
@@ -132,7 +118,7 @@ record whoami "$(is_true "$who")" "${who:-null}" "shim maps the JWT email to an 
 rls="$(python3 "$root/tools/proof_client.py" rls --url "$url" --origin "https://$origin_host" \
   --as-ana "cf-access-jwt-assertion=$ana_jwt" \
   --as-other "cf-access-jwt-assertion=$(jwt cam@mail.example)" || true)"
-record rls_http "$(is_true "$rls")" "${rls:-null}" "through the host's own routes, cam cannot list ana's request (variant image)"
+record rls_http "$(is_true "$rls")" "${rls:-null}" "through the host's own routes, cam cannot list ana's request"
 
 probe="$(python3 "$root/tools/proof_client.py" probe --url "$url" "${ana[@]}" || true)"
 record unshare_probe true "${probe:-null}" "unshare probe inside the container, recorded as found"
