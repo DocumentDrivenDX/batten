@@ -559,28 +559,28 @@
     },
     {
       "name": "psycopg",
-      "version": "3.3.7",
+      "version": "3.3.10",
       "targets": [
         "linux-x86_64-py3.11"
       ],
       "hashes": [
-        "sha256:d592e88a077e01ff57f22d59f16e828b92f2b2d9f439b6679d582b48d74cf306"
+        "sha256:a0c6910e905c0bf28ece8a5c6374ecacdb21c32938dc376090add4b59b433440"
       ],
       "records": [
-        "sha256:498dd7cc32843c378d1e00f2b2d4622f699748582d4968b9997a874293a4d4d4"
+        "sha256:37865675b2f07452fe1b0a322b6cd4856ee3aa38d25654b37f6905a13bef1298"
       ]
     },
     {
       "name": "psycopg-binary",
-      "version": "3.3.7",
+      "version": "3.3.10",
       "targets": [
         "linux-x86_64-py3.11"
       ],
       "hashes": [
-        "sha256:652a6029e53635ef3106c726ef3b4c01429a586372dd516fc56e75ab8a2bd934"
+        "sha256:5fdac5a2f25f9d9909a3056ef0e9c8fe42b6d56f718845cda225de2c1a9c4121"
       ],
       "records": [
-        "sha256:71f998afd26807a649e4823fbf475a0091f17fd60d092db89af4ab7ffcc54844"
+        "sha256:d882c1d3b4b8c333642cbeb1d17bd8f131548da0ee1505e35ca2c2e0ff5f01b9"
       ]
     },
     {

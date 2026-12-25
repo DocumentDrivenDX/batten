@@ -29,7 +29,7 @@ import sys
 import tempfile
 import tomllib
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -100,28 +100,23 @@ UMF_RUNTIME = Released(
 )
 
 
-PROFILES = {
-    "databricks-apps": Profile(
-        ("lakebase", "serving"),
-        (("authoring", "umf-access"),),
-        LINUX,
+APPS = Profile(
+    ("lakebase", "serving"),
+    (("authoring", "umf-access"),),
+    LINUX,
+    (
         (
-            (
-                "pip",
-                "sha256:a4facfe5ccfe447eb3d111dfda112da1fde132e712ef9837cd661177b2b9c380",
-            ),
+            "pip",
+            "sha256:a4facfe5ccfe447eb3d111dfda112da1fde132e712ef9837cd661177b2b9c380",
         ),
     ),
-    "databricks-apps-mcp": Profile(
-        ("lakebase", "mcp", "serving"),
-        (("authoring", "umf-access"),),
-        LINUX,
-        (
-            (
-                "pip",
-                "sha256:a4facfe5ccfe447eb3d111dfda112da1fde132e712ef9837cd661177b2b9c380",
-            ),
-        ),
+)
+
+PROFILES = {
+    "databricks-apps": APPS,
+    "databricks-apps-mcp": replace(
+        APPS,
+        extras=tuple(sorted((*APPS.extras, "mcp"))),
         own=MCP,
         decision="ADR-027",
     ),

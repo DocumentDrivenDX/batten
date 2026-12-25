@@ -73,7 +73,7 @@ dependency.
 
 | Profile | Lock digest |
 |---|---|
-| `databricks-apps-mcp` | `sha256:4a38e81475beafdc3167f2e62efd1212f94857ea23c03b1480659c8a61e6508b` |
+| `databricks-apps-mcp` | `sha256:2fab0d7ba275da343d45cf90d15274358105ed21030cd4338c88a8af00742350` |
 
 The `databricks-apps`, `databricks-operator` and `local` locks do not change; ADR-024 and
 ADR-025 approve them.
