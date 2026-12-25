@@ -341,7 +341,11 @@ async def test_the_log_is_durable_chained_and_detects_tampering(tmp_path: Path):
     db.execute("UPDATE events SET actor = 'someone-else' WHERE seq = 2")
     db.commit()
     db.close()
-    assert not await Ledger(SqliteEventStore(path), Policy(), Clock()).verify()
+    altered = Ledger(SqliteEventStore(path), Policy(), Clock())
+    assert not await altered.verify()
+    with pytest.raises(PermissionsError) as refused:
+        await altered.grants("review-queue", "r1")
+    assert code(refused) == "ledger_unavailable"
 
 
 async def test_concurrent_writers_never_fork_the_history(tmp_path: Path):
