@@ -118,6 +118,13 @@ operator's install file, a cleaned environment, then `python -P -m batten.hostin
   - The jobs guide documents `declare` for code that builds `DatabricksJobs` itself
     (`jobs.md:102-113`).
   - That backend is built without `run_as` settings.
+- **Who passes `jobs_task` in batten's tree.** No example application passes it.
+  - The jobs guide's embedded example passes it (`jobs.md:150`), and the guide requires it
+    (`jobs.md:163`).
+  - The job command refuses a run without it (`_job_command.py:146-147`).
+  - Eight test modules pass `lambda _name, _function: {}`.
+  - The probe application on the workspace-run branch of pull request 330 does the same.
+  - Applications outside the tree are not visible from it.
 
 ## 3. What the experiments showed
 
@@ -185,13 +192,13 @@ dependencies of its own.
   until it was given `CAN_READ` on that folder.
 
 **Retries and the machine, by setting.** These come from the measurement of 2026-12-25 on the dev
-workspace: 73 runs over 20 minutes, environment versions 2 and 3, the same task type.
+workspace: 72 runs over 20 minutes, environment versions 2 and 3, the same task type.
 
 | Retry settings | First attempt | Repeat of a failing attempt |
 |---|---|---|
 | Default (neither field) | aarch64, 19 of 19 | One repeat each, on x86_64 |
 | `max_retries: 2`, `disable_auto_optimization: true` | aarch64, 2 of 2 | Two each, on x86_64 |
-| `max_retries: 0` only | x86_64, 7 of 7 | **One repeat**, on x86_64 (2 of 2 failing runs) |
+| `max_retries: 0` only | One-time runs: x86_64, 7 of 7. **Saved jobs**, which `job-definitions` produces: the field read back absent, and the first attempt was aarch64 in 3 of 3 | **One repeat**, on x86_64 (2 of 2 failing one-time runs) |
 | `disable_auto_optimization: true` only | x86_64, 5 of 5 | No failing task tried |
 | `max_retries: 0`, `disable_auto_optimization: false` | x86_64, 5 of 5 | No failing task tried |
 | `max_retries: 0`, `disable_auto_optimization: true` | x86_64, 34 of 34 (22 on version 2, 12 on version 3) | **None**: every failing run of the experiments and the independent run had one attempt |
@@ -239,36 +246,26 @@ and the start check is exactly as strict as in the App.
 A serverless machine keeps nothing between runs, so the environment is built for each start. That
 costs about 22 s and depends on the package source (decision 3).
 
-### Decision 2. One launcher, a stdlib file written by preparation (coordinator's decision)
+### Decision 2. The launcher is a stdlib file written by preparation (coordinator's decision)
 
 **The file.** The launcher's source is a module of `novirhyza-batten-local`, in the standard
 library. `prepare_databricks_app.py` copies it, byte for byte, into the deployment folder as
 `launch.py`. It is the same file for every deployment of one batten release.
 
-**Its interface.** The interface is general, so that the same file can start an operator command:
+**Its interface.**
 
 ```text
 launch.py --install FILE --install-sha256 HEX --targets TARGET[,TARGET]
-          [--find-links DIR] --module MODULE -- ARGUMENTS...
+          --module MODULE -- ARGUMENTS...
 ```
 
-- `--install` is the absolute path of the install file. pip runs in that file's folder, so its
-  `./wheels/` lines resolve as in the App.
+- `--install` is the absolute path of the deployment's declared install file. pip runs in that
+  file's folder, so its `./wheels/` lines resolve as in the App.
 - `--targets` lists the lock's targets (decision 8).
-- `--find-links` is for a wheel that is not on the index. ADR-025 decision 2 names one: the
-  operator's `umf-migration-runtime`, a release asset.
-- The child runs `python -P -m MODULE ARGUMENTS...`.
+- The child runs `python -P -m MODULE ARGUMENTS...` (decision 5).
 
-**Uses.**
-- **A declared job** passes the deployment's declared install file and the job module
-  (decision 5).
-- **An operator command** would pass the operator's install file, the runtime wheel's folder, and
-  `batten.hosting.databricks <command>`. The child's command checks the `databricks-operator` lock
-  itself (ADR-025 decision 4).
-- **Moving onto it.** Moving the applications' hand-written step launchers onto this file is a later
-  slice (section 11). This record adds no operator command and does not touch ADR-025's list.
-- **A script, not a module.** The launcher starts modules only, so the scripts an application's step
-  launcher runs today are not covered.
+**Operator commands are outside this record.** The applications' own step launchers duplicate this
+mechanism for operator commands. A later record settles them, after the owner's answers on ADR-025.
 
 **Pin, for drift.** The host document declares the file as `launcher: {path, sha256}`, so the
 environment digest pins it, and `load` in the child refuses a `launch.py` that differs.
@@ -391,22 +388,32 @@ App's principal:]**
 directory.
 - **Stock path:** `batten.hosting.databricks job …`.
 - **Embedded application:** a batten module, `batten.hosting.databricks.entry_point`, whose first
-  argument is the application's `PACKAGE:NAME`. It:
-  1. finds the distribution `PACKAGE` with `importlib.metadata`;
-  2. finds its `console_scripts` entry `NAME`, and refuses if either is missing;
-  3. sets `sys.argv` to the entry's name and the remaining arguments;
-  4. loads the entry point and calls it.
+  argument is the application's `PACKAGE:NAME`. Before it imports anything of the application, it:
+  1. applies the `--setting` values;
+  2. loads the deployment's documents against the environment digest, with the same `load` that
+     `admit` uses;
+  3. **refuses unless `PACKAGE` is the deployment's one declared application distribution** (the
+     declared wheel that is not one of batten's own), with a plain message: "the entry point
+     PACKAGE:NAME is not the declared application distribution <name>" (coordinator's decision).
 
-  The application's `main` then calls `embedded.job_main(bindings)` as today. That is where `admit`
-  compares `PACKAGE` with the declared application wheel. The application module is imported before
-  `admit`, as with today's console script.
+  A job therefore cannot be pointed at a console script of a dependency. Then it:
+  4. finds the distribution `PACKAGE` with `importlib.metadata`;
+  5. finds its `console_scripts` entry `NAME`, and refuses if it is missing;
+  6. sets `sys.argv` to the entry's name and the remaining arguments;
+  7. loads the entry point and calls it.
+
+  The application's `main` then calls `embedded.job_main(bindings)`, which runs `admit` and the rest
+  as today.
+  - Under `-P`, `importlib.metadata` sees only the venv's `site-packages`.
+  - Whoever sets `PACKAGE:NAME` can edit the job definition anyway, so the refusal is about mistakes,
+    and keeps "the job starts the application" true. It adds no defence against that person.
 
 **This holds.**
 - `job-definitions` keeps `--entry-point PACKAGE:NAME`.
 - Applications keep their `[project.scripts]` entry and need no `__main__` guard.
 - The start line is still `python -P -m <module>`, as ADR-024's consequence says. A console script
   itself would put its folder on `sys.path` (ADR-025).
-- The new module runs no check of its own and selects no profile.
+- The new module selects no profile. Its one check is the application distribution above.
 
 **Environment.** The launcher's environment, with three changes:
 - `PYTHONPATH`, `PYTHONHOME` and `PYTHONSTARTUP` removed;
@@ -423,7 +430,7 @@ SD-037 bars Node from hosts.
   module would need a `__main__` guard.
 - **`python -I`.** It is stricter, but it differs from ADR-024's start line and has not run.
 
-### Decision 6. The printed definition, and the one writer of job definitions (design)
+### Decision 6. The printed definition, and `job-definitions` as the only writer (design)
 
 **What `job-definitions` prints** for each job and schedule:
 - a `spark_python_task` whose `python_file` is `<--deployment-path>/launch.py`;
@@ -444,22 +451,29 @@ Environment version 2 is the only supported one with Python 3.11, and its suppor
 - **`--bundle-path` and `--deployment-path`** stay the absolute workspace paths of the bundle and the
   deployment folder, passed to the child unchanged. The source folder is the folder of the declared
   install file, which by default is the deployment folder's parent (`--app-source`).
-- **`--task-template`** stays, narrowed to task fields batten does not write, such as notifications
-  or a timeout. It is refused when it sets `task_key`, `python_wheel_task`, `spark_python_task`,
-  `libraries`, `environment_key`, `max_retries` or `disable_auto_optimization`. An application's
-  template that lists its wheels in `libraries` is therefore refused with a reason, not silently
-  ignored.
+- **`--task-template`** stays as an allow-list. It may set only `timeout_seconds`,
+  `email_notifications`, `webhook_notifications`, `notification_settings` and `health`, and any other
+  key is refused with its name. An application's template that lists its wheels in `libraries`, or
+  names another task type, is therefore refused with a reason, not silently ignored.
 
-**One writer.** Batten's launcher task, as `job-definitions` prints it, is the only task on the
-Databricks host.
-- On the Databricks host, the jobs binding builds its `DatabricksJobs` with that factory and with
-  `run_as`.
-- `DatabricksBindings.jobs_task` becomes optional and is refused when set, after one release that
-  warns.
-- A `declare` through the host's backend then writes the launcher task.
-- Code that builds `DatabricksJobs` itself with another task factory is outside the host. It resets
-  the job to what it writes, as editing the job definition does (section 9). The guide says to use
-  batten's factory.
+**`job-definitions` is the only writer** (coordinator's decision, in SD-043's form). The host never
+writes a job definition.
+- The host's jobs backend gets a task factory that refuses, so a `declare` through it stops with a
+  plain message: "job definitions come from job-definitions".
+- **Without SD-043:**
+  - The host builds the jobs client from `jobs_api` alone.
+  - An application that passes `DatabricksBindings.jobs_task` is refused at start, in the App and in
+    the job, at once and with no release of warnings: "jobs_task is no longer used: job definitions
+    come from job-definitions".
+  - There is no path to keep alive beside the new one, since the host never used the factory except
+    in a `declare` nobody calls.
+  - The job command's check that requires `jobs_task` (`_job_command.py:146-147`) goes with it.
+- **With SD-043**, batten builds the jobs client itself, and the name is gone.
+- **The application's change**, a step of slice 2: drop `jobs_task` from the bindings. Section 2
+  lists the passers that batten's tree shows.
+- **Code that builds `DatabricksJobs` itself** and calls `declare` with its own task is outside the
+  host. It replaces the launcher, as editing the job definition does (section 9). On the Databricks
+  host, definitions come only from `job-definitions`, and no new public factory is added.
 
 ### Decision 7. The right to run as the App's principal is a documented operator step (coordinator's decision)
 
@@ -545,7 +559,7 @@ other stops remain.
 2. Hash `--install` and compare it with `--install-sha256`.
 3. `python3.11 -m venv --without-pip <tmp>/batten-venv`.
 4. Run `python -m pip --python <venv>/bin/python install --require-hashes --only-binary :all:
-   [--find-links DIR] -r <install file>`, in the install file's folder.
+   -r <install file>`, in the install file's folder.
 5. Get the host and token (decision 4).
 6. Start the child (decision 5), wait for it, and end (decision 9).
 
@@ -565,6 +579,7 @@ approved documents. This record depends on none of it. It contradicts one senten
 | Settings the job receives | `--setting` parameters, passed through by the launcher unchanged | The same, without the authors |
 | `DATABRICKS_CLIENT_ID` | Set by the settings, so the launcher sets `DATABRICKS_AUTH_TYPE=pat` | SD-043 does not remove the name from the settings, so the same setting is needed |
 | How secrets are read | The application's `bindings()` reads the ledger key from the scope with the SDK. In the venv it uses the handed credential, as the experiment showed | Batten reads its own keys through the bound source, with the same client and credential. SD-043 refuses environment names only for batten's own keys, not for the workspace credential |
+| The jobs client and `jobs_task` | The host builds the client from `jobs_api` with a task factory that refuses. An application that passes `jobs_task` is refused at start, at once | Batten builds the jobs client itself, and its task factory refuses to create definitions, as SD-043 says. The name `jobs_task` is gone |
 | The bootstrap workspace credential | The handed token in the child's environment | **SD-043 decision 5 says "In a job it is the compute's ambient identity". Under this record it is the launcher's handed token, in the child's environment. That sentence would change** |
 | The workspace host | The child's `DATABRICKS_HOST` is the value the launcher took from the platform | SD-043 decision 12 compares the job's client host with the document. That host is the value the launcher handed over, so the comparison is as strong as on today's job |
 
@@ -607,28 +622,18 @@ sentence that comes near the launcher, with the reading this record takes.
   - The documentation now says version 2 machines may be aarch64. These sentences hold only on
     x86_64 machines.
   - This record does not answer that. It is the owner's open question on Linux aarch64 targets.
-- **Decision 2:** "the operator gives pip the downloaded wheel with `--find-links`". Unchanged. The
-  launcher's `--find-links` is that.
 - **Decision 4:** "`databricks-apps`: the App …, an embedding application (`embedded`), `job` …"
   and "No setting, variable or document selects a profile; each entry point names its own."
   Unchanged.
   - The launcher selects no profile; the child's command checks its own.
   - `batten.hosting.databricks.entry_point` starts the application's entry, whose `job_main` checks
     `databricks-apps`.
-- **Decision 5:** "Operator commands run as `python -P -m batten.hosting.databricks <command>`."
-  Unchanged. Through the launcher they run exactly so.
-- **"What each profile guarantees", operator, read anew:** "how the operator's environment was
-  built. Nothing pins the operator's install file, and no platform builds it; the operator does, on
-  a machine and in a job they control."
-  - If an operator starts a command through batten's launcher, batten's file builds the environment.
-  - It does so in the operator's own job, from the file and hash the operator names.
-  - This record reads the launcher as the operator's tool, so the sentence stays true: the operator
-    builds it, in a job they control, and nothing in the deployment pins the operator's file.
-  - The owner should see this reading, because the operator use is a later slice.
-- **Consequences:** "on serverless environment version 2, the same file installed into a venv made
-  without pip" and "in a serverless job whose venv is the operator's install file". Unchanged.
-  - The launcher is that mechanism.
-  - The experiments confirm that "without pip" is needed, because `ensurepip` fails there.
+- **Decision 5, "What each profile guarantees" for the operator, and the consequences on a venv in
+  a serverless job.** Not touched. This record starts no operator command.
+  - The experiments confirm the consequence's "made without pip", because `ensurepip` fails there.
+  - Whether operator commands use a launcher like this one, and how the operator-environment
+    sentence ("no platform builds it; the operator does") then reads, is for a later record, after
+    the owner's answers on ADR-025.
 - **The list of operator commands** (decision 4) is not touched.
 
 **ADR-023 decision 4, read anew:** "A host-owned site directory would not narrow anything, since the
@@ -680,8 +685,6 @@ install at start."
   principal and stored somewhere, where today none exists.
 - **Clearing only the three platform entries from `PYTHONPATH`.** Any platform entry would be
   refused anyway.
-- **One launcher for jobs and another for operator commands.** Three copies of one mechanism exist
-  already (coordinator's decision 2).
 - **`--entry-module`.** Rejected by decision 5.
 
 ## 9. Who can change what
@@ -699,11 +702,10 @@ install at start."
 Each change is made in the pull request of the slice that builds it, with these sentences or close
 to them.
 
-**No sentence of ADR-024, ADR-025 or ADR-023 is edited.** Section 7 lists the sentences read anew:
-- ADR-024 decision 6;
-- ADR-023 decision 4;
-- ADR-025's "covers serverless environment version 2";
-- ADR-025's operator-environment sentence.
+**No sentence of ADR-024, ADR-025 or ADR-023 is edited.** Section 7 lists:
+- **the two sentences this record reads anew:** ADR-024 decision 6 and ADR-023 decision 4;
+- **ADR-025's "covers serverless environment version 2"**, which holds only on x86_64. That is a
+  fact that belongs to the open aarch64 question, not a reading of this record.
 
 **SD-043 (draft).** In decision 5, "In a job it is the compute's ambient identity" becomes "In a job
 it is the run's token, handed by batten's launcher into the job process's environment (SD-044)".
@@ -732,8 +734,9 @@ Add a consequence:
 
 - **The Databricks backend** (lines 102-113). After the `declare` example, add:
 
-  > On the Databricks host, use batten's launcher task as the task factory. A job reset with
-  > another task no longer starts in the locked environment.
+  > On the Databricks host, job definitions come only from `batten-databricks job-definitions`.
+  > The host never writes one. Code that calls `declare` with a task of its own replaces the
+  > launcher, and the job then no longer starts in the locked environment.
 
 - **Lines 133-134.** Replace "prints the job definitions (python wheel task `batten-databricks`)"
   with:
@@ -744,12 +747,16 @@ Add a consequence:
 - **Lines 157-159.** Replace the second sentence of that item with:
 
   > The launcher installs your wheel from the deployed source with the rest of the declared install
-  > file and starts your console script in that environment. The task template may not list
-  > libraries; it is refused if it does.
+  > file and starts your console script in that environment, after checking that it belongs to
+  > the declared application wheel. The task template may set only `timeout_seconds`,
+  > `email_notifications`, `webhook_notifications`, `notification_settings` and `health`.
 
   Also replace the bullet that requires `jobs_task` with:
 
-  > A release that declares jobs needs `jobs_api` in its bindings; batten supplies the task.
+  > A release that declares jobs needs `jobs_api` in its bindings. Do not pass `jobs_task`: the host
+  > refuses it, because job definitions come only from `job-definitions`.
+
+  Remove `jobs_task=...` from the example above it.
 
 - **"What the job's compute needs".** Add:
 
@@ -780,7 +787,8 @@ Add a consequence:
 
   Add:
 
-  > Each run pays about 35 seconds before the job starts. With `max_concurrent_runs` at 1, runs
+  > Each run pays about 22 seconds before the job starts, plus the platform's own start, which was
+  > not measured. With `max_concurrent_runs` at 1, runs
   > started together wait for each other, so a firing that starts several runs stretches by that
   > much per run.
 
@@ -792,19 +800,24 @@ runs.
 ## 11. Slices, order and size
 
 1. **The launcher and its pin.** About 120 lines of code and 150 of tests.
-   - `_job_launch.py` with the general interface;
+   - `_job_launch.py` with the interface of decision 2;
    - preparation writes `launch.py` and declares `launcher`;
    - `load` compares it;
    - a CI case beside `scripts/apps_profile.py`, reusing its install, with a stand-in sign-in.
-2. **The printed definition, the entry module and the one writer.** About 150 lines of code and 150
+2. **The printed definition, the entry module and the only writer.** About 130 lines of code and 150
    of tests.
    - `job-definitions` prints the script task, the version 2 environment, the retry settings and the
      launcher parameters;
-   - the task template is narrowed;
-   - `batten.hosting.databricks.entry_point`;
-   - the jobs binding builds `DatabricksJobs` with the launcher task and `run_as`;
-   - `jobs_task` becomes optional and is then refused;
-   - tests in `test_databricks_embedded_jobs.py` and `test_databricks_jobs_deployment.py`.
+   - the task template becomes an allow-list;
+   - `batten.hosting.databricks.entry_point`, with its refusal of a distribution other than the
+     declared application's;
+   - the host's jobs backend gets a refusing task factory;
+   - `jobs_task` is refused at start, and the job command's requirement of it goes;
+   - tests in `test_databricks_embedded_jobs.py` and `test_databricks_jobs_deployment.py`, and the
+     eight test modules that pass `jobs_task`;
+   - **the application's change, in the same slice:** drop `jobs_task` from the bindings, in the
+     guide's example, in the tests and in the probe application of pull request 330's branch. An
+     application outside the tree makes the same one-line change.
 3. **The workspace stage.** About 100 lines.
    - `scripts/workspace_host.py embedded-job` uses the printed definitions unchanged and grants
      `CAN_READ` on the folder;
@@ -814,12 +827,6 @@ runs.
    - Covers the stock and embedded paths, started by hand, by the App, by the schedule and by another
      job.
    - Then `SERVICES.md`.
-5. **Later: operator commands on the same launcher.**
-   - Covers the applications' hand-written step launchers, with the operator's install file and
-     `--find-links`, and their retry settings.
-   - Scripts that are not modules stay outside.
-   - Applications change their runbooks. This record decides nothing about them.
-
 Slices 1 and 2 are independent. Slice 3 needs both.
 
 ## 12. What remains unproven
@@ -831,8 +838,8 @@ Slices 1 and 2 are independent. Slice 3 needs both.
   schedule, and one started by another job's child **[pending, experiment 3]**.
 - **The unchanged install file.** Installing the declared `requirements.txt` from its own folder. The
   experiments used a copy with absolute paths.
-- **The launcher pieces.** `launch.py`, its check in `load`, `batten.hosting.databricks.entry_point`
-  and `--find-links`. The experiments used `-c` and no `--find-links`.
+- **The launcher pieces.** `launch.py`, its check in `load`, and `batten.hosting.databricks.entry_point`
+  with its application check. The experiments used `-c`.
 - **The audit record.** It was not read back after the successful run.
 - **Restricted egress.** A workspace whose serverless network policy restricts outbound access, with
   an allowance or a mirror.
@@ -862,8 +869,12 @@ Accepting this record is accepting two readings of accepted sentences:
 **Open with the owner, not asked here:**
 - **Linux aarch64 in the locks.** Until they list it, a run on such a machine stops before the host,
   and a scheduled firing is lost (decision 8). If they do, the launcher installs that target.
-- **Operator commands in a job.** Whether they use the same launcher (slice 5; ADR-025's list of
-  commands is untouched).
+- **Operator commands in a job.** The applications' own step launchers duplicate this mechanism. A
+  later record settles them after the owner's answers on ADR-025.
+
+**Not part of this acceptance:** the two ADR-025 sentences that section 7 names.
+- "Covers serverless environment version 2" waits on the aarch64 question.
+- The operator-environment sentence waits on the later record for operator commands.
 
 **Design decisions, stated with their risks above:**
 - the package source (decision 3);
@@ -871,4 +882,5 @@ Accepting this record is accepting two readings of accepted sentences:
 - the token handover in the environment (decision 4);
 - the documented operator step (decision 7);
 - `--entry-point` kept (decision 5);
-- one writer of job definitions (decision 6).
+- `job-definitions` as the only writer, and the refusal of `jobs_task` (decision 6);
+- the entry point's refusal of any distribution but the declared application's (decision 5).
