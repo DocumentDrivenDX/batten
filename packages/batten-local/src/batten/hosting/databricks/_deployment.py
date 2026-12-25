@@ -103,6 +103,7 @@ def descriptor(root: Path, kind: str) -> tuple[bytes, dict[str, Any]]:
 
 
 LOCK = "databricks-apps"
+OPERATOR = "databricks-operator"
 installed = _lock.installed
 
 
@@ -110,8 +111,8 @@ def installed_cohort() -> dict[str, str]:
     return pin(f"batten.lock/{LOCK}", _lock.read(LOCK))
 
 
-def locked() -> _lock.Installed:
-    return _lock.exact(_lock.load(LOCK))
+def locked(profile: str = LOCK) -> _lock.Installed:
+    return _lock.exact(_lock.load(profile))
 
 
 def check_cohort(cohort: object) -> None:
@@ -120,15 +121,19 @@ def check_cohort(cohort: object) -> None:
 
 
 def check_installed(
-    wheels: tuple[_declared.Wheel, ...], install: _declared.Install | None = None
+    wheels: tuple[_declared.Wheel, ...],
+    install: _declared.Install | None = None,
+    profile: str = LOCK,
 ) -> None:
-    found = [
-        *_declared.install_problems(install),
-        *_lock.differences(_lock.load(LOCK), installed(), wheels),
-    ]
+    lock = _lock.load(profile)
+    if profile == LOCK:
+        found = _declared.install_problems(install)
+    else:
+        found, wheels = [], tuple(w for w in wheels if w.name in lock["own"])
+    found += _lock.differences(lock, installed(), wheels)
     if found:
         raise ValueError(
-            f"dependency_unapproved: installed distributions differ from the {LOCK} lock: "
+            f"dependency_unapproved: installed distributions differ from the {profile} lock: "
             + ", ".join(found)
         )
 

@@ -238,7 +238,7 @@ def test_the_command_takes_the_option(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     target = deployment(DataBinding(HOSTED))
-    monkeypatch.setattr(command, "admit", lambda *_: target)
+    monkeypatch.setattr(command, "admit_operator", lambda *_: target)
     argv = ["bundle", "deployment", "--login", APP]
     with platform_database(lakebase_fake) as (name, _):
         dsn = lakebase_fake.provisioning_dsn(name)

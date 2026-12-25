@@ -29,7 +29,7 @@ async def serve_mcp(runtime: LocalRuntime, catalog: Path, subject: str) -> int:
         runtime.application.operations,
         application=runtime.application.artifact.id,
         name=runtime.application.listing.slug,
-        version="0.1.0",
+        version=runtime.application.artifact.digest[:12],
         permitted=permitted,
     )
     async with runtime.host:

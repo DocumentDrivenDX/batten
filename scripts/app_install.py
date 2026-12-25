@@ -14,6 +14,7 @@ from packaging.utils import canonicalize_name, parse_wheel_filename
 from wheel_records import published_wheels
 
 PROFILE = "databricks-apps"
+OPERATOR = "databricks-operator"
 
 
 def declare_wheels(directory: Path) -> list[dict[str, str]]:
@@ -49,3 +50,14 @@ def declare_install(source: Path, wheels: Path | None, folder: Path) -> dict[str
             "sha256": hashlib.sha256(target.read_bytes()).hexdigest(),
         },
     }
+
+
+def write_operator_install(target: Path, wheels: Path | None) -> None:
+    """Writes the operator's install file (ADR-025): Batten's own wheels from `wheels`, or
+    from PyPI at this version, and the operator's lock. It is not declared: the App never
+    installs it, and the operator's commands do not check how their environment was built."""
+    lock = _lock.load(OPERATOR)
+    if wheels is None:
+        target.write_text(install_file(lock, None, published_wheels(lock["own"])))
+    else:
+        target.write_text(install_file(lock, wheels))
