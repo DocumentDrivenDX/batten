@@ -1,0 +1,25 @@
+{
+  "name": "bhp-host",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-11-17",
+  "workers_dev": true,
+  "containers": [
+    {
+      "class_name": "HostContainer",
+      "image": "__IMAGE__",
+      "instance_type": "standard-1",
+      "max_instances": 1
+    }
+  ],
+  "durable_objects": {
+    "bindings": [{ "name": "HOST", "class_name": "HostContainer" }]
+  },
+  "exports": {
+    "HostContainer": { "type": "durable-object", "storage": "sqlite" }
+  },
+  "vars": {
+    "ENABLE_INTERNET": "true",
+    "SLEEP_AFTER": "5m",
+    "BATTEN_APP_ORIGIN": ""
+  }
+}

@@ -340,6 +340,7 @@ def sources(root: Path) -> list[Path]:
         root / p
         for p in result.stdout.splitlines()
         if Path(p).suffix in {".py", ".js", ".mjs", ".ts"}
+        and not p.startswith("experiments/")
     })
 
 
