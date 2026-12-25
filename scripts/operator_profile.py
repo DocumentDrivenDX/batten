@@ -180,7 +180,7 @@ def main() -> None:
         refuse(
             "of the App on the operator environment",
             check(python, built, "databricks-apps"),
-            "umf-codegen 0.10.24 (locked absent)"
+            "umf-migration-runtime 0.10.24 (locked absent)"
             if sys.platform == "linux"
             else "darwin-arm64-py3.11 is not a locked target",
         )

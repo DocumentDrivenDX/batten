@@ -61,7 +61,7 @@ def test_the_preparation_declares_the_wheels_and_only_the_host_start_checks_them
     archive, directory, _ = build(tmp_path, None, identities(service=False))
     exact = _deployment.locked()
     building = _lock.Installed(
-        exact.target, {**exact.distributions, "umf-codegen": "0.10.24"}
+        exact.target, {**exact.distributions, "stray-package": "1.0"}
     )
     monkeypatch.setattr(_deployment, "installed", lambda: building)
     approval = prepare(
@@ -84,7 +84,7 @@ def test_the_preparation_declares_the_wheels_and_only_the_host_start_checks_them
     assert deployment.install is not None
     assert deployment.install.path.resolve() == install.resolve()
     assert deployment.install.sha256 == hashlib.sha256(install.read_bytes()).hexdigest()
-    with pytest.raises(ValueError, match="dependency_unapproved: .*umf-codegen"):
+    with pytest.raises(ValueError, match="dependency_unapproved: .*stray-package"):
         _deployment.check_installed(deployment.wheels, deployment.install)
     running = _lock.Installed(
         exact.target,

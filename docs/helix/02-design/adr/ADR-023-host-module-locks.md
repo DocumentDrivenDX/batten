@@ -119,7 +119,7 @@ packages, hashes and anything else installed were unchecked, and an App's
    `truss` extra installed is refused at start, because Truss is not in its lock. The `truss`
    extra stays for development; graph data (`batten.data.graph/1`) and the Truss ontology
    backend do not run on a host until a provider without Bun exists. Truss 0.3.0 admits
-   only psycopg 3.3.10 with libpq 180007, so both locks carry `psycopg` and `psycopg-binary`
+   only psycopg 3.3.10 with libpq 180007, so every host lock carries `psycopg` and `psycopg-binary`
    3.3.10 (digests in ADR-024 and ADR-025, 2026-12-24).
 
 ## Approved locks
@@ -134,12 +134,27 @@ name.
 
 ## Consequences
 
-- Every App installs the same set, including `databricks-sdk` and `umf-access`, whether
-  or not it binds Lakebase or tables. An App that also installs `batten-tether`, Truss,
+- Every App installs the same set, including `databricks-sdk`, `umf-access`,
+  `umf-codegen` and `umf-weft`, whether or not it binds Lakebase or tables. Serving
+  tables imports all four UMF distributions: the table head check imports
+  `umf_codegen` at start (without it the host dies with `ModuleNotFoundError`), and
+  every table call needs `weft`, the logical compiler (without it each call returns
+  `provider_unconfirmed`). A package added by hand is refused by the lock, so the
+  roots of `databricks-apps` pick `umf-codegen` and `umf-weft` from the `authoring` extra
+  with `umf-access`; a test checks that the lock carries each of them.
+- The start head check runs a child process. `umf_access.lifecycle.head` calls
+  `umf_codegen.verify_table_deployment`, which runs umf-core's bundled `umf/_bin/umf`
+  executable through `subprocess.Popen` (`umf_codegen._native._run_cli`, twice:
+  `codegen --capabilities`, then `codegen verify-deployment`). Every App that serves
+  tables therefore starts a native child process, a known deviation from SD-037 rule 1
+  (one Python process; the executable is not an interpreter). It stays until UMF has an
+  in-process head check, and SD-037 section 7 lists it as open.
+- An App that also installs `batten-tether`, Truss,
   gRPC export or the presence extra is refused until a profile's lock includes it.
 - The whole-set check sees everything on the interpreter's path. On the dev workspace an
-  App deployed with the generated `requirements.txt` passed it (45 distributions: the
-  40 locked, Batten's three, `pip` and `setuptools`), and the same App with one more
+  App deployed with the generated `requirements.txt` passed it on the lock before
+  `umf-codegen` and `umf-weft` were added (45 distributions: the 40 locked, Batten's three,
+  `pip` and `setuptools`; the lock now holds 42 besides tooling), and the same App with one more
   package in `requirements.txt` was refused with `dependency_unapproved: ... six 1.17.0
   (locked absent)`. An image that changes its seeded installer needs a lock change.
 - Batten's local package depends on `pgserver-pg18`, so the `databricks-apps` lock carries

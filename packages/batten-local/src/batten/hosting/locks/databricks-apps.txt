@@ -121,8 +121,12 @@ typing-inspection==0.4.4 \
     --hash=sha256:65b8397ba37ccbce054456aaccddfc91e6e3083c92824df348d96ca832f3f147
 umf-access==0.10.24 \
     --hash=sha256:8c7c8c58c43bafa2e6485b7149349d7c6bbe908abd1cbadf2d1ef79cb5e15610
+umf-codegen==0.10.24 \
+    --hash=sha256:801f6d140f112bb43c72fcd27ad023945e138e6f3b070d928998838a9c2566ab
 umf-core==0.10.24 \
     --hash=sha256:697e5f7641af58dee17edb75d2981fed3bc4ba3fcc85832cc7d324c8281ba47d
+umf-weft==0.4.59 \
+    --hash=sha256:c0b5acdbcc57e8c007e73382cf8a391ae89fa6a46ac9278785759d538de21a04
 urllib3==2.8.0 \
     --hash=sha256:0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3
 uvicorn==0.54.0 \

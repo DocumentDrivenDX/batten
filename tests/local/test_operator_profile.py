@@ -11,7 +11,7 @@ from batten.hosting.databricks import _declared, _deployment, _lock
 from batten.hosting.databricks._data_commands import data_commands
 
 APPS, OPERATOR = _deployment.LOCK, _deployment.OPERATOR
-AUTHORING = {"umf-codegen", "umf-weft", "umf-migration-runtime"}
+OPERATOR_ONLY = {"umf-migration-runtime"}
 APP = _declared.Wheel("example-app", "1.0", "a" * 64)
 
 
@@ -27,12 +27,12 @@ def declared() -> tuple[_declared.Wheel, ...]:
     return (APP,)
 
 
-def test_the_operator_lock_is_the_apps_lock_and_the_table_packages() -> None:
+def test_the_operator_lock_is_the_apps_lock_and_the_migration_runtime() -> None:
     apps = {e["name"]: e["version"] for e in _lock.load(APPS)["distributions"]}
     operator = _lock.load(OPERATOR)
     found = {e["name"]: e["version"] for e in operator["distributions"]}
     assert {k: v for k, v in found.items() if k in apps} == apps
-    assert set(found) - set(apps) == AUTHORING
+    assert set(found) - set(apps) == OPERATOR_ONLY
     assert set(operator["targets"]) == {"linux-x86_64-py3.11", "darwin-arm64-py3.11"}
     assert all(
         e["targets"] == list(operator["targets"]) for e in operator["distributions"]
@@ -43,9 +43,9 @@ def test_the_operator_lock_is_the_apps_lock_and_the_table_packages() -> None:
     assert runtime["hashes"] == [f"sha256:{host_locks.UMF_RUNTIME.sha256}"]
 
 
-def test_the_apps_lock_holds_none_of_the_table_packages() -> None:
+def test_the_apps_lock_does_not_hold_the_migration_runtime() -> None:
     names = {e["name"] for e in _lock.load(APPS)["distributions"]}
-    assert not names & AUTHORING
+    assert not names & OPERATOR_ONLY
 
 
 def test_an_operator_environment_passes_without_the_application_and_install_file(
@@ -81,7 +81,9 @@ def test_the_app_refuses_an_operator_environment(
     install.write_text("fabricated\n")
     pinned = _declared.Install(install, hashlib.sha256(b"fabricated\n").hexdigest())
     monkeypatch.setattr(_deployment, "installed", lambda: exact(OPERATOR))
-    with pytest.raises(ValueError, match=r"databricks-apps lock: .*umf-codegen"):
+    with pytest.raises(
+        ValueError, match=r"databricks-apps lock: .*umf-migration-runtime"
+    ):
         _deployment.check_installed((), pinned)
 
 
@@ -90,7 +92,7 @@ def test_the_operator_refuses_an_apps_environment(
 ) -> None:
     monkeypatch.setattr(_deployment, "installed", lambda: exact(APPS))
     with pytest.raises(
-        ValueError, match=r"databricks-operator lock: umf-codegen absent"
+        ValueError, match=r"databricks-operator lock: umf-migration-runtime absent"
     ):
         _deployment.check_installed(declared(), None, OPERATOR)
 
