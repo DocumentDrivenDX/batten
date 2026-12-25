@@ -78,8 +78,14 @@ Paths are in `packages/`.
   every person it admits, group guests included (`Door.admit`). Only a group person who has never
   signed in has no pin.
 - **The map of installed people.** `execution(tables, people)` receives a map from each native role to
-  its person's login, read from the installation's `people`. It is filled on a per-person installation
-  and empty on a shared one.
+  its person's login. On Databricks it is the installation's `people` (`HostedTables.subjects`), which
+  includes people added later with `person-add` (SD-031); each of those also has a row in
+  `people_added` with their workspace user number. On the local host it is
+  `application.native_people`, which `open` checks against the installation; the `LocalRuntime`
+  constructor builds the execution with it, before `open` reads the data directory, where `minted`
+  runs today. It is filled on a per-person installation and empty on a shared one. The factory's type is
+  public: `LocalApplication.execution` and `DatabricksBindings.execution` are
+  `Callable[[TablePort, Mapping[str, str]], Execution]`.
 
 ## 3. The proposal
 
@@ -118,9 +124,15 @@ It is one rule, but per-person installations need three changes for it to hold:
   - So the same map changes: each role maps to the installed person as a pair, their permanent id and
     their login. There is no second map. The id matches grants; the login is what an administrator
     types and what is shown.
-  - The local host mints the ids before it builds the execution. The Databricks host takes each
-    installed person's id from the roster entry with the same login. An installed person with no
-    roster id refuses the start, as an unsigned person would on a shared installation.
+  - The Databricks host takes each installed person's id from the roster entry with the same login, or
+    else from their `people_added` row's user number; both give `workspace-user:<n>`. Only an installed
+    person with neither refuses the start. With UMF tables a group admits only added people and the
+    registry is fixed at start, so the map is complete.
+  - The local host needs the ids before it builds the execution, so either the execution is built at
+    `open` instead of in the constructor, or the ids are minted in the constructor.
+  - **This changes a public signature.** The factory's second argument becomes a map from role to a
+    new public type holding the id and the login. Every application's factory changes, shared ones
+    too, although their map is empty.
   - On a shared installation the map is empty today and stays empty: nobody has a role of their own.
 
 Group rows do not change. A group is named by the id the host's identity provider reports.
@@ -219,16 +231,23 @@ matches nobody, so it stops excluding that human (CONTRACT-035 rule 2). That is 
 alternative of section 3, because invited people's grants are id-keyed already. Allow rows left behind
 only lose access.
 
-The grant record is batten's contract (CONTRACT-035 fixes its columns), and `person-link` runs in the
-operator profile, which can read and write it. Owner columns are the application's. Proposed, with
-alternatives:
+The grant record is batten's contract (CONTRACT-035 fixes its columns). Owner columns are the
+application's. That `person-link`, run in the operator profile, may read and write the grant record of a
+shared installation with SD-040's signers is proposed here and is to be confirmed with SD-039's link
+slice; no accepted record says so. Proposed, with alternatives:
 
-- **(i) Batten re-keys the grant record's person rows in the link's transaction** (proposed). Every
-  `person` row naming the newer id, denies included, is rewritten to the earlier id before the link
-  commits; `identity:linked` records how many. The exclusion survives with no application code. The
-  operator has said the two are one human, so the allows follow them too; a row the earlier id already
-  has is not duplicated. About half a day.
-- **(ii) Each application moves them in `linked`.** Weaker: it rests on every application declaring
+- **(i) Batten re-keys the grant record's deny rows in the link's transaction** (proposed). Every
+  `person` deny row naming the newer id is rewritten to the earlier id before the link commits, and the
+  audit row of the link (`identity:linked`, itself proposed in SD-039 and not accepted) records how
+  many. The exclusion survives with no application code. Allow rows are left where they are: under the
+  newer id they match nobody, which fails closed; `joined` writes an invitation's allows again for the
+  earlier id; and what an application does about its other allows is its own policy, which is open with
+  one application's owner. About half a day.
+- **(i') Batten re-keys the allow rows too.** The person keeps every grant with no application code,
+  but batten then decides for every application that its grants follow a linked person, which is the
+  carry-or-refuse question one application's owner has not answered. A separate owner choice
+  (section 10).
+- **(ii) Each application moves its deny rows in `linked`.** Weaker: it rests on every application declaring
   `linked`, and an application may not; one that forgets lifts an exclusion. It is also one copy of the
   same rewrite per application.
 - **(iii) `person-link` refuses while a deny row names the newer id**, naming the count. Safe, and
@@ -244,7 +263,7 @@ link are independent.
 - An application whose grants all come from `joined` needs nothing more for grants: `person-link` runs
   `joined` again, which writes the invitation's allow rows again for the earlier id.
 - An application that keeps rows or grants of its own under the newer id must move them if it wants
-  them to follow the person, deny rows first. With proposal (i) its rows in the grant record are
+  them to follow the person, deny rows first. With proposal (i) its deny rows in the grant record are
   already moved.
 - An application whose policy is never to link a person who owns rows needs the link to stop before it
   happens. Today that is the operator's check before running `person-link`. `linked`, if accepted,
@@ -286,11 +305,12 @@ who have never signed in are unmapped.
 - **A check where rows are written, for later.** A row an application writes after the switch must not
   turn into an outage at the next restart. Proposed: preparation and start require the grant record to
   declare a check on `subject` for `person` rows, matching the id forms, so a bad write is refused at
-  the write. If UMF's checks cannot state that pattern, the decision instead treats such a row as it
-  treats an undeclared kind: the calls it might apply to are refused `entitlement_unavailable`, and
-  the host keeps running.
-- **If a lasting installation exists when the switch lands.** The first one planned is a per-person
-  installation whose administrators write exclusions, keyed by login today. Either the switch lands
+  the write. That is one change to every application's model. Recommended if UMF's checks can state
+  the pattern. If they cannot, the decision instead treats such a row as it treats an undeclared kind:
+  every call on a resource the row might apply to is refused `entitlement_unavailable`, and the host
+  keeps running. That fails closed, but one bad row then denies its resource to everyone.
+- **If a lasting installation exists when the switch lands.** One planned lasting installation is a
+  per-person installation whose administrators write exclusions, keyed by login today. Either the switch lands
   before it writes any person row, or its rows are rewritten once:
   - by its operator, in the operator profile, before starting the release that switches;
   - with a small command that rewrites each `person` row from login to id, through the map of
@@ -320,8 +340,8 @@ who have never signed in are unmapped.
     application lets invite, and the outside host serves only the outside subset.
   - Both are true under login keying too, because the invited half is id-keyed already.
 - **A deny is only as good as its move at a link.** A deny row left under the newer id stops applying.
-  Section 5 proposes that batten re-keys the grant record in the link's transaction, so this does not
-  depend on any application.
+  Section 5 proposes that batten re-keys the grant record's deny rows in the link's transaction, so
+  this does not depend on any application.
 - **No advance exclusion for a group-only person** who has never signed in, until a Databricks directory
   provider exists (section 4). Login keying can exclude them by email in advance.
 - **The id is not a secret.** A writer who knows a number can grant it, exactly as with a login.
@@ -331,9 +351,9 @@ who have never signed in are unmapped.
 
 | Slice | Content | Days |
 | --- | --- | --- |
-| 1 | The decision. The source's `person` becomes `PersonIdentity.permanent_id` on every host, with `entitled_as` and `LocalPeople.person` removed. Ids are named on per-person installations; the local host mints `local:` ids for every fixture person on either profile. The app runner's `LocalIdentities` gains `permanent_id` and id storage in its data directory, so its `call.person_id` is filled at all. The map of installed people carries the pair id and login. The start guard and the check at write of section 7. Test fixtures re-keyed, per-person and shared on both hosts. | 2.5 to 3 |
+| 1 | The decision. The source's `person` becomes `PersonIdentity.permanent_id` on every host, with `entitled_as` and `LocalPeople.person` removed. Ids are named on per-person installations; the local host mints `local:` ids for every fixture person on either profile. The app runner's `LocalIdentities` gains `permanent_id` and id storage in its data directory, so its `call.person_id` is filled at all. The map of installed people carries the pair id and login, from the roster or `people_added` on Databricks; the public factory signature changes to that pair, a new public type in `public-api.json`; and the local host builds the execution at `open`, or mints the ids in its constructor, so the ids exist first. The start guard and the check at write of section 7. Test fixtures re-keyed, per-person and shared on both hosts. | 2.5 to 3 |
 | 2 | Lookup: `person_id` on CONTRACT-036's `UserIdentity` (local provider) and on the `people` capability's `Person`, which also reads `identity_pins`. | 0.5 to 1 |
-| 3 | The grant record re-keyed in `person-link`'s transaction (section 5), with SD-039's slice that builds the link | 0.5 |
+| 3 | The grant record's deny rows re-keyed in `person-link`'s transaction (section 5), with SD-039's slice that builds the link | 0.5 |
 | 4 | The re-key command (section 7), only if a lasting installation exists when slice 1 lands | 0.5 |
 | 5 | Records, reference, guide and changelog (below) | 0.5 |
 
@@ -346,12 +366,14 @@ The Databricks directory provider is not in it.
 - A person with no id is refused `entitlement_unavailable`.
 - `call.person_id` is set on a per-person installation and nothing is signed there.
 - The start guard refuses a login-keyed row and names the count.
-- The map of installed people gives each role its id and login, on both hosts; an installed person with
-  no roster id refuses the start.
+- The map of installed people gives each role its id and login, on both hosts. On Databricks, a person
+  added with `person-add` gets their id from `people_added` and the start goes on; only a person with
+  neither a roster entry nor a `people_added` row refuses the start.
+- On the local host the execution receives the ids, so they exist before it is built.
 - The re-key command rewrites every person row of a per-person installation and refuses a login that is
   not installed.
-- `person-link` rewrites the newer id's person rows, denies included, in its transaction, and a later
-  call by that human is still excluded.
+- `person-link` rewrites the newer id's deny rows in its transaction, and a later call by that human is
+  still excluded; the newer id's allow rows are left where they are.
 - A login written into a person row after the switch is refused at the write, or refuses only the calls
   it might apply to; the host still starts.
 - The people lookup names a group person who has signed in, from `identity_pins`.
@@ -370,8 +392,10 @@ The Databricks directory provider is not in it.
 - **CONTRACT-036 rule 5.**
 - **SD-034 5.4:** the bullet "Entitlements are decided under the permanent id" loses its exception.
 - **SD-035 3.10:** `None` on per-person.
-- **SD-039 3.10:** `person-link` re-keys the grant record.
-- **CONTRACT-001:** what `execution(tables, people)` receives, and what `person_id` means (section 3),
+- **SD-039 3.10:** `person-link` re-keys the grant record's deny rows, and its write access to the grant
+  record and `identity:linked` are confirmed.
+- **CONTRACT-001:** what `execution(tables, people)` receives, its new public type in
+  `scripts/public-api.json`, and what `person_id` means (section 3),
   with #319's notes on `PersonIdentity` and `OperationCall` in `scripts/api_notes.json`, the regenerated
   API reference and #319's changelog line.
 - **The hosting guide and the approval desk README.**
@@ -394,8 +418,8 @@ before the owner sees it.
     at about half a day with the grant subject behind one function. The switch must land before its
     first lasting installation with real staff grants. The start guard would refuse its present local
     data directories and its development App, which are throwaway.
-- **The second**, as its reviewer read it, runs only per-person installations, on the local host and
-  the Databricks App. Its person rows are deny rows only, keyed by the login an administrator types;
+- **The second**, as its reviewer read it, runs only per-person installations, on the local host, the
+  Databricks App and the embedded host. Its person rows are deny rows only, keyed by the login an administrator types;
   its allows are group rows. It has no invitations, no `joined` and so no link. It also decides access
   in its own code, by matching grant subjects to roles through the map of installed people, and writes
   the access rows its row rules read. It needs the map of section 3; without it, its exclusions would
@@ -416,11 +440,14 @@ with, as today for staff and development people?**
 - **(c) The permanent id, everywhere.** Recommended.
   - Gains: one value per person in grants, owner fields, realtime and audit. A changed email keeps both
     grants and exclusions.
-  - Costs: about 3.5 to 5 days, and a change to every application that writes person grants.
-    `call.person_id` stops being empty on installations with a database role per person, so code that
-    stores it as a record's owner there must change. Until a directory lookup exists on Databricks, a
-    person admitted only through a workspace group cannot be given a personal grant or exclusion before
-    their first sign-in.
+  - Costs:
+    - about 3.5 to 5 days in batten;
+    - a change to every application that writes person grants;
+    - a change to every application's execution factory, whose map of people now gives an id and a
+      login for each role;
+    - one check to declare in every application's grant record, if UMF can state it;
+    - until a directory lookup exists on Databricks, a person admitted only through a workspace group
+      cannot be given a personal grant or exclusion before their first sign-in.
 - **(a) The sign-in name for staff and development people, as today.**
   - Gains: no work now.
   - Costs: grants and records keep naming the same person two ways. An email change drops that
@@ -428,8 +455,24 @@ with, as today for staff and development people?**
     batten gives it no way to turn a sign-in name into one.
 - **(b) Both, for a while.** Not recommended: two rules with no end date.
 
-Choosing (c) also accepts the proposals inside it, each with its alternatives in its section: the map of
-installed people carrying ids (3), the `people` lookup reading the pins (4), batten re-keying the grant
-record at a link (5), and the guard, the check at write and the re-key command (7). The form of the
-workspace id (6) is a separate owner question, and it must be answered before any lasting installation
-writes grants.
+**Two separate choices that come with (c):**
+
+1. **It changes what pull request #319 promises.** In #319, which the owner is asked to accept and which
+   application planners already build on, `call.person_id` is the id the host signs and is empty on an
+   installation with a database role per person. Under (c) it is set there too, as the id grants name,
+   while records' owners there stay database roles. An application that stores it as a record's owner
+   on such an installation must change, or its rows go unread without an error. Recommended: accept,
+   and tell every application's planners before it lands.
+2. **At a link, does batten move only a person's exclusions, or their grants too?** Only exclusions
+   (recommended): a left-behind exclusion would silently stop applying, while a left-behind grant only
+   stops working. Grants too: the person keeps everything with no application code, but batten then
+   decides for every application that grants follow a linked person.
+
+**What else choosing (c) decides,** each set out with its alternatives in its section:
+- the map of installed people carries each person's id (3);
+- the people lookup reads the login pins for a person who has signed in (4);
+- start refuses login-keyed grants, a check refuses them at write, and a one-time command re-keys a
+  lasting installation if one exists (7).
+
+The form of the workspace id (6) is a separate owner question. It must be answered before any lasting
+installation writes grants.
