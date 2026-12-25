@@ -18,8 +18,8 @@ ddx:
 
 # SD-041: The Databricks host answers OPTIONS itself, with no data
 
-**Status**: Proposed. Slices 1 and 2 are built in the pull request that adds this record.
-It needs the owner's acceptance. It changes no host lock file and no digest table.
+**Status**: Accepted, by the owner, 2026-12-25. Slices 1 and 2 are built in the pull request that
+adds this record. It changes no host lock file and no digest table.
 
 ## 1. The question
 
