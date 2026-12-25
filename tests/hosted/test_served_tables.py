@@ -12,7 +12,6 @@ from uuid import NAMESPACE_URL, uuid5
 import httpx2 as httpx
 import psycopg
 import pytest
-from asgi_lifespan import lifespan_of
 from batten.contracts import OperationCall, OperationOutcome
 from batten.hosting.databricks import _deployment
 from batten.hosting.databricks.__main__ import create_app
@@ -28,6 +27,7 @@ from batten.umf_postgres.hosted import HostedConnection
 from batten.umf_postgres.local.tables import install_tables
 from hosted_fixtures import lakebase_fake
 from lakebase_fake import APP, ENDPOINT, LakebaseFake, free_port
+from lifespan_driver import lifespan_of
 from pgsupport import q
 from refusals import said_nothing_native
 from starlette.applications import Starlette

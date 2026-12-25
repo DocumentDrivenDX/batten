@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
 
-from batten.asgi import CorsPolicy, IngressDenials, OptionsAnswer
+from batten.asgi import IngressDenials, OptionsAnswer
 from batten.contracts import Actor, Observations, correlated
 from starlette.applications import Starlette
 from starlette.datastructures import MutableHeaders
@@ -153,12 +153,12 @@ class RequestGate:
 
 
 def answer_options(
-    app: Starlette, log: Callable[[], Observations | None], cors: CorsPolicy | None
+    app: Starlette, log: Callable[[], Observations | None]
 ) -> Callable[[], Awaitable[None]]:
     built: list[OptionsAnswer] = []
 
     def outermost(app: ASGIApp) -> ASGIApp:
-        built.append(OptionsAnswer(app, log=log, policy=cors))
+        built.append(OptionsAnswer(app, log=log))
         return built[-1]
 
     app.add_middleware(outermost)

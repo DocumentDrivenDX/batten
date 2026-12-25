@@ -42,10 +42,11 @@ What is asked:
 
 1. An anonymous `OPTIONS` to any route of a deployed App answers `204` with an empty body, and
    no handler of the application or of `batten.api` runs.
-2. The operator may declare a CORS policy. Without one, there is none. With one, the
-   preflight is answered by policy and still never reaches the application.
-3. The answers are counted in the audit without a row per request.
-4. An application cannot start without the layer that gives (1).
+2. The answers are counted in the audit without a row per request.
+3. An application cannot start without the layer that gives (1).
+
+There is no cross-origin policy. The request allowed one, declared by the operator, but nothing
+calls a host from a page on another origin, so none is built (3.3).
 
 ## 2. What exists today
 
@@ -81,7 +82,7 @@ sends `204`, `cache-control: no-store` and an empty body, and calls nothing. Eve
 and every other scope type (lifespan, WebSocket) passes through unchanged. It does not look at
 the path or at who the caller is, so a signed-in person's `OPTIONS` gets the same answer. No
 Batten route and no known application route needs `OPTIONS`, because the host's own gate
-refuses every cross-origin write (3.3).
+refuses every cross-origin write.
 
 ### 3.2 Where it sits, and why it cannot be skipped
 
@@ -102,42 +103,26 @@ The answer must be the outermost layer, so that nothing of the application runs 
   and is the same case as an application that does not call `open()`. The host's guarantee is
   that no accidental order, no `add_middleware` after `gate` and no forgotten wrapper, lets an
   application start without the layer in front. The smallest change that does this is the
-  lifespan check, and it is what this slice adds.
+  lifespan check, and it is what this slice adds. An application that adds middleware after
+  the gate does start: its middleware sits inside `front`, so it never sees an `OPTIONS`.
 - **Standalone and prepared hosts.** Batten builds these applications itself, so the layer is
   added as the last middleware, after `RequestGate`, with `add_middleware`. No application code
   sits in front of it.
 - **Liveness.** `/healthz` stays inside the gate layer. The Databricks proxy answers it before
   the App in any case (hosting guide, "Health").
 
-### 3.3 A declared CORS policy
+### 3.3 No cross-origin policy
 
-The operator declares the policy in the App's environment, as for the other `BATTEN_*`
-settings. The application's code cannot declare it through `from_environment`; the
-constructor takes the same value for tests.
+Every `OPTIONS` gets the empty `204`, with no `access-control-*` header and no exception, so a
+browser on another origin cannot make a call that needs a preflight. The gate already refuses
+every cross-origin write.
 
-- `BATTEN_CORS_ORIGINS`: a comma-separated list of exact origins, `https://name[:port]`. No
-  wildcard, no `null`, no path. A bad value stops the host at start. The default is no policy.
-- `BATTEN_CORS_CREDENTIALS`: `true` sends `access-control-allow-credentials: true`. The default
-  is `false`. It is refused without origins.
-
-With a policy, and only then:
-
-- A preflight is an `OPTIONS` with an `Origin` in the list, an
-  `Access-Control-Request-Method` of `GET` or `HEAD`, and only `content-type` and `traceparent`
-  in `Access-Control-Request-Headers`. It gets `204`, an empty body, `access-control-allow-origin`
-  with that origin, the allowed methods (`GET, HEAD`), the requested headers, a ten-minute
-  `max-age`, credentials as declared and `vary: origin`.
-- Any other `OPTIONS` (another origin, another method, another header) gets the plain `204`
-  with no CORS header, and the browser refuses the call.
-- A request that is not `OPTIONS` and has a listed `Origin` gets the same allow headers on its
-  response, from the application. Without them a browser rejects the answer, so a policy
-  that only answered the preflight would be of no use. The gate still decides whether the
-  request is served.
-- **Reads only.** The gate requires `Origin` to be the App's own for every method but `GET`
-  and `HEAD` (`RequestGate.refusal`). The policy does not change that, so it cannot
-  open a cross-origin write. It lets a listed origin read.
-
-Nothing runs the application in any of these answers.
+The last version that had a policy is commit `38c47c2d` of pull request 314. If a consumer
+appears, a policy would be added to `OptionsAnswer` on these terms: declared by the operator in
+the App's environment and by nothing else (no constructor argument), exact `https` origins only
+(no wildcard, no `null`, no `http`), reads (`GET` and `HEAD`) only, and `vary: origin` on every
+response. Whether credentials are allowed stays open until a run on a workspace shows that the
+proxy's session cookie is sent on a cross-site request at all.
 
 ### 3.4 What is counted
 
@@ -147,8 +132,9 @@ a window of 60 seconds, not one for each request: operation `ingress:options`, s
 `window_seconds`. A flood therefore writes at most one row a minute, and 100 000 requests are
 one row that says 100 000.
 
-- The row is written by the first `OPTIONS` after the window ended, and by `drain`, so a
-  stopped host writes the count it holds. An idle host writes nothing.
+- The row is written by the first `OPTIONS` after the window ended, and when the embedded host
+  closes or drains, so a stopped host writes the count it holds. `window_seconds` runs from the
+  first answer to the write, so after an idle hour it says an hour. An idle host writes nothing.
 - Before the host is open, or when the audit cannot be written, the count stays in memory and
   goes out with the next row; if the write fails, the count of that window is dropped, as an
   `IngressDenials` row is. Counting never makes a request fail.
@@ -157,17 +143,17 @@ one row that says 100 000.
 
 ### 3.5 The local host
 
-The same layer is added to the local host, **on by default**, with no policy and no way to
-declare one. Reasons: one code path, so what is tested for Databricks is what runs locally;
+The same layer is added to the local host, **on by default**. Reasons: one code path, so what is tested for Databricks is what runs locally;
 the local UI and its API are one origin and never send a preflight, so nothing legitimate
 changes; and a local application with `additional_routes` can have the same catch-all. The
 effect is that an `OPTIONS` from a foreign origin or a non-loopback client now gets `204`
-and no body, and not the guard's 403. The guard still refuses every other method.
+and no body, and not the guard's 403. The guard still refuses every other method. The registry (`create_registry`) has no log, so
+it counts and never writes a row.
 
 ## 4. Slices
 
 1. `OptionsAnswer`, the embedded host's `front` and its lifespan check, the standalone and
-   prepared hosts, the local host, the counter, the policy and the tests. **Built.**
+   prepared hosts, the local host, the counter and the tests. **Built.**
 2. The hosting guide, the example applications and the changelog. **Built.**
 3. A run on a workspace, as a throwaway App, before and after. Its result is in the pull
    request and not in this record.
@@ -183,7 +169,6 @@ and no body, and not the guard's 403. The guard still refuses every other method
 
 | Question | Decision |
 | --- | --- |
-| Is one counter row a window enough? | Yes. A row for each request would let anonymous callers fill the audit. The count is exact; only the timing is bounded. |
-| CORS policy by `OPTIONS` only, or response headers too? | Both. A preflight alone cannot make a browser accept the response. |
+| Is one counter row a window enough? | Yes. A row for each request would let anonymous callers fill the audit. The count is exact; the row comes with the next `OPTIONS` or when the host closes. |
+| A cross-origin policy? | None. No consumer; it would be a security surface that no workspace run has tested. 3.3 says how it would be added. |
 | Do the standalone and prepared hosts get it? | Yes, for one answer on every Databricks host. Their gate already refuses anonymous callers; they now answer `204`, with no row for each request. |
-| Is the policy in the deployment declaration (digest-pinned) or in the environment? | Environment. The declaration is pinned by ADR-024's digest and would force a change to the prepare script; the origin list is the operator's deployment choice, like `BATTEN_APP_ORIGIN`. |

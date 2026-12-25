@@ -16,7 +16,7 @@ from starlette.staticfiles import StaticFiles
 from ._denials import IngressDenials
 from ._identities import LocalIdentities
 from ._operations import OperationIngress
-from ._options import CorsPolicy, OptionsAnswer
+from ._options import OptionsAnswer
 from ._ports import LocalSessions
 from ._registry import AppListing, registry_app
 from ._routes import Routes
@@ -99,7 +99,6 @@ def guarded(
 
 __all__ = [
     "AppListing",
-    "CorsPolicy",
     "IngressDenials",
     "LocalIdentities",
     "LocalSessions",

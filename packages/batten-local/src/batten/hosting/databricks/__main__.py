@@ -10,7 +10,6 @@ from contextlib import asynccontextmanager
 from html import escape
 from pathlib import Path
 
-from batten.asgi import CorsPolicy
 from batten.contracts import Observations
 from batten.hosting.local.artifacts import LocalObservations
 from batten.jobs.databricks import DatabricksJobs, JsonFactories
@@ -31,7 +30,6 @@ from ._environment import (
     admit_operator,
     audit_from_environment,
     authors_from_environment,
-    cors_from_environment,
     identity_key_from_environment,
     key_from_environment,
     material_from_environment,
@@ -158,7 +156,6 @@ def create_app(
     token_seconds: float = CEILING_SECONDS,
     host_material: bytes | None = None,
     identity_key: str | None = None,
-    cors: CorsPolicy | None = None,
 ) -> Starlette:
     hostname = hostname_of(origin)
     if deployment.mode != STANDALONE:
@@ -221,7 +218,7 @@ def create_app(
         log=lambda: getattr(app.state, "log", None),
         headers=_HEADERS,
     )
-    answered = answer_options(app, lambda: getattr(app.state, "log", None), cors)
+    answered = answer_options(app, lambda: getattr(app.state, "log", None))
     return app
 
 
@@ -332,7 +329,6 @@ def main() -> None:
                 token_seconds=token_seconds_from_environment(),
                 host_material=material_from_environment(admitted),
                 identity_key=identity_key_from_environment(admitted),
-                cors=cors_from_environment(),
             )
             serve(app, int(os.environ["DATABRICKS_APP_PORT"]), app.state.drain)
     except UNREACHED as error:

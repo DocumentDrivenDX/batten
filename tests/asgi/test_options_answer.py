@@ -5,16 +5,13 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Any
 
 import pytest
-from batten.asgi import CorsPolicy, OptionsAnswer
+from batten.asgi import OptionsAnswer
 from batten.contracts import Actor, audit_facts
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse, Response
 from starlette.routing import Route
 from starlette.testclient import TestClient
-
-LISTED = "https://listed.example.test"
-OTHER = "https://other.example.test"
 
 
 class Log:
@@ -49,7 +46,7 @@ class Clock:
 
 
 class Lab:
-    def __init__(self, policy: CorsPolicy | None) -> None:
+    def __init__(self) -> None:
         self.calls: list[str] = []
         self.log: Log | None = Log()
         self.clock = Clock()
@@ -74,7 +71,6 @@ class Lab:
         self.answer = OptionsAnswer(
             app,
             log=lambda: self.log,
-            policy=policy,
             on_start=self.start,
             monotonic=self.clock,
         )
@@ -85,7 +81,7 @@ class Lab:
 
 @pytest.fixture
 def lab() -> Lab:
-    return Lab(None)
+    return Lab()
 
 
 def client(lab: Lab) -> Iterator[TestClient]:
@@ -105,90 +101,12 @@ def test_an_anonymous_options_is_answered_with_nothing_and_calls_no_handler(
     assert lab.calls == []
 
 
-def test_a_preflight_gets_no_cors_headers_without_a_declared_policy(lab: Lab) -> None:
-    with TestClient(lab.answer) as anonymous:
-        found = anonymous.options(
-            "/page",
-            headers={
-                "origin": LISTED,
-                "access-control-request-method": "GET",
-            },
-        )
-        read = anonymous.get("/page", headers={"origin": LISTED})
-    assert (found.status_code, found.content) == (204, b"")
-    assert "access-control-allow-origin" not in found.headers
-    assert "access-control-allow-origin" not in read.headers
-    assert lab.calls == ["GET /page"]
-
-
 def test_other_methods_and_scopes_pass_through(lab: Lab) -> None:
     with TestClient(lab.answer) as anonymous:
         assert anonymous.get("/page").text == "secret rows"
         assert anonymous.put("/x").status_code == 200
     assert lab.calls == ["GET /page", "PUT /x"]
     assert lab.started == 1
-
-
-def test_a_declared_policy_answers_a_listed_preflight_and_still_calls_nothing() -> None:
-    lab = Lab(CorsPolicy(frozenset({LISTED})))
-    with TestClient(lab.answer) as anonymous:
-        found = anonymous.options(
-            "/page",
-            headers={
-                "origin": LISTED,
-                "access-control-request-method": "GET",
-                "access-control-request-headers": "Content-Type, traceparent",
-            },
-        )
-    assert (found.status_code, found.content) == (204, b"")
-    assert found.headers["access-control-allow-origin"] == LISTED
-    assert found.headers["access-control-allow-methods"] == "GET, HEAD"
-    assert found.headers["access-control-allow-headers"] == "content-type, traceparent"
-    assert found.headers["access-control-max-age"] == "600"
-    assert found.headers["vary"] == "origin"
-    assert "access-control-allow-credentials" not in found.headers
-    assert lab.calls == []
-
-
-@pytest.mark.parametrize(
-    "headers",
-    [
-        {"origin": OTHER, "access-control-request-method": "GET"},
-        {"origin": LISTED, "access-control-request-method": "DELETE"},
-        {"origin": LISTED, "access-control-request-method": "POST"},
-        {
-            "origin": LISTED,
-            "access-control-request-method": "GET",
-            "access-control-request-headers": "authorization",
-        },
-        {"origin": LISTED},
-        {},
-    ],
-)
-def test_a_preflight_outside_the_policy_is_a_plain_204(headers: dict[str, str]) -> None:
-    lab = Lab(CorsPolicy(frozenset({LISTED})))
-    with TestClient(lab.answer) as anonymous:
-        found = anonymous.options("/anything", headers=headers)
-    assert (found.status_code, found.content) == (204, b"")
-    assert not {k for k in found.headers if k.startswith("access-control")}
-    assert lab.calls == []
-
-
-def test_credentials_and_response_headers_follow_the_declaration() -> None:
-    lab = Lab(CorsPolicy(frozenset({LISTED}), credentials=True))
-    with TestClient(lab.answer) as anonymous:
-        found = anonymous.options(
-            "/page",
-            headers={"origin": LISTED, "access-control-request-method": "HEAD"},
-        )
-        listed = anonymous.get("/page", headers={"origin": LISTED})
-        other = anonymous.get("/page", headers={"origin": OTHER})
-    assert found.headers["access-control-allow-credentials"] == "true"
-    assert listed.headers["access-control-allow-origin"] == LISTED
-    assert listed.headers["access-control-allow-credentials"] == "true"
-    assert listed.headers["vary"] == "origin"
-    assert "access-control-allow-origin" not in other.headers
-    assert lab.calls == ["GET /page", "GET /page"]
 
 
 def test_answers_are_counted_in_one_row_for_each_window(lab: Lab) -> None:
@@ -246,19 +164,16 @@ def test_the_count_waits_for_the_log_and_a_failed_write_does_not_fail_a_request(
         assert anonymous.options("/page").status_code == 204
 
 
-@pytest.mark.parametrize(
-    "origins",
-    ["", "*", "null", "https://a.test/path", "a.test", "https://a.test, ftp://b.test"],
-)
-def test_a_policy_names_exact_origins(origins: str) -> None:
-    with pytest.raises(ValueError, match="exact origins"):
-        CorsPolicy.declared(origins)
-
-
-def test_a_policy_is_declared_from_text() -> None:
-    declared = CorsPolicy.declared(" https://a.test , http://localhost:8080 ", "true")
-    assert declared == CorsPolicy(
-        frozenset({"https://a.test", "http://localhost:8080"}), credentials=True
-    )
-    with pytest.raises(ValueError, match="true or false"):
-        CorsPolicy.declared("https://a.test", "yes")
+def test_a_preflight_is_answered_like_any_other_options(lab: Lab) -> None:
+    with TestClient(lab.answer) as anonymous:
+        found = anonymous.options(
+            "/page",
+            headers={
+                "origin": "https://reader.example.test",
+                "access-control-request-method": "GET",
+                "access-control-request-headers": "content-type",
+            },
+        )
+    assert (found.status_code, found.content) == (204, b"")
+    assert not {k for k in found.headers if k.startswith("access-control")}
+    assert lab.calls == []

@@ -12,11 +12,9 @@ import httpx2 as httpx
 import psycopg
 import pytest
 from _stream import free_port, serving
-from batten.asgi import CorsPolicy
 from batten.hosting.databricks import __main__ as standalone
 from batten.hosting.databricks import _deployment, _serving
 from batten.hosting.databricks._deployment import load
-from batten.hosting.databricks._environment import cors_from_environment
 from batten.hosting.databricks._server import DrainingServer
 from batten.hosting.databricks.embedded import EmbeddedHost
 from batten.hosting.databricks.identity import Verified
@@ -246,43 +244,6 @@ def test_a_signed_in_options_is_answered_the_same_way(place: Place) -> None:
             found = signed_in.options(path)
             assert (found.status_code, found.content) == (204, b""), path
     assert seen == []
-
-
-def test_a_declared_cors_policy_answers_the_preflight_and_still_reaches_nothing(
-    place: Place,
-) -> None:
-    seen: list[str] = []
-    listed = "https://reader.example.test"
-    host = place.host(cors=CorsPolicy(frozenset({listed})))
-    asked = {"origin": listed, "access-control-request-method": "GET"}
-    with TestClient(catching(host, seen), base_url=ORIGIN) as nobody:
-        for path in PATHS:
-            found = nobody.options(path, headers=asked)
-            assert (found.status_code, found.content) == (204, b""), path
-            assert found.headers["access-control-allow-origin"] == listed
-        elsewhere = nobody.options(
-            "/data", headers={**asked, "origin": "https://x.test"}
-        )
-        assert "access-control-allow-origin" not in elsewhere.headers
-    assert seen == []
-
-
-def test_the_policy_is_declared_in_the_environment(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.delenv("BATTEN_CORS_ORIGINS", raising=False)
-    monkeypatch.delenv("BATTEN_CORS_CREDENTIALS", raising=False)
-    assert cors_from_environment() is None
-    monkeypatch.setenv("BATTEN_CORS_CREDENTIALS", "true")
-    with pytest.raises(ValueError, match="without BATTEN_CORS_ORIGINS"):
-        cors_from_environment()
-    monkeypatch.setenv("BATTEN_CORS_ORIGINS", "https://a.test,https://b.test")
-    assert cors_from_environment() == CorsPolicy(
-        frozenset({"https://a.test", "https://b.test"}), credentials=True
-    )
-    monkeypatch.setenv("BATTEN_CORS_ORIGINS", "*")
-    with pytest.raises(ValueError, match="exact origins"):
-        cors_from_environment()
 
 
 def test_the_host_does_not_open_unless_the_application_is_served_through_its_front(

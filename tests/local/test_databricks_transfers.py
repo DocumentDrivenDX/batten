@@ -10,7 +10,6 @@ import httpx2 as httpx
 import psycopg
 import pytest
 from _transfer_hooks import BODY, hooks
-from asgi_lifespan import lifespan_of
 from batten.asgi import Transfers
 from batten.capabilities import (
     StorageBindingConfig,
@@ -26,6 +25,7 @@ from batten.permissions import PermissionsError
 from batten.postgres import ConnectionSource, SourceSettings
 from batten.postgres.permissions import LedgerKeys, PostgresEventStore
 from batten.storage.local import create_store, initialize
+from lifespan_driver import lifespan_of
 from pgsupport import LOGIN, PgServer, q
 from starlette.types import ASGIApp
 from test_databricks_capabilities import Provider, approve

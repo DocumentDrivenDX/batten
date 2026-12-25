@@ -9,7 +9,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-from batten.asgi import CorsPolicy, OptionsAnswer
+from batten.asgi import OptionsAnswer
 from batten.capabilities import InvocationContext
 from batten.contracts import Actor, OperationCall, OperationOutcome
 from batten.postgres.audit import PostgresAudit
@@ -26,7 +26,6 @@ from ._environment import (
     admit,
     audit_from_environment,
     authors_from_environment,
-    cors_from_environment,
     identity_key_from_environment,
     key_from_environment,
     material_from_environment,
@@ -105,7 +104,6 @@ class EmbeddedHost:
         realtime_keepalive: float = 15.0,
         host_material: bytes | None = None,
         identity_key: str | None = None,
-        cors: CorsPolicy | None = None,
     ) -> None:
         if deployment.mode != EMBEDDED:
             raise ValueError("the deployment was not prepared for an embedded host")
@@ -129,7 +127,6 @@ class EmbeddedHost:
             identity_key,
         )
         self._liveness, self._keepalive = liveness, realtime_keepalive
-        self._cors = cors
         self._front: OptionsAnswer | None = None
         self._gated = self._fronted = self._draining = False
         self._started: Running | None = None
@@ -164,7 +161,6 @@ class EmbeddedHost:
             ),
             host_material=material_from_environment(admitted),
             identity_key=identity_key_from_environment(admitted),
-            cors=cors_from_environment(),
         )
 
     def gate(self, app: ASGIApp) -> ASGIApp:
@@ -184,7 +180,6 @@ class EmbeddedHost:
         self._front = OptionsAnswer(
             app,
             log=lambda: None if self._started is None else self._started.log,
-            policy=self._cors,
             on_start=lambda: setattr(self, "_fronted", True),
         )
         return self._front
@@ -202,7 +197,8 @@ class EmbeddedHost:
             raise RuntimeError("the request gate is not installed on the application")
         if not self._fronted:
             raise RuntimeError(
-                "the application is not served through the host's front layer"
+                "the application is not served through the host's front layer: "
+                "serve batten.front(app), or call batten.serve(app)"
             )
         if self._started is not None:
             raise RuntimeError("the embedded host is already open")
@@ -212,6 +208,8 @@ class EmbeddedHost:
                 yield self
             finally:
                 self._draining = True
+                if self._front is not None:
+                    await self._front.drain()
         self._started, self._router, self._draining = None, None, False
 
     def _routes(self, started: Running) -> Router:

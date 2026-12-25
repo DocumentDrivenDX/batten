@@ -285,3 +285,16 @@ def test_a_hooked_operation_is_refused_over_http_without_a_scope(
         outcome = http.post("/api/operations/echo", json={"inputs": {}}, headers=JSON)
         assert (outcome.status_code, outcome.json()["code"]) == (403, "no_scope")
         assert seen == []
+
+
+@pytest.mark.parametrize(
+    "headers", [{}, {"origin": "https://elsewhere.example.test"}, JSON]
+)
+def test_the_local_host_answers_options_itself_on_every_path(
+    http: TestClient, headers: dict[str, str]
+) -> None:
+    with http:
+        login(http)
+        for path in ("/", "/api/session", "/api/operations/echo", "/nowhere"):
+            found = http.options(path, headers=headers)
+            assert (found.status_code, found.content) == (204, b""), path

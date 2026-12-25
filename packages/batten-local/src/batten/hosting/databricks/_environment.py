@@ -3,7 +3,6 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from batten.asgi import CorsPolicy
 from batten.umf_postgres.hosted_tables import host_material
 from batten.umf_postgres.signing import decode
 
@@ -92,21 +91,3 @@ def origin_from_environment() -> str:
 
 def audit_from_environment() -> Path:
     return Path(os.environ["BATTEN_AUDIT_DIRECTORY"])
-
-
-def cors_from_environment() -> CorsPolicy | None:
-    try:
-        origins: str | None = os.environ["BATTEN_CORS_ORIGINS"]
-    except KeyError:
-        origins = None
-    try:
-        credentials: str | None = os.environ["BATTEN_CORS_CREDENTIALS"]
-    except KeyError:
-        credentials = None
-    if origins is None:
-        if credentials is not None:
-            raise ValueError(
-                "BATTEN_CORS_CREDENTIALS is set without BATTEN_CORS_ORIGINS"
-            )
-        return None
-    return CorsPolicy.declared(origins, "false" if credentials is None else credentials)
