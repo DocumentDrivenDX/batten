@@ -6,12 +6,23 @@ Apps. Apps `a` and `b` run the host (`batten.hosting.databricks.__main__`: the i
 permission ledger, store family and realtime relay on Lakebase) with the Studio worker replaced
 by a stand-in, plus probe routes (`probes/host_app`). App `c` is the permission approval app.
 
-    uv run python scripts/workspace_host.py --state S up        # create everything, print names
-    uv run python scripts/workspace_host.py --state S stage     # build the release, sync, deploy
-    uv run python scripts/workspace_host.py --state S down      # delete everything it made
+    uv run python scripts/workspace_host.py --state S up
+    uv run python scripts/workspace_host.py --state S --root R stage
+    uv run python scripts/workspace_host.py --state S job '[{"do":"provision"}]'
+    uv run python scripts/workspace_host.py --state S deploy c a b
+    uv run python scripts/workspace_host.py --state S job '[{"do":"cli","argv":["list"]}]'
+    uv run python scripts/workspace_host.py --state S job \
+        '[{"do":"cli","argv":["approve","ID","--as","user:operator@example.org"]}]'
+    uv run python scripts/workspace_host.py --state S deploy a b
+    uv run python scripts/workspace_host.py --state S call a /probe/ledger
+    uv run python scripts/workspace_host.py --state S down
 
-`up` writes the names to the state file so `down` can clean up after a failed run. Nothing it
-produces is committed."""
+`up` creates everything and writes the names to the state file, so `down` can clean up after a
+failed run. `stage` builds the wheels, the release and the source folders under `R` (outside the
+checkout, not existing yet) and syncs them. The job provisions the stores schema; Apps `a` and `b`
+then submit their permission requests and refuse to start until each is approved, through the
+job's `permissions` command or App `c`. `down` deletes everything and lists what is left. Nothing
+it produces is committed."""
 
 from __future__ import annotations
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import shutil
@@ -35,20 +36,33 @@ STORES = {
 
 
 def restamp(wheel: Path, stamp: str) -> Path:
-    """The same wheel under a new version. An App keeps its virtual environment between
-    deployments and pip does not reinstall a local wheel of the version already installed."""
+    """The same wheel under a new version, with a `RECORD` that matches it. An App keeps its
+    virtual environment between deployments and pip does not reinstall a local wheel of the
+    version already installed."""
     target = wheel.with_name(wheel.name.replace(LOCAL_VERSION, stamp))
-    with (
-        zipfile.ZipFile(wheel) as old,
-        zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as new,
-    ):
+    files: dict[str, bytes] = {}
+    with zipfile.ZipFile(wheel) as old:
         for item in old.infolist():
             data = old.read(item)
             if ".dist-info/" in item.filename:
                 data = data.replace(LOCAL_VERSION.encode(), stamp.encode())
-            new.writestr(item.filename.replace(LOCAL_VERSION, stamp), data)
+            files[item.filename.replace(LOCAL_VERSION, stamp)] = data
+    record = next(name for name in files if name.endswith(".dist-info/RECORD"))
+    lines = [
+        f"{name},sha256={digest(data)},{len(data)}"
+        for name, data in files.items()
+        if name != record
+    ]
+    files[record] = ("\n".join([*lines, f"{record},,"]) + "\n").encode()
+    with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as new:
+        for name, data in files.items():
+            new.writestr(name, data)
     wheel.unlink()
     return target
+
+
+def digest(data: bytes) -> str:
+    return base64.urlsafe_b64encode(hashlib.sha256(data).digest()).decode().rstrip("=")
 
 
 NOTE_ID = {"module": "notes", "element": "note_id"}
@@ -325,23 +339,11 @@ def app_folder(
 
 
 def job_folder(root: Path) -> None:
-    """The operator job's files. The job never starts a local server, so it imports
-    `batten-local` from source and a stub where `batten.umf_postgres.local` imports pgserver."""
-    job = root / "job"
-    job.mkdir()
+    """The operator job's entry point; its environment installs Batten's own wheels."""
+    (root / "job").mkdir()
     shutil.copy(
-        ROOT / "scripts/probes/host_app/host_job.py.template", job / "host_job.py"
-    )
-    shutil.copytree(
-        ROOT / "packages/batten-local/src",
-        job / "local",
-        ignore=shutil.ignore_patterns("__pycache__"),
-    )
-    stub = job / "stubs" / "pgserver"
-    stub.mkdir(parents=True)
-    (stub / "__init__.py").write_text("")
-    (stub / "postgres_server.py").write_text(
-        "def get_server(*a, **k):\n    raise RuntimeError('no server')\n"
+        ROOT / "scripts/probes/host_app/host_job.py.template",
+        root / "job" / "host_job.py",
     )
 
 
