@@ -29,7 +29,7 @@ import sys
 import tempfile
 import tomllib
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -50,6 +50,7 @@ OWN = {
     "novirhyza-batten-local": "packages/batten-local",
     "novirhyza-batten-tether": "packages/batten-tether",
 }
+MCP = {"novirhyza-batten-mcp": "packages/batten-mcp"}
 LINUX = {f"linux-x86_64-py{PYTHON}": "x86_64-manylinux_2_34"}
 MACOS = {f"darwin-arm64-py{PYTHON}": "aarch64-apple-darwin"}
 HOOKS = {"typing-extensions": ("typing_extensions",)}
@@ -86,6 +87,7 @@ class Profile:
     seeded: tuple[tuple[str, str], ...] = ()
     released: tuple[Released, ...] = ()
     application: bool = True
+    own: dict[str, str] = field(default_factory=dict)
 
 
 UMF_RUNTIME = Released(
@@ -108,6 +110,18 @@ PROFILES = {
                 "sha256:a4facfe5ccfe447eb3d111dfda112da1fde132e712ef9837cd661177b2b9c380",
             ),
         ),
+    ),
+    "databricks-apps-mcp": Profile(
+        ("lakebase", "mcp", "serving"),
+        (("authoring", "umf-access"),),
+        LINUX,
+        (
+            (
+                "pip",
+                "sha256:a4facfe5ccfe447eb3d111dfda112da1fde132e712ef9837cd661177b2b9c380",
+            ),
+        ),
+        own=MCP,
     ),
     "databricks-operator": Profile(
         ("authoring", "lakebase", "serving"),
@@ -142,7 +156,7 @@ def roots(profile: Profile) -> list[str]:
 def requirements_in(profile: Profile) -> str:
     own = [
         str(ROOT / path)
-        for name, path in OWN.items()
+        for name, path in {**OWN, **profile.own}.items()
         if name != "novirhyza-batten-local"
     ]
     local = str(ROOT / OWN["novirhyza-batten-local"])
@@ -311,7 +325,7 @@ def merge(
         "excludeNewer": EXCLUDE_NEWER,
         "roots": roots(profile),
         "targets": profile.targets,
-        "own": sorted(OWN),
+        "own": sorted({**OWN, **profile.own}),
         "distributions": distributions,
     }
 
@@ -324,7 +338,7 @@ def resolve(name: str, profile: Profile, decision: str = DECISION) -> dict[str, 
             for where, platform in profile.targets.items()
         }
     lock = merge(name, profile, compiled, development_wheels(), decision)
-    annotate(lock, OWN)
+    annotate(lock, {**OWN, **profile.own})
     if profile.released:
         lock["distributions"] = sorted(
             [
@@ -360,7 +374,7 @@ def install_file(
     """`wheels` are installed from files; `published` are lines for wheels on PyPI.
     A profile without an application takes only Batten's own wheels from `wheels`."""
     lines = ["--only-binary :all:", "--require-hashes"]
-    own = {name.replace("-", "_") for name in OWN}
+    own = {name.replace("-", "_") for name in lock["own"]}
     for path in sorted(wheels.glob("*.whl")) if wheels else ():
         profile = PROFILES.get(lock["profile"])
         if profile and not profile.application and path.name.split("-")[0] not in own:

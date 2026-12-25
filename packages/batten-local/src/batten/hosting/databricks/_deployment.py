@@ -103,12 +103,18 @@ def descriptor(root: Path, kind: str) -> tuple[bytes, dict[str, Any]]:
 
 
 LOCK = "databricks-apps"
+MCP_LOCK = "databricks-apps-mcp"
 OPERATOR = "databricks-operator"
+APPS = (LOCK, MCP_LOCK)
 installed = _lock.installed
 
 
-def installed_cohort() -> dict[str, str]:
-    return pin(f"batten.lock/{LOCK}", _lock.read(LOCK))
+def installed_cohort(profile: str = LOCK) -> dict[str, str]:
+    return pin(f"batten.lock/{profile}", _lock.read(profile))
+
+
+def cohort_profile(cohort: object) -> str | None:
+    return next((name for name in APPS if cohort == installed_cohort(name)), None)
 
 
 def locked(profile: str = LOCK) -> _lock.Installed:
@@ -116,7 +122,7 @@ def locked(profile: str = LOCK) -> _lock.Installed:
 
 
 def check_cohort(cohort: object) -> None:
-    if cohort != installed_cohort():
+    if cohort_profile(cohort) is None:
         raise ValueError("unsupported Databricks host profile")
 
 
@@ -126,7 +132,7 @@ def check_installed(
     profile: str = LOCK,
 ) -> None:
     lock = _lock.load(profile)
-    if profile == LOCK:
+    if profile in APPS:
         found = _declared.install_problems(install)
     else:
         found, wheels = [], tuple(w for w in wheels if w.name in lock["own"])
@@ -199,6 +205,7 @@ class Deployment:
     invitations: InvitationsPlan | None = None
     wheels: tuple[_declared.Wheel, ...] = ()
     install: _declared.Install | None = None
+    profile: str = LOCK
 
     def __post_init__(self) -> None:
         for function in sorted(self.jobs.functions if self.jobs else ()):
@@ -433,6 +440,7 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
         invited,
         _declared.declared_wheels(app.get("wheels")),
         _declared.declared_install(app.get("install"), directory),
+        cohort_profile(host["cohort"]) or LOCK,
     )
 
 
