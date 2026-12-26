@@ -204,8 +204,11 @@ It replaces whatever the caller or a transport passed, so it cannot be forged, a
 `proceed` keeps it. The signer calls the same method, so the subject signed for a call and
 `call.person_id` are the same string.
 
-- It is `None` for a batch or service actor, on an installation with a database role per person, and
-  for an identity service without the method. On a shared installation a person's call that reaches
+- It is `None` for a batch or service actor, for an identity service without the method, and, when
+  this is merged, on an installation with a database role per person, where the host signs nothing
+  and `permanent_id` returns `None`. SD-042 slice 1 sets it
+  there too; until that lands, code written for both profiles must not take `None` there to mean
+  anything but "not set". On a shared installation a person's call that reaches
   application code always has it, because the gate refuses a person who has none (`no_permanent_id`).
 - Each host returns the id from one method, but the string is made in three places, one for each kind
   of person: `workspace-user:<digits>` in `_admission.permanent` for a person on the Databricks
@@ -214,10 +217,9 @@ It replaces whatever the caller or a transport passed, so it cannot be forged, a
   compares the id by equality and never parses it.
 - It is not on `Actor`, which is made before admission, and the host's identities object is never
   handed to application code.
-- Open with the owner: whether a client person may be shown a staff person's id, which holds the
-  workspace user number. Until that is decided the id is returned as it is signed. Whichever way
-  it is decided, an opaque id for workspace people would have to be made once and stored, so it is
-  more than a change to `_admission.permanent`.
+- The workspace id keeps its form, `workspace-user:<workspace user number>`, and may be shown to an
+  outside person. The owner decided this on 2026-12-25 (SD-042 section 6): it is not an email and not
+  a credential, it is not secret, and no opaque id is made.
 
 ## 4. What UMF builds
 
