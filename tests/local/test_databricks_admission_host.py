@@ -15,6 +15,7 @@ from batten.hosting.databricks import _person_cli, _serving
 from batten.hosting.databricks._deployment import Deployment
 from batten.hosting.databricks.identity import DatabricksIdentities, Verified
 from batten.umf_postgres.hosted import HostedConnection
+from installation_double import marked
 from pgsupport import LOGIN, PROVISIONER, PgServer, q
 from starlette.testclient import TestClient
 from test_databricks_admission import (
@@ -172,6 +173,7 @@ def test_a_login_that_passed_to_somebody_else_stays_shut_until_the_operator_open
 ) -> None:
     admin = HostedConnection(host.server.conninfo(PROVISIONER, host.database))
     monkeypatch.setattr(_person_cli, "provisioning_connection", lambda _data: admin)
+    marked(monkeypatch)
 
     def release(*more: str) -> tuple[int, dict[str, Any]]:
         code = _person_cli.person_release_command(
