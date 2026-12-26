@@ -7,6 +7,7 @@ from pathlib import Path
 from types import TracebackType
 
 from ._server import Server
+from ._shim import write_shim
 from ._state import DEFAULT_LIFETIME, Call, Me, State
 
 PREFIXES = ("DATABRICKS_", "REQUESTS_CA_BUNDLE", "SSL_CERT_FILE", "SSL_CERT_DIR")
@@ -91,7 +92,9 @@ class FakeWorkspace:
         self, principal: str | None = None, *, shim: Path | None = None
     ) -> dict[str, str]:
         """The variables that point a process at this workspace, signed in as `principal`
-        (the first one given when omitted), with `shim` first on `PATH` when given."""
+        (the first one given when omitted). Given a directory as `shim`, it writes a
+        `databricks` command there that answers `auth token --profile P --output json` from
+        this workspace, and puts the directory first on `PATH`."""
         chosen = principal or self._default
         found = {
             "DATABRICKS_HOST": self.url,
@@ -106,6 +109,7 @@ class FakeWorkspace:
                 "DATABRICKS_CLIENT_SECRET": self._principals[chosen],
             }
         if shim is not None:
+            write_shim(shim)
             found["PATH"] = f"{shim}{os.pathsep}{os.environ.get('PATH', '')}"
         return found
 

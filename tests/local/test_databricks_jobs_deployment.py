@@ -5,13 +5,13 @@ from collections.abc import AsyncGenerator, Generator
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from unittest.mock import patch
-from zipfile import ZipFile
 
 import pytest
+from _release import POLICY, release_archive
 from batten.contracts import Actor, OperationCall, OperationOutcome
 from batten.hosting.databricks import _deployment, _preparation
 from batten.hosting.databricks.__main__ import definitions_command, job_command, main
-from batten.hosting.databricks._deployment import Deployment, load, pin
+from batten.hosting.databricks._deployment import Deployment, load
 from batten.hosting.databricks._job import (
     invocation_key,
     request_from,
@@ -21,8 +21,6 @@ from batten.hosting.databricks._job import (
 from batten.hosting.databricks._preparation import prepare
 from batten.hosting.databricks.identity import DatabricksIdentities, JobIdentity
 from batten.umf_postgres.hosted import DatabaseUnreachable
-
-POLICY = {"kind": "policy", "profile": "p", "resources": []}
 
 SP = "service-principal:0a1b2c3d-1111-2222-3333-444455556666"
 SP_ID = "0a1b2c3d-1111-2222-3333-444455556666"
@@ -58,43 +56,6 @@ def identities(
 
 def published(names: list[str]) -> list[str]:
     return [f"{name}==0.1.0 --hash=sha256:{'0' * 64}" for name in sorted(names)]
-
-
-def release_archive(
-    tmp_path: Path,
-    actions: tuple[dict[str, object], ...] = (
-        {"id": "submit", "authorization": POLICY},
-    ),
-) -> Path:
-    source = json.dumps({
-        "id": "example.app",
-        "umf": "0.10.0",
-        "modules": [{"extensions": {"umf.actions": {"actions": list(actions)}}}],
-        "extensions": {"umf.app": {"roles": [{"id": "member"}, {"id": "worker"}]}},
-    }).encode()
-    prepared = json.dumps({
-        "format": "umf.app.local-postgres/1",
-        "sourceSha256": pin("example.app", source)["sha256"],
-        "operations": [action["id"] for action in actions],
-    }).encode()
-    worker = b"original worker"
-    manifest = json.dumps({
-        "format": "batten.bundle/2",
-        "application": {**pin("example.app", source), "path": "application.umf.json"},
-        "prepared": {
-            "prepared.json": pin("p", prepared)["sha256"],
-            "worker.mjs": pin("w", worker)["sha256"],
-        },
-    })
-    archive = tmp_path / "app.bab"
-    with ZipFile(archive, "w") as bundle:
-        bundle.writestr("manifest.json", manifest)
-        bundle.writestr("application.umf.json", source)
-        bundle.writestr("prepared.json", prepared)
-        bundle.writestr("worker.mjs", worker)
-    for name in ("worker.mjs", "app.js", "app.css"):
-        (tmp_path / name).write_bytes(f"hosted {name}".encode())
-    return archive
 
 
 def build(

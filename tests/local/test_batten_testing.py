@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
+import subprocess
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any, TypeVar
@@ -257,3 +259,22 @@ def test_the_server_runs_in_a_process_of_its_own(tmp_path: Path) -> None:
     finally:
         subprocess.run([*command, "down", "--state", str(state)], env=environment)
         server.wait(timeout=20)
+
+
+def test_the_cli_shim_answers_the_token_command_from_the_fake(tmp_path: Path) -> None:
+    with FakeWorkspace(principal="app-id") as workspace:
+        env = {**os.environ, **workspace.env(shim=tmp_path / "bin")}
+        out = subprocess.run(
+            ["databricks", "auth", "token", "--profile", "P", "--output", "json"],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=120,
+        ).stdout
+        assert json.loads(out)["access_token"]
+        assert [c.path for c in workspace.calls] == ["/oidc/v1/token"]
+        refused = subprocess.run(
+            ["databricks", "apps", "list"], env=env, capture_output=True, text=True
+        )
+        assert refused.returncode != 0

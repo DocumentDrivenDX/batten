@@ -101,7 +101,7 @@ jobs:
   # fail-fast: false lets every batch upload what it can; skip-existing makes it
   # safe to re-run a leg whose files already reached PyPI, so re-running the
   # failed jobs after each registration batch completes the release. The
-  # github-release job below runs only when all nine legs succeeded.
+  # github-release job below runs only when all eight legs succeeded.
   publish:
     if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: smoke
@@ -118,7 +118,6 @@ jobs:
           - novirhyza-batten-tether
           - novirhyza-batten-mcp
           - novirhyza-batten-lintel
-          - novirhiza-batten-testing
           - novirhyza-batten-approval-desk
     environment:
       name: pypi-${{ matrix.project }}
