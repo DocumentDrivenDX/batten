@@ -955,8 +955,8 @@ These are requests to each owner. This record edits none of them.
 **SD-038 is proposed, not accepted.** Pull request 304 is merged, so the record is on `main`.
 Nothing in it is built. SD-039 and SD-040 are proposed too. Draft pull request 315 stays a draft,
 and nothing else of SD-038 is started until the owner has decided on the design for hosts outside
-Databricks. SD-038 and draft 315 are amended by their owners now that this record is accepted
-(2026-12-25).
+Databricks. If the owner accepts SD-038, its owner and draft 315's owner amend them now that this
+record is accepted (2026-12-25).
 
 | Pull request | Bearing | Request |
 |---|---|---|
@@ -966,7 +966,7 @@ Databricks. SD-038 and draft 315 are amended by their owners now that this recor
 | 303 (draft, SD-040, proposed; one release on two hosts) | A second host for the same release needs the same model and secrets shapes | Please take the shapes of decisions 3 and 4 for the second host's document, rather than define new ones |
 | 327 (merged, approve a release's expected requests) | Authors decide who may approve | No change needed. After slice 1, which goes first, the authors it checks against come from an approved document |
 
-**Order:**
+**Order** (what this list says about draft 315, and item 5, applies if the owner accepts SD-038):
 1. SD-043 slice 1 (authors and policy), at once. It is independent of PR 317. It and draft 315
    both change the `EmbeddedHost` constructor: this slice makes it private, and 315 adds
    `platform=` to it and makes `from_environment` require the launcher. Whichever lands second
@@ -980,20 +980,24 @@ Databricks. SD-038 and draft 315 are amended by their owners now that this recor
    the Databricks host refuses `directory:` by name.
 5. SD-038 slices 2 and 3, with slice 3 using the binding.
 
-Without the `platform` field there is only one platform, so nothing has to be asked. When 315
-lands, it connects the refusal of `directory:` to the field. The strict workspace client of 315
-is useful without a container host. If slice 3 needs it to be sure that the App reads the scope
-as its service principal, cut it out of 315 as a small pull request of its own and land it
+Without the `platform` field there is only one platform, so nothing has to be asked.
+
+If the owner accepts SD-038, the next two paragraphs apply.
+
+When 315 lands, it connects the refusal of `directory:` to the field. The strict workspace client
+of 315 is useful without a container host. If slice 3 needs it to be sure that the App reads the
+scope as its service principal, cut it out of 315 as a small pull request of its own and land it
 first. If it does not need it, leave it where it is.
 
 PR 315's `platform` field and this record's bindings both force a new preparation and a new
 digest. They should ship in one batten release, so that each application prepares and is approved
 once. If 315 is not on main when the release is cut, the release does not wait, and applications
-prepare once more when the platform field comes. Guide and example changes in these slices use
-the launcher's start line.
+prepare once more when the platform field comes.
 
-**The cost to the container host design** (SD-038, on the first-release path of at least one
-application), from its designer's note:
+Guide and example changes in these slices use the launcher's start line.
+
+**The cost to the container host design** (SD-038, if the owner accepts it, on the first-release
+path of at least one application), from its designer's note:
 - under 60 lines in draft 315;
 - about half a day of text in SD-038;
 - its estimate unchanged within half a day.
