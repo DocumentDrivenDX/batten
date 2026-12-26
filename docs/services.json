@@ -1267,7 +1267,8 @@
       "gaps": [
         "Databricks source takes a caller-supplied client. On an App (`scripts/workspace_host.py` on the dev workspace (2026-12-09)) the App's service principal read a scope secret through the SDK (`secrets.get_secret`, granted by the App's secret resource) and the value equalled the one injected as an environment variable; a missing key raises `ResourceDoesNotExist`, so the supplied `get` must turn that into None. The source also ran against a real scope through the SDK from the operator's machine (2026-12-09, `scripts/workspace_data_plane.py --run`): read, a missing key and a deleted key. The SDK raises the same NotFound for a missing scope and a missing key, so a `get` that maps NotFound to None hides a misnamed scope. Not run with `dbutils.secrets.get`. The 2026-12-09 App runs predate the first commit of `scripts/workspace_host.py` and `scripts/workspace_host_build.py` (2026-12-10), so they came from a version of those scripts that was never committed. The committed scripts could not stage a release until 2026-12-25; a run of them passed on the dev workspace that day (see databricks-host).",
         "Cloudflare source is covered by capability composition tests; a managed Workers host binding remains unqualified",
-        "Hooks receive the context, but the approval desk defines none"
+        "Hooks receive the context, but the approval desk defines none",
+        "A value reaches a source only by the operator's hand: no source can be written. SD-017 proposes host routes through which a person with a role the app names sets or clears a declared secret, never returned; not built"
       ],
       "interface": {
         "id": "batten.secrets",
