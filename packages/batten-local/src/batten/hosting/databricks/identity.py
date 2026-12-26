@@ -52,7 +52,7 @@ class _Read:
     groups: Mapping[str, str] | None
 
 
-class DatabricksPersonIdentities:  # noqa: PLR0904 - the host's one identity service: gate, admission, groups and the permanent id
+class DatabricksPersonIdentities:
     provider = IDENTITY
 
     def __init__(
@@ -216,9 +216,6 @@ class DatabricksPersonIdentities:  # noqa: PLR0904 - the host's one identity ser
             return None
         found = permanent(self, actor)
         return None if found is None else found[0]
-
-    async def verified(self, actor: Actor, token: str | None) -> bool:
-        return await self.refusal(actor, token) is None
 
     async def refusal(
         self, actor: Actor, token: str | None, *, invited: bool = True

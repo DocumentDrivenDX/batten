@@ -206,7 +206,7 @@ It replaces whatever the caller or a transport passed, so it cannot be forged, a
 
 - It is `None` for a batch or service actor, for an identity service without the method, and, when
   this is merged, on an installation with a database role per person, where the host signs nothing
-  and `permanent_id` returns `None`. SD-042 slice 1 sets it
+  and `permanent_id` returns `None`. [SD-042](SD-042-which-id-a-grant-names.md) slice 1 sets it
   there too; until that lands, code written for both profiles must not take `None` there to mean
   anything but "not set". On a shared installation a person's call that reaches
   application code always has it, because the gate refuses a person who has none (`no_permanent_id`).
@@ -218,7 +218,7 @@ It replaces whatever the caller or a transport passed, so it cannot be forged, a
 - It is not on `Actor`, which is made before admission, and the host's identities object is never
   handed to application code.
 - The workspace id keeps its form, `workspace-user:<workspace user number>`, and may be shown to an
-  outside person. The owner decided this on 2026-12-25 (SD-042 section 6): it is not an email and not
+  outside person. The owner decided this on 2026-12-25 ([SD-042](SD-042-which-id-a-grant-names.md) section 6): it is not an email and not
   a credential, it is not secret, and no opaque id is made.
 
 ## 4. What UMF builds
