@@ -42,6 +42,7 @@ def test_the_deployment_folder_is_created_when_it_is_missing(tmp_path: Path) -> 
         data=DataBinding(HOSTED),
         mode=EMBEDDED,
         source=tmp_path,
+        authors=("user:author@example.invalid",),
     )
     assert (folder / "application.umf.json").is_file()
     assert load(folder, archive, approval).data.tables

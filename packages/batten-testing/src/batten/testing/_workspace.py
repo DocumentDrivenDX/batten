@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Mapping, MutableMapping
 from pathlib import Path
 from types import TracebackType
 
@@ -11,6 +11,7 @@ from ._shim import write_shim
 from ._state import DEFAULT_LIFETIME, Call, Me, State
 
 PREFIXES = ("DATABRICKS_", "REQUESTS_CA_BUNDLE", "SSL_CERT_FILE", "SSL_CERT_DIR")
+KEPT = ("DATABRICKS_APP_",)
 
 
 class FakeWorkspace:
@@ -38,6 +39,7 @@ class FakeWorkspace:
             self.add_principal(principal)
         self._server = Server(self._state)
         self._saved: dict[str, str | None] = {}
+        self._environ: MutableMapping[str, str] = os.environ
         self._scratch = tempfile.TemporaryDirectory()
 
     @property
@@ -116,14 +118,15 @@ class FakeWorkspace:
     def __enter__(self) -> FakeWorkspace:
         self._server.start()
         given = self.env()
+        self._environ = os.environ
         self._saved = {
-            name: os.environ.get(name)
-            for name in {*given, *os.environ}
-            if name.startswith(PREFIXES)
+            name: self._environ.get(name)
+            for name in {*given, *self._environ}
+            if name.startswith(PREFIXES) and not name.startswith(KEPT)
         }
         for name in self._saved:
-            os.environ.pop(name, None)
-        os.environ.update(given)
+            self._environ.pop(name, None)
+        self._environ.update(given)
         return self
 
     def __exit__(
@@ -133,8 +136,8 @@ class FakeWorkspace:
         trace: TracebackType | None,
     ) -> None:
         for name in self.env():
-            os.environ.pop(name, None)
-        os.environ.update({k: v for k, v in self._saved.items() if v is not None})
+            self._environ.pop(name, None)
+        self._environ.update({k: v for k, v in self._saved.items() if v is not None})
         self._server.stop()
         self._scratch.cleanup()
 

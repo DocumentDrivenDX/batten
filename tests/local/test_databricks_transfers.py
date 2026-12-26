@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 from collections.abc import AsyncGenerator, Callable, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
@@ -19,12 +20,12 @@ from batten.hosting.databricks import _deployment, _serving
 from batten.hosting.databricks._capabilities import DatabricksBindings
 from batten.hosting.databricks._deployment import Deployment, load
 from batten.hosting.databricks._files import volumes_provider
-from batten.hosting.databricks.embedded import EmbeddedHost
 from batten.hosting.databricks.identity import ForwardedCredentials
 from batten.permissions import PermissionsError
 from batten.postgres import ConnectionSource, SourceSettings
 from batten.postgres.permissions import LedgerKeys, PostgresEventStore
 from batten.storage.local import create_store, initialize
+from batten.testing import FakeWorkspace, embedded_host
 from lifespan_driver import lifespan_of
 from pgsupport import LOGIN, PgServer, q
 from starlette.types import ASGIApp
@@ -99,8 +100,17 @@ class Person:
 
 
 class Place:
-    def __init__(self, path: Path, server: PgServer, database: str, mode: str) -> None:
+    def __init__(
+        self,
+        path: Path,
+        server: PgServer,
+        database: str,
+        mode: str,
+        workspace: FakeWorkspace,
+    ) -> None:
         self.path, self.server, self.database, self.mode = path, server, database, mode
+        self.workspace = workspace
+        self.released: tuple[Path, Path, str] | None = None
         self.count = 0
         self.storage: Callable[[], StorageBindingConfig] = lambda: (
             StorageBindingConfig({
@@ -119,6 +129,7 @@ class Place:
         archive, directory, approval = build(
             self.path, None, PEOPLE, capabilities, ACTIONS, self.mode
         )
+        self.released = (directory, archive, approval)
         return directory, archive, approval
 
     def app(self, deployment: Deployment, transfers: Transfers, **more: Any):
@@ -134,14 +145,18 @@ class Place:
             return standalone.create_app(
                 deployment, database, ORIGIN, audit, bindings, ledger_key=KEY, **more
             )
-        more.setdefault("verifier", None)
-        host = EmbeddedHost(
-            deployment,
-            database,
+        assert self.released is not None
+        directory, archive, approval = self.released
+        host = embedded_host(
+            archive,
+            directory,
+            approval,
+            workspace=self.workspace,
+            database=database,
             origin=ORIGIN,
             audit=audit,
             bindings=bindings,
-            ledger_key=KEY,
+            identity="headers",
             **more,
         )
         return host.front(example().create_app(host))
@@ -191,18 +206,20 @@ async def place(
     monkeypatch: pytest.MonkeyPatch,
     pg_server: PgServer,
     new_database: Callable[[bool], str],
-) -> Place:
-    found = Place(tmp_path, pg_server, new_database(True), request.param)
-    await initialize(tmp_path / "objects")
+) -> AsyncGenerator[Place]:
+    monkeypatch.setenv("BATTEN_LEDGER_KEY", base64.urlsafe_b64encode(KEY).decode())
+    with FakeWorkspace() as workspace:
+        found = Place(tmp_path, pg_server, new_database(True), request.param, workspace)
+        await initialize(tmp_path / "objects")
 
-    @contextmanager
-    def stage(*_: object):
-        root = tmp_path / f"stage-{found.count}"
-        root.mkdir(exist_ok=True)
-        yield Provider(), root
+        @contextmanager
+        def stage(*_: object):
+            root = tmp_path / f"stage-{found.count}"
+            root.mkdir(exist_ok=True)
+            yield Provider(), root
 
-    monkeypatch.setattr(_serving, "stage", stage)
-    return found
+        monkeypatch.setattr(_serving, "stage", stage)
+        yield found
 
 
 async def test_one_instance_issues_and_another_honours_once(place: Place) -> None:

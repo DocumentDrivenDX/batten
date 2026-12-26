@@ -14,7 +14,7 @@ from batten.umf_postgres.hosted import HostedConnection, connected
 
 from ._capabilities import (
     DatabricksBindings,
-    effective_bindings,
+    default_bindings,
     with_ledger,
     with_realtime,
 )
@@ -23,7 +23,6 @@ from ._deployment import Deployment
 from ._environment import (
     admit,
     audit_from_environment,
-    authors_from_environment,
     identity_key_from_environment,
     key_from_environment,
     material_from_environment,
@@ -75,11 +74,10 @@ async def execute_job(
     request: JobRequest,
     bindings: DatabricksBindings | None = None,
     ledger_key: bytes | None = None,
-    authors: tuple[str, ...] = (),
     host_material: bytes | None = None,
     identity_key: str | None = None,
 ) -> int:
-    bindings = effective_bindings(deployment, bindings, authors)
+    bindings = default_bindings(deployment, bindings)
     keys = None if ledger_key is None else LedgerKeys(ledger_key)
     hosted = connected(database)
     staged = _staged(deployment, hosted, bindings, host_material, identity_key)
@@ -152,7 +150,6 @@ def job_command(
                 request,
                 given,
                 ledger_key=key_from_environment(admitted),
-                authors=authors_from_environment(),
                 host_material=material_from_environment(admitted),
                 identity_key=identity_key_from_environment(admitted),
             )

@@ -51,6 +51,7 @@ def prepare(
     identities: Mapping[str, Any] | Path,
     resource: str,
     *,
+    authors: Sequence[str],
     jobs: Mapping[str, Any] | Path | None = None,
     capabilities: Mapping[str, Any] | Path | None = None,
     data: DataBinding | None = None,
@@ -62,7 +63,8 @@ def prepare(
 ) -> Prepared:
     """Runs preparation's own code into `folder` and returns the bundle to deploy, the
     folder and the digest to approve. The inputs are the ones the preparation script
-    reads, given as values or as files. The App install file is written into `folder`,
+    reads, given as values or as files. `authors` is required; an empty list turns the
+    stop on authors approving their own release off. The App install file is written into `folder`,
     with Batten's own wheels named without versions or hashes, so nothing is read from a package
     index and the file is not one to install from."""
     folder.mkdir(parents=True, exist_ok=True)
@@ -82,6 +84,7 @@ def prepare(
             operations,
             roles,
             entitlements=entitlements,
+            authors=authors,
             job_operations=job_operations,
             source=folder,
             published=_unpinned,

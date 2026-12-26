@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
+import os
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 from zipfile import ZipFile
 
 import prepare_databricks_app
@@ -16,9 +19,10 @@ from batten.hosting.databricks import _deployment
 from batten.hosting.databricks.__main__ import create_app
 from batten.hosting.databricks._deployment import Deployment
 from batten.hosting.databricks._relational import DataBinding
-from batten.hosting.databricks.embedded import DatabricksBindings, EmbeddedHost
+from batten.hosting.databricks.embedded import DatabricksBindings
 from batten.hosting.databricks.identity import DatabricksIdentities, TokenVerifier
 from batten.hosting.local.artifacts import table_release, with_operations
+from batten.testing import FakeWorkspace, embedded_host
 from job_release import SP, SP_ID, with_jobs
 from table_deployment import (
     ANA,
@@ -54,14 +58,22 @@ def cohort(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_deployment, "installed", _deployment.locked)
 
 
-def deploy(folder: Path, **more: Any) -> Deployment:
+Released = tuple[Deployment, Path, Path, str]
+
+
+def released(folder: Path, **more: Any) -> Released:
     given: dict[str, Any] = {
         "operations": DECLARED,
         "may_call": MAY_CALL,
         "entitlements": ENTITLEMENTS,
         **more,
     }
-    return table_deployment(folder, authorization=None, **given)[0]
+    found, archive, approval = table_deployment(folder, authorization=None, **given)
+    return found, folder, archive, approval
+
+
+def deploy(folder: Path, **more: Any) -> Deployment:
+    return released(folder, **more)[0]
 
 
 def manifest(path: Path) -> dict[str, Any]:
@@ -262,21 +274,36 @@ async def nobody(token: str) -> None:
 
 
 def start(
-    deployment: Deployment,
+    release: Released,
     bindings: DatabricksBindings | None,
     verifier: TokenVerifier | None = nobody,
 ) -> None:
-    given: dict[str, Any] = {
-        "origin": ORIGIN,
-        "audit": Path("unused"),
-        "bindings": bindings,
-        "host_material": b"m" * 64,
-        "verifier": verifier,
-    }
+    deployment, folder, archive, approval = release
+    material = base64.urlsafe_b64encode(b"m" * 64).decode()
+    keys = {"BATTEN_HOST_MATERIAL": material, "BATTEN_LEDGER_KEY": material}
     if deployment.mode == "embedded":
-        EmbeddedHost(deployment, DSN, **given)
+        with patch.dict(os.environ, keys), FakeWorkspace() as workspace:
+            embedded_host(
+                archive,
+                folder,
+                approval,
+                workspace=workspace,
+                database=DSN,
+                origin=ORIGIN,
+                audit=Path("unused"),
+                bindings=bindings,
+                identity="headers" if verifier is None else "token",
+            )
     else:
-        create_app(deployment, DSN, **given)
+        create_app(
+            deployment,
+            DSN,
+            origin=ORIGIN,
+            audit=Path("unused"),
+            bindings=bindings,
+            host_material=b"m" * 64,
+            verifier=verifier,
+        )
 
 
 @pytest.mark.parametrize("mode", ["standalone", "embedded"])
@@ -284,7 +311,7 @@ def test_the_release_and_the_bindings_must_agree(tmp_path: Path, mode: str) -> N
     more: dict[str, Any] = {"mode": mode}
     if mode == "embedded":
         more["stores"] = {"stores": STORES}
-    own = deploy(tmp_path / "own", **more)
+    own = released(tmp_path / "own", **more)
     bound = DatabricksBindings(execution=ApprovalOperations)
     start(own, bound)
     for missing in (None, DatabricksBindings()):
@@ -292,7 +319,9 @@ def test_the_release_and_the_bindings_must_agree(tmp_path: Path, mode: str) -> N
             start(own, missing)
     with pytest.raises(ValueError, match="token verification to read groups"):
         start(own, bound, None)
-    served = table_deployment(tmp_path / "served", **more)[0]
+    folder = tmp_path / "served"
+    found, archive, approval = table_deployment(folder, **more)
+    served = (found, folder, archive, approval)
     start(served, None)
     with pytest.raises(ValueError, match="no operations of its own"):
         start(served, bound)
@@ -321,10 +350,10 @@ def test_an_agent_tool_for_a_table_command_stops_the_start(tmp_path: Path) -> No
     }
     bound = DatabricksBindings(execution=ApprovalOperations)
     with pytest.raises(ValueError, match="helper has a tool for list_requests"):
-        start(deploy(tmp_path / "a", stores=dict(settings)), bound)
+        start(released(tmp_path / "a", stores=dict(settings)), bound)
     tool["operation"] = "list"
     with pytest.raises(ValueError, match="the operator must bind them"):
-        start(deploy(tmp_path / "b", stores=dict(settings)), bound)
+        start(released(tmp_path / "b", stores=dict(settings)), bound)
 
 
 def test_the_command_line_takes_the_applications_own_tuple(
@@ -361,6 +390,8 @@ def test_the_command_line_takes_the_applications_own_tuple(
         "submit",
         "--entitlements",
         "approval_desk.operations:ENTITLEMENTS",
+        "--authors",
+        "user:author@example.invalid",
     ]
     monkeypatch.setattr(sys, "argv", line)
     prepare_databricks_app.main()
@@ -374,7 +405,9 @@ def test_the_command_line_takes_the_applications_own_tuple(
     assert resources == [{"kind": "request", "input": "id", "action": "decide"}]
     assert archive.read_bytes() == given
     digest = hashlib.sha256(written.read_bytes()).hexdigest()
-    assert f"deploy {written} (sha256 {digest})" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert f"deploy {written} (sha256 {digest})" in err
+    assert "authors: user:author@example.invalid" in err
     line[1] = str(written)
     with pytest.raises(ValueError, match="give another bundle"):
         prepare_databricks_app.main()

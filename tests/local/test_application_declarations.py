@@ -71,6 +71,7 @@ def test_the_preparation_declares_the_wheels_and_only_the_host_start_checks_them
         "postgres:example/app",
         wheels=wheels,
         source=tmp_path,
+        authors=("user:author@example.invalid",),
     )
     deployment = _deployment.load(directory, archive, approval)
     declared = _declared.Wheel(

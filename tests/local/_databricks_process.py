@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+import os
 import sys
 from collections.abc import Generator
 from contextlib import contextmanager
@@ -7,12 +9,14 @@ from pathlib import Path
 from unittest.mock import patch
 
 import httpx2 as httpx
-from _databricks_place import Endpoint, Place, Worker, embedding
+from _databricks_place import SETTINGS, Endpoint, Place, Worker, embedding
 from batten.hosting.databricks import __main__ as command
 from batten.hosting.databricks import _deployment, _serving
 from batten.hosting.databricks._server import serve
+from batten.testing import FakeWorkspace
 from batten.umf_postgres.hosted import HostedConnection
 from pgsupport import PgServer
+from test_databricks_embedded import KEY
 
 
 class Silent(Endpoint):
@@ -28,8 +32,14 @@ class Silent(Endpoint):
 def main(
     mode: str, path: str, admin: str, database: str, audit: str, port: str
 ) -> None:
-    place = Place(Path(path), PgServer(admin), database)
-    place.endpoint = Silent()
+    os.environ["BATTEN_LEDGER_KEY"] = base64.urlsafe_b64encode(KEY).decode()
+    with FakeWorkspace() as workspace:
+        place = Place(Path(path), PgServer(admin), database, SETTINGS, workspace)
+        place.endpoint = Silent()
+        run(place, mode, audit, port)
+
+
+def run(place: Place, mode: str, audit: str, port: str) -> None:
     if mode == "embedded":
         host = place.embedded(Path(audit))
         host.serve(embedding(host))

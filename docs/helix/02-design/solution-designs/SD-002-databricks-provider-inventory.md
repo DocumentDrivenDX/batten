@@ -59,7 +59,9 @@ Admitted:
   environment records that this host runs capabilities.
 - **Bindings are operator code**, not part of the approved descriptors: the secret scope and
   `get`, the egress transport, the Arras backend, the model aliases, the SQL executor and the
-  Jobs API client. Only the jobs binding (prefix, run-as) stays in the host document.
+  Jobs API client. Only the jobs binding (prefix, run-as) stays in the host document. The authors
+  and the ledger policy are bound by the host from the approved documents (SD-043): the authors
+  are in the environment document, and the policy is batten's own default.
 - A hooked operation runs inside a scope the Databricks route opens for the signed-in person.
   The local host's HTTP route now does the same (`Host.invoke_scoped`). A Databricks job runs
   the function through the same composition, so a hook cannot be skipped by starting the

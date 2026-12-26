@@ -76,7 +76,12 @@ def release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, str]
         })
     )
     return archive, prepare(
-        archive, directory, identities, "postgres:example/app", source=directory
+        archive,
+        directory,
+        identities,
+        "postgres:example/app",
+        source=directory,
+        authors=("user:author@example.invalid",),
     )
 
 

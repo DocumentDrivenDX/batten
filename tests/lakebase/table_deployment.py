@@ -144,6 +144,7 @@ def table_deployment(
         entitlements=entitlements,
         job_operations=job_operations,
         source=folder,
+        authors=("user:author@example.invalid",),
     )
     if operations is not None:
         archive = folder / OWN_BUNDLE

@@ -69,7 +69,7 @@ def edge(source: str, target: str, symbol: str) -> None:
                 ),
                 ("batten.hosting.databricks._lock", "importlib.util", "find_spec"),
                 (
-                    "batten.hosting.databricks._preparation",
+                    "batten.hosting.databricks._install",
                     "importlib.metadata",
                     "version",
                 ),
@@ -195,6 +195,10 @@ WHOLE_ENVIRONMENT = {
     ("skills.helix.scripts.check-comments", "os.environ"),
     ("batten.testing._workspace", "os.environ"),
     ("tests.local.test_batten_testing", "os.environ"),
+    ("tests.hosted.test_served_tables", "os.environ"),
+    ("tests.local.test_databricks_operations", "os.environ"),
+    ("tests.local._databricks_process", "os.environ"),
+    ("tests.local.test_batten_testing", "sys.path"),
     # ADR-023
     ("scripts.host_locks", "os.environ"),
     # ADR-024
@@ -203,7 +207,6 @@ WHOLE_ENVIRONMENT = {
     # ADR-023
     ("batten.hosting.databricks._lock", "sys.path"),
     ("tests.local.test_host_locks", "sys.path"),
-    ("tests.local.test_batten_testing", "sys.path"),
     # ADR-025
     ("scripts.operator_profile", "sys.path"),
     ("scripts.operator_profile", "os.environ"),

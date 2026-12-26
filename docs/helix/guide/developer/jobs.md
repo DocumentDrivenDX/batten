@@ -202,6 +202,9 @@ the service principal as the login. Add or replace one with `--setting` on `job-
 Lakebase's certificate verifies against the `certifi` bundle batten ships, so serverless needs no
 setting for it; `--setting BATTEN_LAKEBASE_CA_FILE=PATH` is for an operator's own certificate
 authority.
+The release's authors are not a setting: they are in the environment document, so a job's
+parameters carry none, and a job started with `BATTEN_MANIFEST_AUTHORS` in its environment refuses
+to start.
 Anyone who can see a job can read its parameters, so a name that holds a secret is refused. A
 deployment that uses `BATTEN_DATABASE_URL` or the permission ledger's key therefore needs compute
 that sets those variables, not serverless, or an entry point of its own that reads them.

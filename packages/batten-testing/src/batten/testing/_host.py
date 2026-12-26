@@ -43,7 +43,7 @@ def embedded_host(
     `bindings` holds only what the application's code supplies. The installed environment
     is not checked: a test process has this package installed."""
     admitted = load(deployment, bundle, digest)
-    return EmbeddedHost(
+    return EmbeddedHost._create(
         admitted,
         database,
         origin=origin,

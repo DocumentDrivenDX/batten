@@ -16,7 +16,7 @@ from batten.hosting.databricks._job import request_from
 from batten.hosting.databricks._job_command import _staged, execute_job
 from batten.hosting.databricks._relational import HOSTED, DataBinding
 from batten.hosting.databricks._stores import provision_stores
-from batten.hosting.databricks.embedded import DatabricksBindings, EmbeddedHost
+from batten.hosting.databricks.embedded import DatabricksBindings
 from batten.hosting.databricks.identity import TokenVerifier, Verified
 from batten.lakebase import LakebasePin
 from batten.permissions import PermissionsError
@@ -39,7 +39,7 @@ from table_deployment import (
     roster,
     table_deployment,
 )
-from test_served_tables import KEY, STORES, cohort, embedding, post, running
+from test_served_tables import KEY, STORES, cohort, embedded_app, post, running
 from test_shared_install import AUTHORIZATION, SharedOperator, operator_database
 
 pytestmark = pytest.mark.integration
@@ -70,7 +70,7 @@ async def started(
     mode: str = "standalone",
     stores: dict[str, object] | None = None,
 ) -> Any:
-    deployment = table_deployment(
+    deployment, archive, approval = table_deployment(
         path,
         DataBinding(HOSTED, LakebasePin(fake.host, database, ENDPOINT), shared=shared),
         mode=mode,
@@ -78,7 +78,7 @@ async def started(
         people=people or members(),
         source=json.dumps(model()).encode(),
         stores=stores or {"stores": STORES, "messaging": []},
-    )[0]
+    )
     credentials = fake.credentials()
     connection = HostedConnection(
         fake.conninfo(database, APP), credentials.password_sync, credentials.invalidate
@@ -92,8 +92,9 @@ async def started(
         "identity_key": key,
     }
     if mode == "embedded":
-        return deployment, lambda: embedding(
-            EmbeddedHost(deployment, connection, **settings)
+        release = (archive, path, approval)
+        return deployment, lambda: embedded_app(
+            release, connection, path / "audit", identity_key=key
         )
     return deployment, lambda: create_app(deployment, connection, **settings)
 

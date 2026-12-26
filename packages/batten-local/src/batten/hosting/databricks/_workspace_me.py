@@ -6,7 +6,7 @@ import time
 from collections.abc import Awaitable, Mapping
 from typing import Protocol
 from urllib.error import HTTPError
-from urllib.request import HTTPRedirectHandler, build_opener
+from urllib.request import HTTPRedirectHandler, OpenerDirector, build_opener
 from urllib.request import Request as HttpRequest
 
 from ._group_names import displays
@@ -21,6 +21,9 @@ class TokenVerifier(Protocol):
 class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args: object, **kwargs: object) -> None:
         return None
+
+
+_OPENER: OpenerDirector | None = None
 
 
 class WorkspaceMe:
@@ -45,7 +48,7 @@ class WorkspaceMe:
         stop = time.monotonic() + self._deadline
         body = b""
         try:
-            with build_opener(_NoRedirect).open(
+            with (_OPENER or build_opener(_NoRedirect)).open(
                 request, timeout=self._timeout
             ) as response:
                 while len(body) <= self._limit and time.monotonic() < stop:

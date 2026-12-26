@@ -50,12 +50,19 @@ STORES = {
     "sharesApplicationData": True,
 }
 AUDIT = {"stores": STORES}
+AUTHORS = ("user:author@example.invalid",)
 
 
 def prepared(tmp_path: Path, jobs: dict[str, Any] | None = JOBS, service: bool = True):
     archive = release_archive(tmp_path)
     return prepare(
-        archive, tmp_path, identities(service), RESOURCE, jobs=jobs, capabilities=AUDIT
+        archive,
+        tmp_path,
+        identities(service),
+        RESOURCE,
+        jobs=jobs,
+        capabilities=AUDIT,
+        authors=AUTHORS,
     )
 
 
@@ -183,6 +190,7 @@ async def test_provision_installs_the_stores_and_approve_signs_for_the_host(
         identities(service=False),
         RESOURCE,
         capabilities=capabilities,
+        authors=AUTHORS,
     )
     deployment = load(found.folder, found.bundle, found.digest)
     monkeypatch.setenv("BATTEN_LEDGER_KEY", "a" * 43)

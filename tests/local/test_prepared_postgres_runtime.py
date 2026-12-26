@@ -174,7 +174,12 @@ def _release(directory: Path) -> str:
         })
     )
     return prepare(
-        bundle, directory, identities, "postgres:fixture/compiled", source=directory
+        bundle,
+        directory,
+        identities,
+        "postgres:fixture/compiled",
+        source=directory,
+        authors=("user:author@example.invalid",),
     )
 
 
