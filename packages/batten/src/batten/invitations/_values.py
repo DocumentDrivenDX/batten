@@ -146,8 +146,29 @@ def secret_matches(invitation: Invitation, secret: str) -> bool:
     return hmac.compare_digest(invitation.secret_hash, hash_secret(secret))
 
 
-def _address(email: str) -> str:
-    return email.lower()
+_ASCII_UPPER = {c: c + 32 for c in range(ord("A"), ord("Z") + 1)}
+MAX_ADDRESS = 254
+
+
+def _address(email: str) -> str | None:
+    """The form in which two addresses are compared (SD-039 3.6); `None` is no address.
+
+    An address with a control character, or longer than 254 characters, is no address: it matches
+    nothing. An address of ASCII characters only is compared after folding A to Z. An address with
+    any character outside ASCII is not folded: it matches only the identical code points. Nothing
+    is normalised: no Unicode normalisation, no IDNA conversion, no handling of dots or `+` tags.
+    An address with a character outside ASCII must never be used to look a person up for a merge.
+    """
+    if len(email) > MAX_ADDRESS or not email.isprintable():
+        return None
+    if email.isascii():
+        return email.translate(_ASCII_UPPER)
+    return email
+
+
+def same_address(invited: str, given: str) -> bool:
+    folded = _address(invited)
+    return folded is not None and folded == _address(given)
 
 
 def _aware(at: datetime) -> datetime:
@@ -166,7 +187,7 @@ def _check_uses(rules: Rules, rule: RoleRule, request: Request) -> None:
     if request.uses != 1:
         raise InvitationError("uses_not_allowed")
     local, at, domain = request.email.partition("@")
-    if not (local and at and domain) or not request.email.isprintable():
+    if not (local and at and domain) or _address(request.email) is None:
         raise InvitationError("malformed")
 
 
@@ -197,7 +218,7 @@ def plan(
         role=request.role,
         scope=request.scope,
         fields=rule.fields,
-        email=None if request.email is None else _address(request.email),
+        email=request.email,
         limit=request.uses,
         created_at=_aware(now),
         expires_at=now + request.lifetime,
@@ -244,7 +265,9 @@ def decide(
         raise InvitationError("invitation_revoked")
     if now >= invitation.expires_at:
         raise InvitationError("invitation_expired")
-    if invitation.email is not None and invitation.email != _address(person.email):
+    if invitation.email is not None and not same_address(
+        invitation.email, person.email
+    ):
         raise InvitationError("email_mismatch")
     if uses >= invitation.limit:
         raise InvitationError("invitation_used")
