@@ -122,7 +122,7 @@ designed but not built. Nothing here is a claim about the current release.
   workspace run with a guest.
   A Databricks App signs people in through the platform, so batten has no sign-in of its own there. The
   embedded host on a container platform, outside Databricks Apps, is designed in
-  [SD-038](docs/helix/02-design/solution-designs/SD-038-a-host-on-a-container-platform.md) (accepted) and not
+  [SD-038](docs/helix/02-design/solution-designs/SD-038-a-host-on-a-container-platform.md) (proposed) and not
   built. Its image guarantee holds only if CI alone builds the image from the generated `Containerfile`,
   only CI can push to the registry and the platform runs the image by digest; Batten does not enforce that.
 - **An identity directory, remaining work.** `batten.directory` ships a read-only port for the current

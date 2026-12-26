@@ -28,8 +28,7 @@ ddx:
 
 # SD-038: The container host: the embedded host on a container platform, outside Databricks Apps
 
-**Status**: Accepted by the owner on 2026-12-25, with the service principal's client secret stored for
-the first release and federation later (question 1). Nothing here is built. It relies on the sign-in
+**Status**: Proposed. Nothing here is built. It relies on the sign-in
 source designed in SD-039, and on the record for one release on two hosts and one database (SD-040), which
 owns which operations each host serves, the signer rules, the removal rule and which secrets each host
 holds. Batten's own keys are bound as SD-043 (accepted the same day) says.

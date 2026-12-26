@@ -950,16 +950,18 @@ release builder's binding inputs, its App's build split, and its tests.
 
 These are requests to each owner. This record edits none of them.
 
-**SD-038 is accepted** (owner, 2026-12-25), as are SD-039 and SD-040 the same day. Pull request 304
-carries the accepted status; it is a draft and not yet on `main`. SD-038 and draft 315 are amended
-by their owners now that this record is accepted (2026-12-25).
+**SD-038 is proposed, not accepted.** Pull request 304 is merged, so the record is on `main`.
+Nothing in it is built. SD-039 and SD-040 are proposed too. Draft pull request 315 stays a draft,
+and nothing else of SD-038 is started until the owner has decided on the design for hosts outside
+Databricks. SD-038 and draft 315 are amended by their owners now that this record is accepted
+(2026-12-25).
 
 | Pull request | Bearing | Request |
 |---|---|---|
 | 317 (merged, `d950cd27`): operator credential reads through the secrets resolver, recorded | Slice 3 builds on it (`provider_secrets`, recorded host reads, notify credentials read per send) | None. Slice 3 starts from it |
 | 315 (draft, SD-038 slice 1) | Adds `batten.lakebase.read_secret` (`NAME` or `NAME_FILE`) for the same three keys and for the workspace client's secret. Adds a required `platform` field to the host document. Changes the `EmbeddedHost` constructor that slice 1 makes private, and touches the same files as slices 2 and 3 | Return the three key reads to `main`'s plain reads, so that slice 3 moves them into the binding. Keep the reader private, for the bootstrap workspace credential only, and out of `public-api.json` |
-| 304 (draft, SD-038, accepted, not yet merged) | The design behind 315 | Amend the record as section 10 says |
-| 303 (draft, SD-040, accepted; one release on two hosts) | A second host for the same release needs the same model and secrets shapes | Please take the shapes of decisions 3 and 4 for the second host's document, rather than define new ones |
+| 304 (merged, SD-038, proposed) | The design behind 315 | Amend the record as section 10 says |
+| 303 (draft, SD-040, proposed; one release on two hosts) | A second host for the same release needs the same model and secrets shapes | Please take the shapes of decisions 3 and 4 for the second host's document, rather than define new ones |
 | 327 (merged, approve a release's expected requests) | Authors decide who may approve | No change needed. After slice 1, which goes first, the authors it checks against come from an approved document |
 
 **Order:**
@@ -1069,7 +1071,7 @@ Each change is made in the pull request of its slice, with these sentences or cl
 > application treats the person as not confirmed. In a job, `not_known` is the answer for a person
 > admitted only by workspace group or only by invitation.
 
-**SD-038 (draft 304).** By its owner, after acceptance, from the SD-038 designer's own note:
+**SD-038 (merged 304, proposed).** By its owner, if the owner accepts the design, from the SD-038 designer's own note:
 - **3.6:** "batten's own keys and SD-039's client secret are read through the secrets binding's
   source (SD-043); on the container host that source is a mounted directory (`directory:`)."
 - **3.6, the bootstrap credential:** "the only secret read outside the binding is the workspace
