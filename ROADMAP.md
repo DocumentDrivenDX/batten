@@ -38,6 +38,7 @@ designed but not built. Nothing here is a claim about the current release.
   start a session about named resources, which are checked at every gate, where a running turn may
   reuse an allowed answer for less than one second (CONTRACT-033, CONTRACT-035); the standalone
   Databricks host cannot start one.
+- **Agents in a bundled app.** A bundled app cannot declare a model alias or an agent. [SD-019](docs/helix/02-design/solution-designs/SD-019-agents-in-a-bundled-app.md) proposes both on the existing Tether binding, and leaves files a person attaches to a later design. Not built.
 - **Faster agent turns, remaining work.** On a remote database a turn spends seconds on its permission gates,
   each of which Tether commits to its journal.
   [SD-030](docs/helix/02-design/solution-designs/SD-030-permission-gate-cost.md) measures where the time
