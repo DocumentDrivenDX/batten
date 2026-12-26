@@ -5,6 +5,8 @@ separate GitHub prereleases (`runtime-v*`, `storage-v*`).
 
 ## Unreleased
 
+- `OperationCall` gains `person_id`, the caller's permanent person id (SD-035 3.10). On a shared installation the host fills it for every person's call from its identity service, replacing anything a caller passed, and an execution or a hook reads `call.person_id`; it is `None` for batch and service actors and, until SD-042 slice 1 sets it there, on an installation with a database role per person. The identity services gain `permanent_id(actor)` (`PersonIdentity`), which the signer calls too. Nothing else changes.
+
 ## 0.1.0a6 - 2026-12-25
 
 - The `databricks-apps` and `databricks-operator` host locks also list the Linux aarch64 (glibc 2.34 or later) CPython 3.11 wheels of every locked distribution, at the same versions, because serverless jobs run on Linux aarch64 or x86_64 as the platform chooses (ADR-024, ADR-025). No package and no version changes. The two new lock digests are approved by the owner, and ADR-024 and ADR-025 each gain one sentence saying so. What a consumer does:

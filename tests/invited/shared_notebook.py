@@ -10,7 +10,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -19,7 +19,6 @@ import psycopg
 from batten.asgi import AppListing
 from batten.capabilities import Context, Proceed
 from batten.contracts import (
-    Actor,
     ArtifactRef,
     Operation,
     OperationCall,
@@ -114,12 +113,11 @@ def notebook() -> dict[str, Any]:
 
 class Hooks:
     """`invite` and the operations a hook answers; `joined` is told whom it admitted.
-    `whoami` answers the caller's permanent id, which `permanent` gives once the host is open,
-    so that a client can name itself as a note's owner."""
+    `whoami` answers the caller's permanent id, `call.person_id`, so that a client can name
+    itself as a note's owner."""
 
     def __init__(self) -> None:
         self.joined: list[dict[str, Any]] = []
-        self.permanent: Callable[[Actor], str] = lambda _actor: ""
 
     async def invite(
         self, call: OperationCall, context: Context, proceed: Proceed
@@ -150,7 +148,7 @@ class Hooks:
     async def whoami(
         self, call: OperationCall, context: Context, proceed: Proceed
     ) -> OperationOutcome:
-        return OperationOutcome("succeeded", "", {"id": self.permanent(call.actor)})
+        return OperationOutcome("succeeded", "", {"id": call.person_id or ""})
 
     async def locate(
         self, call: OperationCall, context: Context, proceed: Proceed
@@ -215,13 +213,3 @@ def grant(server: str, subject: str, notebook: str) -> None:
             ).format(sql.Identifier(SCHEMA)),
             (subject, notebook),
         )
-
-
-def permanent_of(local: Any) -> Callable[[Actor], str]:
-    """The permanent id the open local host signs `actor`'s calls for."""
-
-    def found(actor: Actor) -> str:
-        held = local.identities.permanent(actor)
-        return "" if held is None else str(held[0])
-
-    return found
