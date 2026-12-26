@@ -20,7 +20,12 @@ from batten.contracts._audit import (
     surfaced,
 )
 from batten.contracts._connection_routes import connection_routes_digest
-from batten.contracts._effects import EffectAuthority, outcome_of, recorded
+from batten.contracts._effects import (
+    EffectAuthority,
+    outcome_of,
+    recorded,
+    running_authority,
+)
 from batten.contracts._resource import RESOURCE_SLOTS, Resource, resource_id
 from batten.contracts._values import freeze_value, snapshot_transport
 
@@ -345,6 +350,7 @@ __all__ = [
     "outcome_of",
     "outgoing_traceparent",
     "recorded",
+    "running_authority",
     "resource_id",
     "Selection",
     "ShutdownReport",

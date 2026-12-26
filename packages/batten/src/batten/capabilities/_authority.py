@@ -6,8 +6,19 @@ import re
 from collections.abc import Callable, Mapping
 from typing import Any, Protocol, cast
 
-from batten.contracts import Actor, ExecutionScope
-from batten.secrets import SecretsError
+from batten.contracts import (
+    Actor,
+    EffectAuthority,
+    ExecutionScope,
+    running_authority,
+)
+from batten.secrets import (
+    SecretRequirement,
+    Secrets,
+    SecretsError,
+    SecretSource,
+    create_secrets,
+)
 from batten.storage import Requirement, StorageError, in_assigned_namespace
 
 
@@ -99,6 +110,35 @@ class SecretsAuthority:
         await self._capture.capture(
             scope.principal, f"secret:{label}", scope.request_id, outcome, False
         )
+
+
+class _ProviderReads:
+    def __init__(self, reader: str) -> None:
+        self._reader = reader
+
+    def _call(self, purpose: str) -> EffectAuthority:
+        call = running_authority()
+        if call is None:
+            raise SecretsError("audit_unavailable", purpose)
+        return call
+
+    async def check(self, purpose: str) -> None:
+        self._call(purpose)
+
+    async def observe(self, purpose: str, outcome: str) -> None:
+        operation = f"secret:{purpose}:host:{self._reader}"
+        await self._call(purpose).observe(operation, outcome, False)
+
+
+def provider_secrets(
+    reader: str, bindings: Mapping[str, str], source: SecretSource
+) -> Secrets:
+    """Secrets a host provider reads for the capability call it is serving (CONTRACT-028).
+
+    A read outside such a call is refused as `audit_unavailable`.
+    """
+    requirements = [SecretRequirement(purpose, reader) for purpose in bindings]
+    return create_secrets(requirements, bindings, source, _ProviderReads(reader))
 
 
 _EGRESS_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE"})

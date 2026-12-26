@@ -80,6 +80,12 @@ class Secrets:
         return "fabricated-secret" if key == "mail-key" else None
 
 
+class Authority:
+    async def check(self, operation: str) -> None: ...
+
+    async def observe(self, operation: str, outcome: str, mutation: bool) -> None: ...
+
+
 class Transport:
     def __init__(self) -> None:
         self.calls: list[tuple[str, str]] = []
@@ -160,32 +166,25 @@ def test_declared_channels_need_the_notify_setting(tmp_path: Path) -> None:
 
 async def test_channels_are_built_over_the_postgres_send_ledger(tmp_path: Path) -> None:
     deployment = deploy(tmp_path, declared())
-    binding = await notifications(deployment, operator(), family())
+    binding = notifications(deployment, operator(), family())
     assert binding is not None and set(binding.channels) == {"mail"}
     assert isinstance(binding.ledger, PostgresSendLedger)
     assert await binding.directory.address(PERSON, "email") == "person@example.org"
 
 
-async def test_notifications_need_the_family_secrets_and_egress(tmp_path: Path) -> None:
+def test_notifications_need_the_family_secrets_and_egress(tmp_path: Path) -> None:
     deployment = deploy(tmp_path, declared())
     with pytest.raises(ValueError, match="notify setting"):
-        await notifications(deployment, operator(), None)
+        notifications(deployment, operator(), None)
     with pytest.raises(ValueError, match="secrets and egress"):
-        await notifications(deployment, DatabricksBindings(), family())
-    gone = {**BACKEND, "credential": {"secret": "gone"}}
-    channel = {"backend": gone, "templates": NOTIFY["channels"]["mail"]["templates"]}
-    other = tmp_path / "other"
-    other.mkdir()
-    changed = deploy(other, declared(notify={"channels": {"mail": channel}}))
-    with pytest.raises(ValueError, match="secret that cannot be read"):
-        await notifications(changed, operator(), family())
+        notifications(deployment, DatabricksBindings(), family())
 
 
 def test_a_release_without_channels_builds_no_notification_binding(
     tmp_path: Path,
 ) -> None:
     deployment = deploy(tmp_path, {"hooks": ["submit"], "stores": stores()})
-    assert asyncio.run(notifications(deployment, operator(), family())) is None
+    assert notifications(deployment, operator(), family()) is None
 
 
 def test_the_host_builds_a_broker_with_a_relay_from_the_audiences(
@@ -272,7 +271,7 @@ async def test_two_hosts_on_one_database_send_one_notification(
     try:
         hosts: list[Notifications] = []
         for source in sources:
-            binding = await notifications(
+            binding = notifications(
                 deployment, operator(transport), StoreFamily(source, "example.app")
             )
             assert binding is not None
@@ -283,6 +282,7 @@ async def test_two_hosts_on_one_database_send_one_notification(
                     MemoryDirectory({(PERSON, "email"): "person@example.org"}),
                     binding.ledger,
                     Actor(PERSON),
+                    Authority(),
                 )
             )
 
