@@ -391,3 +391,30 @@ def test_an_allowance_needs_declared_invitations(tmp_path: Path) -> None:
 def test_an_outside_person_holds_nothing_of_their_own(entry: dict[str, object]) -> None:
     with pytest.raises(ValueError):
         LocalPeople({"ana": entry}, max_sessions=1, ttl_seconds=1.0)
+
+
+def test_the_permanent_id_is_one_rule_for_the_runtime_and_the_signer() -> None:
+    from batten.hosting.invited import FirstAdmissions
+    from batten.hosting.local._shared import signed
+
+    entry = {"profile": {}, "outside": True, "email": "a@example.org", "operations": []}
+    people = LocalPeople(
+        {"ana": entry, "rowan": PEOPLE["rowan"]},
+        max_sessions=4,
+        ttl_seconds=60.0,
+        roles=("member",),
+    )
+    rowan = people.resolve(people.login("rowan"))
+    ana = people.resolve(people.login("ana"))
+    assert rowan is not None and ana is not None
+    people.ids = {"rowan": "local:" + "a" * 32}
+    people.door = cast(InvitedDoor, Door())
+    assert people.permanent_id(rowan) is None and people.permanent_id(ana) is None
+    people.first_admissions = cast(FirstAdmissions, object())
+    assert people.permanent_id(rowan) == "local:" + "a" * 32
+    assert people.permanent_id(ana) == "invited:1"
+    identify = signed(people)
+    statement = identify(rowan)
+    assert statement is not None and statement.subject == people.permanent_id(rowan)
+    people.first_admissions = None
+    assert people.permanent_id(rowan) is None and identify(rowan) is None
