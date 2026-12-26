@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 from batten.hosting.databricks._deployment import (
@@ -10,12 +11,13 @@ from batten.hosting.databricks._deployment import (
     bounded,
     object_fields,
 )
+from batten.hosting.databricks._install import write_operator_install
 from batten.hosting.databricks._preparation import (
     OWN_BUNDLE,
+    authors_notice,
     named,
     prepare,
     read_roles,
-    write_operator_install,
 )
 from batten.hosting.databricks._relational import data_binding
 from batten.hosting.local.artifacts import ArgumentParser, parse_json
@@ -29,6 +31,18 @@ def main() -> None:
     parser.add_argument("directory", type=Path)
     parser.add_argument("identities", type=Path)
     parser.add_argument("resource")
+    who = parser.add_mutually_exclusive_group(required=True)
+    who.add_argument(
+        "--authors",
+        help="the principals, user:<address>, comma-separated, whose approval of their "
+        "own release is refused; written into the environment document",
+    )
+    who.add_argument(
+        "--no-authors",
+        action="store_true",
+        help="name no authors: the stop on approving one's own release is off for "
+        "this deployment",
+    )
     parser.add_argument(
         "--capabilities",
         type=Path,
@@ -105,24 +119,26 @@ def main() -> None:
         value = parse_json(bounded(args.data_binding).decode())
         fields = object_fields(value, "provider settings", "data binding")
         chosen = data_binding(fields["provider"], fields["settings"])
-    print(
-        prepare(
-            args.bundle,
-            args.directory,
-            args.identities,
-            args.resource,
-            args.jobs,
-            args.capabilities,
-            chosen,
-            EMBEDDED if args.embedded else STANDALONE,
-            named(args.operations),
-            read_roles(args.operation_roles),
-            entitlements=named(args.entitlements),
-            job_operations=args.job_operation,
-            wheels=args.wheels,
-            source=args.app_source,
-        )
+    authors = [] if args.no_authors else args.authors.split(",")
+    digest = prepare(
+        args.bundle,
+        args.directory,
+        args.identities,
+        args.resource,
+        args.jobs,
+        args.capabilities,
+        chosen,
+        EMBEDDED if args.embedded else STANDALONE,
+        named(args.operations),
+        read_roles(args.operation_roles),
+        entitlements=named(args.entitlements),
+        job_operations=args.job_operation,
+        wheels=args.wheels,
+        source=args.app_source,
+        authors=authors,
     )
+    print(digest)
+    print(authors_notice(authors), file=sys.stderr)
     if args.operator_install is not None:
         write_operator_install(args.operator_install, args.wheels)
 

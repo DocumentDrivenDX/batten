@@ -11,6 +11,7 @@ from ._shim import write_shim
 from ._state import DEFAULT_LIFETIME, Call, Me, State
 
 PREFIXES = ("DATABRICKS_", "REQUESTS_CA_BUNDLE", "SSL_CERT_FILE", "SSL_CERT_DIR")
+KEPT = ("DATABRICKS_APP_",)
 
 
 class FakeWorkspace:
@@ -119,7 +120,7 @@ class FakeWorkspace:
         self._saved = {
             name: os.environ.get(name)
             for name in {*given, *os.environ}
-            if name.startswith(PREFIXES)
+            if name.startswith(PREFIXES) and not name.startswith(KEPT)
         }
         for name in self._saved:
             os.environ.pop(name, None)

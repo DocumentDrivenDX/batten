@@ -278,6 +278,7 @@ def prepared_release(
         folder / "capabilities.json",
         data_binding("batten.lakebase.prepared-worker", settings),
         wheels=folder / "wheels",
+        authors=["user:author@example.invalid"],
     )
 
 
@@ -335,7 +336,6 @@ def app_folder(
             "BATTEN_SECRET_SCOPE": ("value", names.scope),
             "BATTEN_ENVIRONMENT_SHA256": ("value", digest),
             "BATTEN_POSTGRES_RESOURCE": ("value", f"postgres:{names.project}/ledger"),
-            "BATTEN_MANIFEST_AUTHORS": ("value", "user:author@example.invalid"),
         }
         command = ["python", "-P", "app.py", "app.bab", "deployment"]
         shutil.copy(template / "app.py.template", target / "app.py")

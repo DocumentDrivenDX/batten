@@ -28,7 +28,8 @@ wheels, write `identities.json` and upload the source. An embedded deployment ha
 
    ```sh
    python scripts/prepare_databricks_app.py app.bab deployment identities.json \
-     postgres:example/embedded-host --capabilities examples/embedded-host/stores.json --embedded
+     postgres:example/embedded-host --capabilities examples/embedded-host/stores.json --embedded \
+     --authors user:author@example.com
    ```
 
 2. Put the printed SHA-256, the App's exact HTTPS origin and the approved resource in

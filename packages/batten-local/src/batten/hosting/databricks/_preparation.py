@@ -1,14 +1,9 @@
 from __future__ import annotations
 
-import hashlib
 import json
-import os
 import pkgutil
 import sys
-import urllib.error
-import urllib.request
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from importlib.metadata import version as installed_version
+from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Any, cast
 
@@ -23,9 +18,8 @@ from batten.hosting.local.artifacts import (
 from batten.umf_postgres.local.install_plan import INSTALL_PLAN, write_install_plan
 from batten.umf_postgres.local.prepared import PreparedCommand
 
-from . import _lock
+from ._authors import check_authors
 from ._channels import profile_of
-from ._declared import canonical
 from ._deployment import (
     CAPABILITIES_MODULE,
     CAPABILITY_REQUIREMENTS,
@@ -45,13 +39,9 @@ from ._deployment import (
     object_fields,
     pin,
 )
-from ._install_file import install_file
+from ._install import Published, declare_install
 from ._relational import DataBinding, binding_settings
 from ._stores_binding import STORES_PROVIDER, STORES_REQUIREMENT
-
-PROFILE = "databricks-apps"
-OPERATOR = "databricks-operator"
-INDEX = "https://pypi.org/pypi"
 
 OWN_BUNDLE = "application.bab"
 
@@ -77,83 +67,6 @@ def compile_install_statements(command: PreparedCommand) -> list[str]:
         raise ValueError("UMF physical deployment compilation refused")
     bundle = cast(dict[str, Any], compiled["bundle"])
     return [step["sql"] for step in bundle["steps"]]
-
-
-def published_wheels(names: Iterable[str]) -> list[str]:
-    """Batten's own wheels on PyPI at the version of the running `batten-local`."""
-    version = installed_version("novirhyza-batten-local")
-    lines = []
-    for name in sorted(names):
-        try:
-            with urllib.request.urlopen(f"{INDEX}/{name}/{version}/json") as response:
-                files = json.load(response)["urls"]
-        except urllib.error.HTTPError as error:
-            raise SystemExit(
-                f"{name} {version} is not on PyPI; pass the wheels instead"
-            ) from error
-        [found] = [
-            item["digests"]["sha256"]
-            for item in files
-            if item["filename"].endswith("-py3-none-any.whl")
-        ]
-        lines.append(f"{name}=={version} --hash=sha256:{found}")
-    return lines
-
-
-def declare_wheels(directory: Path) -> list[dict[str, str]]:
-    declared = []
-    for path in sorted(directory.glob("*.whl")):
-        name, version = path.name.split("-")[:2]
-        declared.append({
-            "name": canonical(name),
-            "version": version,
-            "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
-        })
-    return declared
-
-
-Published = Callable[[Iterable[str]], list[str]]
-
-
-def declare_install(
-    source: Path,
-    wheels: Path | None,
-    folder: Path,
-    published: Published | None = None,
-) -> dict[str, Any]:
-    """Writes the App's `requirements.txt` into `source` and declares it, and the wheels.
-    Without wheels, Batten's own distributions are pinned from PyPI at this version, or
-    by `published`."""
-    lock = _lock.load(PROFILE)
-    target = source / "requirements.txt"
-    if wheels is None:
-        pins = (published or published_wheels)(lock["own"])
-        target.write_text(install_file(lock, None, pins))
-        declared: dict[str, Any] = {}
-    else:
-        if wheels.resolve() != (source / "wheels").resolve():
-            raise ValueError(f"the wheels must be in {source / 'wheels'}")
-        target.write_text(install_file(lock, wheels))
-        declared = {"wheels": declare_wheels(wheels)}
-    return {
-        **declared,
-        "install": {
-            "path": Path(os.path.relpath(target, folder)).as_posix(),
-            "sha256": hashlib.sha256(target.read_bytes()).hexdigest(),
-        },
-    }
-
-
-def write_operator_install(target: Path, wheels: Path | None) -> None:
-    """Writes the operator's install file (ADR-025): Batten's own wheels from `wheels`, or
-    from PyPI at this version, and the operator's lock. It is not declared: the App never
-    installs it, and the operator's commands do not check how their environment was built."""
-    lock = _lock.load(OPERATOR)
-    if wheels is None:
-        published = published_wheels(lock["own"])
-        target.write_text(install_file(lock, None, published, application=False))
-    else:
-        target.write_text(install_file(lock, wheels, application=False))
 
 
 def write_descriptor(directory: Path, kind: str, payload: dict[str, Any]) -> bytes:
@@ -320,6 +233,15 @@ def write_operations(
     return written
 
 
+def authors_notice(authors: Sequence[str]) -> str:
+    if authors:
+        return "authors: " + ", ".join(authors)
+    return (
+        "no authors, control off: nobody is barred from approving their own release"
+        " on this deployment"
+    )
+
+
 def warn(operations: Sequence[str], grants: Mapping[str, object]) -> None:
     notice = refusal_notice(operations, grants)
     if notice is not None:
@@ -338,6 +260,7 @@ def prepare(
     operations: Sequence[Operation] | None = None,
     roles: Mapping[str, Collection[str]] | None = None,
     *,
+    authors: Sequence[str],
     entitlements: Mapping[str, object] | None = None,
     job_operations: Collection[str] = (),
     wheels: Path | None = None,
@@ -354,7 +277,8 @@ def prepare(
     application's, in `source / "wheels"`. Each is declared with its hash, and the host
     admits no other. The App's `requirements.txt` is always written into `source`, the App
     source directory (the parent of `folder` when omitted), and declared by its hash
-    (ADR-024)."""
+    (ADR-024). `authors` are the principals, `user:<address>`, whose approval of their own
+    release the ledger refuses; an empty list is allowed and turns that stop off."""
     data = data or DataBinding()
     folder.mkdir(parents=True, exist_ok=True)
     if (operations is None) != (roles is None):
@@ -481,6 +405,7 @@ def prepare(
             },
             "publish": {"publishers": [], "approvers": [], "approval": "none"},
             "data": {"resource": resource, "migration": "preserve"},
+            "authors": list(check_authors(list(authors))),
             **identities,
         },
     )

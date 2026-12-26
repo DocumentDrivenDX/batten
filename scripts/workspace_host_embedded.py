@@ -118,13 +118,14 @@ def prepare_job_release(
         data_binding("batten.lakebase.prepared-worker", settings),
         mode="embedded",
         wheels=folder / "wheels",
+        authors=["user:author@example.invalid"],
     )
 
 
 def operator_environment(root: Path, wheels: Path) -> Path:
     """The operator's locked environment (ADR-025) on this machine: Python 3.11, installed with
     pip from the hash-checked file, Batten's wheels and UMF's released migration runtime."""
-    from batten.hosting.databricks._preparation import write_operator_install
+    from batten.hosting.databricks._install import write_operator_install
 
     venv = root / "operator"
     python = subprocess.run(

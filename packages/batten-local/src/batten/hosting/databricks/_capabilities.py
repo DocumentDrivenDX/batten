@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from collections.abc import Callable, Container, Iterable, Mapping
+from collections.abc import Callable, Container, Mapping
 from dataclasses import dataclass, field, replace
 
 from batten.asgi import Transfers
@@ -41,12 +41,10 @@ from batten.messaging import PayloadCodec
 from batten.messaging import parse_requirements as parse_messaging
 from batten.network.egress.address import PUBLIC_ONLY
 from batten.permissions import (
-    LOCAL_POLICY,
     Ledger,
     Policy,
     Store,
     fold_principal,
-    principal_problem,
 )
 from batten.postgres import StoreFamily
 from batten.postgres.messaging import PostgresMessageStore
@@ -92,8 +90,6 @@ class MessagingOperator:
 class DatabricksBindings:
     ledger: Store | None = None
     host_ledger: bool = field(default=False, init=False)
-    authors: tuple[str, ...] = ()
-    policy: Policy = field(default_factory=Policy)
     hooks: Mapping[str, Hook] = field(default_factory=dict)
     secrets: SecretsBinding | None = None
     egress: EgressBinding | None = None
@@ -117,38 +113,11 @@ class DatabricksBindings:
     execution: Callable[[TablePort, Mapping[str, str]], Execution] | None = None
 
 
-def normalised(authors: Iterable[str]) -> tuple[str, ...]:
-    return tuple(dict.fromkeys(a for a in (item.strip() for item in authors) if a))
-
-
-def checked_authors(authors: Iterable[str], source: str) -> tuple[str, ...]:
-    found: list[str] = []
-    for item in authors:
-        entry = item.strip()
-        if not entry:
-            continue
-        problem = principal_problem(entry)
-        if problem is not None:
-            raise ValueError(
-                f"{source}: the author entry {entry!r} {problem};"
-                " write each author as user:<address>"
-            )
-        found.append(entry)
-    return tuple(dict.fromkeys(found))
-
-
-def identities(authors: Iterable[str]) -> frozenset[str]:
-    return frozenset(normalised(authors))
-
-
-def effective_bindings(
-    deployment: Deployment,
-    bindings: DatabricksBindings | None,
-    authors: tuple[str, ...] = (),
+def default_bindings(
+    deployment: Deployment, bindings: DatabricksBindings | None
 ) -> DatabricksBindings | None:
-    given_authors = checked_authors(authors, "BATTEN_MANIFEST_AUTHORS")
-    if bindings is not None:
-        checked_authors(bindings.authors, "the authors in the bindings")
+    """What the host runs on when the application gives none: empty bindings for a
+    release that composes only the permission ledger, none otherwise."""
     plan = deployment.stores
     if (
         bindings is None
@@ -157,24 +126,8 @@ def effective_bindings(
         and plan is not None
         and "permissions" in plan.components
     ):
-        return DatabricksBindings(authors=given_authors)
-    if bindings is None:
-        return bindings
-    own, given = normalised(bindings.authors), given_authors
-    if not given:
-        return bindings
-    if own:
-        if {fold_principal(a) for a in own} == {fold_principal(a) for a in given}:
-            return bindings
-        raise ValueError(
-            f"BATTEN_MANIFEST_AUTHORS ({', '.join(given)}) differs from the"
-            f" authors in the bindings ({', '.join(own)});"
-            " set the authors in one place"
-        )
-    built = replace(bindings, authors=given)
-    object.__setattr__(built, "host_ledger", bindings.host_ledger)
-    object.__setattr__(built, "host_realtime", bindings.host_realtime)
-    return built
+        return DatabricksBindings()
+    return bindings
 
 
 def with_ledger(
@@ -275,8 +228,6 @@ def _composed(deployment: Deployment, bindings: DatabricksBindings | None) -> No
         raise ValueError("a durable permission ledger is required")
     one_broker(deployment, bindings)
     check_browser("browser" in deployment.settings, bindings.browser)
-    if bindings.policy == LOCAL_POLICY:
-        raise ValueError("local default-allow policy refused on a deployed host")
     if (
         bindings.egress is not None
         and getattr(bindings.egress.transport, "address_policy", None)
@@ -300,7 +251,7 @@ async def compose_capabilities(
     check_bindings(deployment, bindings)
     if bindings.ledger is None:
         raise ValueError("a durable permission ledger is required")
-    ledger = Ledger(bindings.ledger, bindings.policy)
+    ledger = Ledger(bindings.ledger, Policy())
     application, revision = deployment.artifact.id, deployment.artifact.digest
     settings = deployment.settings
     await ledger.submit(
@@ -309,9 +260,9 @@ async def compose_capabilities(
         hashlib.sha256(revision.encode()).hexdigest(),
         permission_drafts(settings, bound_hosts(bindings.browser)),
         requested_by=REQUESTED_BY,
-        authors=normalised(bindings.authors),
+        authors=deployment.authors,
     )
-    configured = {fold_principal(a) for a in normalised(bindings.authors)}
+    configured = {fold_principal(a) for a in deployment.authors}
     for listed in await ledger.listing(application):
         recorded = {fold_principal(a) for a in listed.request.authors} - {
             fold_principal(REQUESTED_BY)

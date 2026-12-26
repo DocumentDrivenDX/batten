@@ -89,7 +89,9 @@ signed in, cannot.
   application that embeds the host starts such a job from its own entry point (`job_main`), which
   hands over its bindings and goes through the same checks.
 - The printed definitions carry the approved, non-secret settings as task parameters, because
-  serverless compute has no environment variables. A secret is refused there.
+  serverless compute has no environment variables. A secret is refused there. A job's task
+  parameters carry no authors: they are in the environment document, and the job refuses
+  `BATTEN_MANIFEST_AUTHORS`.
 
 **Drift signals to watch**: a second store implementation whose tests differ from the
 shared suite; a backend that re-executes `interrupted` runs.

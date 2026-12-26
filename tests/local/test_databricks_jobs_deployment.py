@@ -9,7 +9,7 @@ from unittest.mock import patch
 import pytest
 from _release import POLICY, release_archive
 from batten.contracts import Actor, OperationCall, OperationOutcome
-from batten.hosting.databricks import _deployment, _preparation
+from batten.hosting.databricks import _deployment, _install, _preparation
 from batten.hosting.databricks.__main__ import definitions_command, job_command, main
 from batten.hosting.databricks._deployment import Deployment, load
 from batten.hosting.databricks._job import (
@@ -67,6 +67,7 @@ def build(
         {"id": "submit", "authorization": POLICY},
     ),
     mode: str = "standalone",
+    authors: tuple[str, ...] = ("user:author@example.invalid",),
 ) -> tuple[Path, Path, str]:
     archive = release_archive(tmp_path, actions)
     people_file = tmp_path / "identities.json"
@@ -85,7 +86,7 @@ def build(
             "compile_install_statements",
             return_value=["SELECT 1"],
         ),
-        patch.object(_preparation, "published_wheels", published),
+        patch.object(_install, "published_wheels", published),
     ):
         approval = prepare(
             archive,
@@ -96,6 +97,7 @@ def build(
             capabilities_file,
             mode=mode,
             source=tmp_path,
+            authors=authors,
         )
     return archive, tmp_path, approval
 

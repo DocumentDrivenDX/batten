@@ -245,7 +245,8 @@ batten.serve(app)
   host can record the next call, and answers 503 when it cannot. With UMF tables it also answers 503,
   with `tables` set to `changed`, when the installed tables are no longer the ones the host started
   with, as after an [upgrade](#upgrade-umf-tables): restart the App then.
-- **Prepare** the deployment with `scripts/prepare_databricks_app.py --embedded`. It needs no
+- **Prepare** the deployment with `scripts/prepare_databricks_app.py --embedded`, and name the
+  release's authors with `--authors` (or `--no-authors`). It needs no
   renderer files. The stores binding must list `audit`, or the host refuses the deployment.
 - **Provision** with the standalone host's `--provision` command before you deploy. The embedded
   host reads the same environment variables and never migrates.
@@ -817,7 +818,9 @@ own wheel is refused in the operator's.
 both from the admitted release. It reaches no database and reads no credential, so it can run on
 another machine than the install.
 
-1. Prepare the deployment with `scripts/prepare_databricks_app.py`. Every `batten-databricks` command
+1. Prepare the deployment with `scripts/prepare_databricks_app.py`, naming the release's authors
+   with `--authors user:<address>` (`--no-authors` for none: the stop on an author approving their
+   own release is then off). Every `batten-databricks` command
    that takes `BUNDLE DEPLOYMENT` admits the release again, and needs the same two variables as the
    App. Without one, it is refused and names the variable.
 
@@ -1281,7 +1284,7 @@ host takes, in an installed module, and the roles file says who may call each:
 uv run python scripts/prepare_databricks_app.py app.bab deployment identities.json \
   postgres:example/app --embedded --data-binding data.json --capabilities capabilities.json \
   --operations approval_desk.operations:DECLARED --operation-roles roles.json \
-  --entitlements approval_desk.operations:ENTITLEMENTS
+  --entitlements approval_desk.operations:ENTITLEMENTS --authors user:author@example.com
 ```
 
 ```json

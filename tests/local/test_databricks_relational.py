@@ -57,6 +57,7 @@ def admitted(tmp_path: Path, data: DataBinding):
         None,
         data,
         source=directory,
+        authors=("user:author@example.invalid",),
     )
     return load(directory, archive, approval)
 

@@ -23,6 +23,7 @@ from batten.network.egress import RawResponse
 from batten.network.egress.address import PUBLIC_ONLY
 from batten.postgres import ConnectionSource, SourceSettings
 from batten.postgres.permissions import LedgerKeys, PostgresEventStore
+from batten.testing import FakeWorkspace
 from job_release import JobsApi
 from pgsupport import LOGIN, PgServer
 from test_databricks_capabilities import approve
@@ -165,8 +166,22 @@ def place(
     monkeypatch: pytest.MonkeyPatch,
     pg_server: PgServer,
     new_database: Callable[[bool], str],
+) -> Generator[JobPlace]:
+    with FakeWorkspace() as workspace:
+        yield staged_place(
+            monkeypatch,
+            tmp_path,
+            pg_server,
+            JobPlace(monkeypatch, tmp_path, pg_server, new_database(True), workspace),
+        )
+
+
+def staged_place(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    pg_server: PgServer,
+    found: JobPlace,
 ) -> JobPlace:
-    found = JobPlace(monkeypatch, tmp_path, pg_server, new_database(True))
 
     @contextmanager
     def stage(*_: object) -> Generator[tuple[Any, Path]]:

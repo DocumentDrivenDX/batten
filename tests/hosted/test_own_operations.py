@@ -21,6 +21,7 @@ from batten.hosting.databricks import _deployment, _serving
 from batten.hosting.databricks.embedded import DatabricksBindings
 from batten.runtime import Host
 from batten.tables import TablePort
+from batten.testing import FakeWorkspace, Me
 from batten.umf_postgres.local.tables import grant_batch
 from hosted_fixtures import lakebase_fake
 from lakebase_fake import APP, LakebaseFake
@@ -98,7 +99,15 @@ def hosts(monkeypatch: pytest.MonkeyPatch) -> list[Host]:
 async def place(
     request: pytest.FixtureRequest, lakebase_fake: LakebaseFake, tmp_path: Path
 ) -> AsyncGenerator[Place, None]:
-    with lakebase_fake.database() as database:
+    people = {
+        person: Me(
+            SUBJECTS[person].split("@")[0],
+            person.removeprefix("user:"),
+            {"reviewers": "reviewers"} if person == BEN else {},
+        )
+        for person in SUBJECTS
+    }
+    with lakebase_fake.database() as database, FakeWorkspace(people=people) as ws:
         found = Place(
             lakebase_fake,
             database,
@@ -106,6 +115,7 @@ async def place(
             request.param,
             DatabricksBindings(execution=Desk, hooks=HOOKS),
             workspace,
+            ws,
             authorization=None,
             operations=OPERATIONS,
             may_call=MAY_CALL,

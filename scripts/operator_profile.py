@@ -65,12 +65,13 @@ def wheels_and_deployment(root: Path) -> tuple[Path, Path, str, list[Path]]:
         data=DataBinding(HOSTED),
         wheels=wheels,
         source=root / "source",
+        authors=["user:author@example.invalid"],
     )
     return archive, folder, approval, sorted(wheels.glob("*.whl"))
 
 
 def operator_environment(root: Path, wheels: Path) -> Path:
-    from batten.hosting.databricks._preparation import write_operator_install
+    from batten.hosting.databricks._install import write_operator_install
 
     runtime = root / "runtime"
     runtime.mkdir()
