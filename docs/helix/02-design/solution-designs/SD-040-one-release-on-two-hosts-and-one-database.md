@@ -498,8 +498,8 @@ Two more pieces of the identity component are SD-039's, and their grants are set
   `person_id`, `address` and `fold_key`; its insert policy admits only a `person_id` with the `invited:`
   prefix that has no `identity_ended` row. It may not update or delete. A refused insert aborts the
   transaction it is in, so the door does not attempt one for a person with the ended mark (one linked back
-  after `person-end`) and the sign-in goes on. A person whose current address is cleared is given one again
-  at their next sign-in whose email counts as verified, which the recovery step of 4.1 relies on.
+  after `person-end`) and the sign-in goes on. When the door writes a row, and with which address, is
+  SD-039 3.10's; the recovery step of 4.1 relies on its writing a person's address again after a clear.
 - **The ended mark.** `identity_ended (application, person_id, ended_at, login)`, keyed by (application,
   person_id) so that it is set once; `ended_at` and `login` are filled by the database. The outside role may
   only select from it.
@@ -618,6 +618,7 @@ design above, each item is marked **reading**, **forging** or **denying service*
 | 9 | Use the shared database's compute and connections until staff calls slow down or fail | denying service |
 | 10 | Start `joined` as often as it likes, with admission ids only; the job is idempotent but costs compute | denying service |
 | 11 | Leave forgeries that outlast the compromise. A link it writes keeps sending its pair to the chosen `invited:` id on a rebuilt host, because a link cannot be ended, only rebound by the operator. And through the automatic merge (SD-039 3.10), it can insert a current address in `identity_addresses` for any live, unended `invited:` person, and so claim that person for a later merge: whoever next signs in under a new pair with that address verified is merged into them, the attacker with an address it controls or a later invitee drawn into an id the attacker holds. If another person already holds the address, the merge is refused (`merge_ambiguous`) instead. It is a known limit of the accepted design, bounded as item 2 is: only `invited:` ids with no ended mark, only rows the outside role may insert, never a staff id; the operator's recovery below finds and clears the rows | forging (persists after the compromise) |
+| 12 | Write one address as current for many `invited:` people, so that every later merge for that address is refused (`merge_ambiguous`) until the operator settles it. The recovery below clears it | denying service |
 
 **Closed by the design, and how.**
 
@@ -640,6 +641,7 @@ design above, each item is marked **reading**, **forging** or **denying service*
 - **Messaging, vector, model, services and platform:** refused for a person-only deployment.
 - **Rebinding or deleting a person link:** the outside role may only insert a link for an `invited:` id, marked with its login and the database's time (3.9); only the operator's command rebinds, and nobody deletes.
 - **Binding one pair to two ids:** the trigger and the door rule of 3.9.
+- **A merge between the rebuild and the recovery:** recovery comes before traffic (below).
 - **Agent and graph stores:** never granted.
 - **Host material:** one per host.
 - **Secret scopes, other jobs, `CAN_MANAGE`, volumes and the model:** 3.9.
@@ -647,7 +649,7 @@ design above, each item is marked **reading**, **forging** or **denying service*
 - **Outside people's sessions:** they are SD-039's, and add nothing beyond item 1.
 
 **What a leak of the container host's service principal secret gives**, without the host's process: it can
-mint the database credential, so items 2 to 9 and 11 of this table, and run `joined`, item 10. Item 1 also
+mint the database credential, so items 2 to 9, 11 and 12 of this table, and run `joined`, item 10. Item 1 also
 needs the `outside` identity key. SD-038's owner question cites these rows.
 
 **Recovery after a compromise of the container host,** once the host is rebuilt with a new key, login
@@ -660,8 +662,11 @@ confirmed is rebound with `person-link` to the id its pair's own confirmed admis
 none is rebound to a new id the operator ends with `person-end`, so it signs in as nobody with any access. An
 admission that cannot be confirmed is ended with `removed_at`. The operator also clears, by inserting a row
 with no address, every current address in `identity_addresses` whose newest row the container host's login
-wrote inside the window. Those people miss one automatic merge and set their address again at their next
-verified sign-in (SD-039 3.10). Addresses left in link and admission rows need nothing, because the merge
+wrote inside the window. Those people miss one automatic merge until the door writes their address again
+(SD-039 3.10). **Recovery comes before traffic:** the rebuilt host is given no sign-in until the clearing has
+run. Otherwise the attacker could sign in under a new pair between the rebuild and the clearing and merge
+into a person whose address it rewrote, and that link, written by the rebuilt host's login after the window,
+is one the listing above would not find. The runbook step says so. Addresses left in link and admission rows need nothing, because the merge
 never reads them. No further mechanism is added for a taken-over container host: what it can still do is
 this table's, with this recovery.
 
@@ -670,11 +675,11 @@ later subset lists one, its rows come back into this table first.
 
 Items 3, 5 and 8 could be removed by row rules on the stores by host: invitations, admissions and the ledger
 limited to each host's own rows, and the database's statistics hidden. That is about 3 to 4 days (section
-10). Items 1, 2, 6, 7, 9, 10 and 11 stay with any split:
+10). Items 1, 2, 6, 7, 9, 10, 11 and 12 stay with any split:
 
 - items 1 and 2 are the container host's job, and item 11 follows from item 2 and the automatic merge;
 - item 6 is what a channel shared by both hosts is for;
-- items 7, 9 and 10 need limits per login on the database.
+- items 7, 9 and 10 need limits per login on the database, and item 12 follows from the merge as item 11 does.
 
 ### 4.2 Other limits
 
