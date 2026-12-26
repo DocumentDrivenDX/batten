@@ -187,7 +187,7 @@ def _notify(
         secrets=secrets.source if secrets is not None else _NoSecrets(),
         key_for=secrets.bindings if secrets is not None else {},
         transport=HttpsTransport(),
-    ).binding
+    )
 
 
 def load_profile(

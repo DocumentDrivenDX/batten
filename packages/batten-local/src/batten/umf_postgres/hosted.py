@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import random
+import re
 import threading
 import time
 from collections import deque
@@ -9,6 +10,7 @@ from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
 from concurrent.futures import Future
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import psycopg
@@ -44,6 +46,24 @@ class NotConnected(Exception):
 
 
 REJECTIONS = ("authentication failed", "authentication token", "oauth: ")
+UNVERIFIED = (
+    "certificate verify failed",
+    "root certificate file",
+    "system root certificate",
+)
+# https://github.com/postgres/postgres/blob/REL_18_STABLE/src/interfaces/libpq/fe-secure-common.c
+UNNAMED = re.compile(
+    r'server certificate for ".*" (\(and \d+ other names?\) )?does not match host name "'
+    r"|could not get server's host name from server certificate"
+)
+CERTIFICATE_HOST_MISMATCH = (
+    "database_certificate_host_mismatch: the server's certificate does not name the "
+    "host the connection was made to"
+)
+CERTIFICATE_UNVERIFIED = (
+    "database_certificate_unverified: the server's certificate did not verify against "
+    "the root store (the locked certifi bundle, or BATTEN_LAKEBASE_CA_FILE when set)"
+)
 
 
 class DatabaseUnreachable(psycopg.OperationalError):
@@ -66,6 +86,10 @@ def connection_failure(error: Exception) -> str:
         return "database_unavailable"
     if _rejected(error):
         return LOGIN_REJECTED
+    if UNNAMED.search(str(error)):
+        return CERTIFICATE_HOST_MISMATCH
+    if any(text in str(error).lower() for text in UNVERIFIED):
+        return CERTIFICATE_UNVERIFIED
     return f"database_unavailable ({error.sqlstate or 'no SQLSTATE'})"
 
 
@@ -259,22 +283,37 @@ class HostedConnection:
                 await connection.close()
 
 
+def root_store(override: str | None) -> str:
+    """The roots a Lakebase server certificate is verified against: the operator's file,
+    or the locked certifi bundle. Never the TLS library's default paths, which the
+    bundled libpq of `psycopg-binary` resolves inside its own build tree."""
+    import certifi
+
+    path = Path(override or certifi.where())
+    try:
+        with path.open("rb") as bundle:
+            bundle.read(1)
+    except OSError as error:
+        raise ValueError(
+            f"the root certificate bundle {path} cannot be read: {error.strerror}"
+        ) from None
+    return str(path)
+
+
 def lakebase_connection(
     endpoint: LakebaseEndpoint,
     credentials: LakebaseCredentials,
     *,
     root_cert: str | None = None,
 ) -> HostedConnection:
-    root = root_cert or ("system" if psycopg.pq.version() >= 160000 else None)
     options: dict[str, Any] = {
         "host": endpoint.host,
         "port": endpoint.port,
         "dbname": endpoint.database,
         "user": endpoint.user,
         "sslmode": "verify-full",
+        "sslrootcert": root_store(root_cert),
     }
-    if root is not None:
-        options["sslrootcert"] = root
     return HostedConnection(
         make_conninfo(**options), credentials.password_sync, credentials.invalidate
     )

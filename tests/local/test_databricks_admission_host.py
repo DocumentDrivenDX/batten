@@ -14,6 +14,7 @@ from batten.hosting.databricks import __main__ as standalone
 from batten.hosting.databricks import _person_cli, _serving
 from batten.hosting.databricks._deployment import Deployment
 from batten.hosting.databricks.identity import DatabricksIdentities, Verified
+from batten.testing import FakeWorkspace, Me
 from batten.umf_postgres.hosted import HostedConnection
 from pgsupport import LOGIN, PROVISIONER, PgServer, q
 from starlette.testclient import TestClient
@@ -35,14 +36,25 @@ ANA = {"email": "ana@example.org", "user": "11@456"}
 
 
 class Host:
-    def __init__(self, path: Path, server: PgServer, database: str) -> None:
+    def __init__(
+        self,
+        path: Path,
+        server: PgServer,
+        database: str,
+        workspace: FakeWorkspace | None = None,
+    ) -> None:
         self.path, self.server, self.database = path, server, database
+        self.workspace = workspace
         self.now, self.worker = 0.0, Provider()
         self.people: dict[str, Verified] = {}
         self.join("11", "ana@example.org", GROUP)
 
     def join(self, user: str, email: str, *groups: str) -> None:
         self.people[f"tok-{user}"] = (user, email, frozenset(groups))
+        if self.workspace is not None:
+            self.workspace.add_person(
+                f"tok-{user}", Me(user, email, {g: g for g in groups})
+            )
 
     async def verify(self, token: str) -> Verified | None:
         return self.people.get(token)
@@ -125,7 +137,7 @@ def test_joining_the_group_lets_somebody_in_and_leaving_it_puts_them_out(
     with host.instance() as client:
         assert run(client, ANA).json()["status"] == "succeeded"
         shown = client.get("/api/session", headers=headers(**ANA)).json()["actor"]
-        assert (shown["key"], shown["roles"]) == ("workspace-user:11", ["worker"])
+        assert (shown["roles"], "key" in shown) == (["worker"], False)
         host.join("22", "ben@example.org", OTHER)
         refused = run(client, ben)
         assert (refused.status_code, refused.json()) == (

@@ -95,6 +95,12 @@ Each resolution is captured as purpose, invocation, actor and outcome. The value
 source key and the source location are never captured. A failed resolution reports the
 purpose only.
 
+A host provider's read of an operator credential, for a notification channel or the ontology
+gateway, is recorded like a resolution, as `secret:<purpose>:host:notify:<channel>` or
+`secret:<purpose>:host:ontology`. What permits it is the capability's own permission, such as
+`notify/channel/<id>`; a decision on `secrets/use/<purpose>` governs an application resolving
+the value itself.
+
 ## Error Semantics
 
 | Condition | Error | Retry |

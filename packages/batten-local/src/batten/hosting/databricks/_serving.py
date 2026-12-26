@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import time
-from collections.abc import AsyncGenerator, Callable, Mapping
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import AbstractContextManager, asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -29,7 +29,7 @@ from ._agents import agent_route, check_agents, opened_agents
 from ._capabilities import (
     DatabricksBindings,
     check_bindings,
-    effective_bindings,
+    default_bindings,
     with_ledger,
     with_realtime,
 )
@@ -38,7 +38,14 @@ from ._credentials import CEILING_SECONDS
 from ._deployment import Deployment
 from ._invited import InvitedPeople, LateHost, Served, caller_of
 from ._signed import signed_person
-from ._stage import check_execution, entitlement_source, stage, stage_tables
+from ._stage import (
+    ServedApplication,
+    ServedTables,
+    check_execution,
+    entitlement_source,
+    stage,
+    stage_tables,
+)
 from ._stores import durable_audit, roster_pins, store_family, with_settings
 from .identity import DatabricksIdentities
 
@@ -108,6 +115,7 @@ class Running:
     runtime: AgentRuntime | None
     capabilities: HostCapabilities | None
     purposes: frozenset[str]
+    tables: Callable[[], Awaitable[bool]] | None = None
 
     async def drain(self) -> None:
         await end_streams(self.live)
@@ -161,7 +169,6 @@ class Serving:
         identities: DatabricksIdentities,
         bindings: DatabricksBindings | None,
         ledger_key: bytes | None,
-        authors: tuple[str, ...],
         limits: Limits,
         host_material: bytes | None = None,
         identity_key: str | None = None,
@@ -174,7 +181,7 @@ class Serving:
             )
         self._material, self._identity_key = host_material, identity_key
         self.deployment, self.identities, self.limits = deployment, identities, limits
-        self.bindings = effective_bindings(deployment, bindings, authors)
+        self.bindings = default_bindings(deployment, bindings)
         check_bindings(deployment, self.bindings)
         check_agents(deployment, self.bindings)
         self._own = None if self.bindings is None else self.bindings.execution
@@ -323,6 +330,13 @@ class Serving:
                                 runtime,
                                 capabilities,
                                 person_purposes(deployment, live),
+                                (
+                                    provider.installed_unchanged
+                                    if isinstance(
+                                        provider, (ServedTables, ServedApplication)
+                                    )
+                                    else None
+                                ),
                             )
             finally:
                 self.identities.open_door(None)

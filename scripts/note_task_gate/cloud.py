@@ -191,8 +191,9 @@ def replay_apps(stage, origin, token, exercise, catalog_reader=None):
     def diagnostics():
         request = urllib.request.Request(
             origin + "/__fixture/diagnostics",
-            headers={"Authorization": "Bearer " + token, "Origin": origin},
+            headers={"Origin": origin},
         )
+        request.add_unredirected_header("Authorization", "Bearer " + token)
         with urllib.request.urlopen(request, timeout=30) as reply:
             return json.load(reply)
 

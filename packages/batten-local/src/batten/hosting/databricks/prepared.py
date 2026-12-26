@@ -10,7 +10,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 from starlette.routing import BaseRoute, Route
 
-from ._gate import NO_STORE, RequestGate
+from ._gate import NO_STORE, RequestGate, answer_options
 from ._serving import hostname_of
 from .identity import DatabricksPersonIdentities
 
@@ -34,7 +34,10 @@ def create_app(
         async with host:
             if not await host.admit(host.config.artifact):
                 raise RuntimeError("prepared application admission refused")
-            yield
+            try:
+                yield
+            finally:
+                await answered()
 
     async def invoke(request: Request) -> Response:
         return await operations.invoke(request, cast(Actor, request.state.actor))
@@ -54,6 +57,7 @@ def create_app(
         log=lambda: host.services.observations,
         headers=NO_STORE,
     )
+    answered = answer_options(app, lambda: host.services.observations)
     return app
 
 

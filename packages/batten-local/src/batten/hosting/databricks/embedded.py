@@ -9,6 +9,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
+from batten.asgi import OptionsAnswer, cors_from_environment
 from batten.capabilities import InvocationContext
 from batten.contracts import Actor, OperationCall, OperationOutcome
 from batten.postgres.audit import PostgresAudit
@@ -24,7 +25,6 @@ from ._deployment import EMBEDDED, Deployment
 from ._environment import (
     admit,
     audit_from_environment,
-    authors_from_environment,
     identity_key_from_environment,
     key_from_environment,
     material_from_environment,
@@ -66,6 +66,7 @@ class Readiness:
     ready: bool
     host: str
     audit: str
+    tables: str
     agent_store: str
     identity: str
 
@@ -87,8 +88,12 @@ class _Front:
 
 
 class EmbeddedHost:
-    def __init__(
-        self,
+    def __init__(self, *_: object, **__: object) -> None:
+        raise TypeError("an EmbeddedHost is made by EmbeddedHost.from_environment")
+
+    @classmethod
+    def _create(
+        cls,
         deployment: Deployment,
         database: HostedConnection | str,
         *,
@@ -97,12 +102,43 @@ class EmbeddedHost:
         verifier: TokenVerifier | None,
         bindings: DatabricksBindings | None = None,
         ledger_key: bytes | None = None,
-        authors: tuple[str, ...] = (),
         limits: Limits | None = None,
         liveness: str = "/healthz",
         realtime_keepalive: float = 15.0,
         host_material: bytes | None = None,
         identity_key: str | None = None,
+    ) -> EmbeddedHost:
+        host = object.__new__(cls)
+        host._setup(
+            deployment,
+            database,
+            origin,
+            audit,
+            verifier,
+            bindings,
+            ledger_key,
+            limits,
+            liveness,
+            realtime_keepalive,
+            host_material,
+            identity_key,
+        )
+        return host
+
+    def _setup(
+        self,
+        deployment: Deployment,
+        database: HostedConnection | str,
+        origin: str,
+        audit: Path,
+        verifier: TokenVerifier | None,
+        bindings: DatabricksBindings | None,
+        ledger_key: bytes | None,
+        limits: Limits | None,
+        liveness: str,
+        realtime_keepalive: float,
+        host_material: bytes | None,
+        identity_key: str | None,
     ) -> None:
         if deployment.mode != EMBEDDED:
             raise ValueError("the deployment was not prepared for an embedded host")
@@ -120,13 +156,13 @@ class EmbeddedHost:
             self._identities,
             bindings,
             ledger_key,
-            authors,
             limits,
             host_material,
             identity_key,
         )
         self._liveness, self._keepalive = liveness, realtime_keepalive
-        self._gated = self._draining = False
+        self._front: OptionsAnswer | None = None
+        self._gated = self._fronted = self._draining = False
         self._started: Running | None = None
         self._router: Router | None = None
 
@@ -143,7 +179,7 @@ class EmbeddedHost:
         budget = ConnectionBudget.from_environment(
             agents=stores is not None and stores.agent_schema is not None
         )
-        return cls(
+        return cls._create(
             admitted,
             connection_for(admitted.data, max_concurrent=budget.calls),
             origin=origin_from_environment(),
@@ -151,7 +187,6 @@ class EmbeddedHost:
             verifier=verifier_from_environment(),
             bindings=bindings,
             ledger_key=key_from_environment(admitted),
-            authors=authors_from_environment(),
             limits=Limits(
                 budget.stores,
                 budget.agents,
@@ -174,6 +209,15 @@ class EmbeddedHost:
         )
         return _Front(app, self, gate)
 
+    def front(self, app: ASGIApp) -> ASGIApp:
+        self._front = OptionsAnswer(
+            app,
+            log=lambda: None if self._started is None else self._started.log,
+            policy=cors_from_environment(),
+            on_start=lambda: setattr(self, "_fronted", True),
+        )
+        return self._front
+
     def alive(self, scope: Scope) -> bool:
         return scope["path"] == self._liveness and scope["method"] in {"GET", "HEAD"}
 
@@ -185,6 +229,11 @@ class EmbeddedHost:
     async def open(self) -> AsyncGenerator[EmbeddedHost, None]:
         if not self._gated:
             raise RuntimeError("the request gate is not installed on the application")
+        if not self._fronted:
+            raise RuntimeError(
+                "the application is not served through the host's front layer: "
+                "serve batten.front(app), or call batten.serve(app)"
+            )
         if self._started is not None:
             raise RuntimeError("the embedded host is already open")
         async with self._serving.running(lambda _log: None) as started:
@@ -193,6 +242,8 @@ class EmbeddedHost:
                 yield self
             finally:
                 self._draining = True
+                if self._front is not None:
+                    await self._front.drain()
         self._started, self._router, self._draining = None, None, False
 
     def _routes(self, started: Running) -> Router:
@@ -303,26 +354,41 @@ class EmbeddedHost:
         started = self._started
         token = "token" if self._identities.verifies_tokens else "headers"
         if started is None or started.family is None:
-            return Readiness(False, "closed", "unknown", "unknown", token)
+            return Readiness(False, "closed", "unknown", "unknown", "unknown", token)
         record = PostgresAudit(started.family.source, started.family.scope)
         audit = "ready" if await record.ready() else "unavailable"
         host = "draining" if self._draining else await started.host.readiness()
+        tables = await _tables(started, audit == "ready")
         return Readiness(
-            host == "running" and audit == "ready",
+            host == "running" and audit == "ready" and tables in {"ready", "none"},
             host,
             audit,
+            tables,
             "none" if started.agents is None else "open",
             token,
         )
 
     async def drain(self) -> None:
         self._draining = True
+        if self._front is not None:
+            await self._front.drain()
         if self._started is not None:
             await self._started.drain()
 
     def serve(self, app: ASGIApp) -> None:
         port = int(os.environ["DATABRICKS_APP_PORT"])
-        serve(app, port, self.drain)
+        serve(self.front(app), port, self.drain)
+
+
+async def _tables(started: Running, reachable: bool) -> str:
+    if started.tables is None:
+        return "none"
+    if not reachable:
+        return "unavailable"
+    try:
+        return "ready" if await started.tables() else "changed"
+    except Exception:
+        return "unavailable"
 
 
 def _person(request: Request) -> Actor:

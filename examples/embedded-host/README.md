@@ -9,6 +9,9 @@ dev workspace on 2026-12-15 with a stand-in worker, past one hour and through a 
 Every route needs a person signed in through Databricks, `/` included. The host answers `/healthz`
 without one, but the Databricks Apps proxy answers that path itself and never asks the host.
 
+The host answers every `OPTIONS` request itself with an empty `204`, before the gate and before
+this application's routes (`batten.serve` installs the layer).
+
 `POST /submit` takes an optional `Idempotency-Key` header, a UUID. Send the same key when you repeat a
 request whose answer you lost, and the action is not run twice.
 
@@ -25,7 +28,8 @@ wheels, write `identities.json` and upload the source. An embedded deployment ha
 
    ```sh
    python scripts/prepare_databricks_app.py app.bab deployment identities.json \
-     postgres:example/embedded-host --capabilities examples/embedded-host/stores.json --embedded
+     postgres:example/embedded-host --capabilities examples/embedded-host/stores.json --embedded \
+     --authors user:author@example.com
    ```
 
 2. Put the printed SHA-256, the App's exact HTTPS origin and the approved resource in
@@ -38,4 +42,4 @@ wheels, write `identities.json` and upload the source. An embedded deployment ha
      --provision RUNTIME_ROLE
    ```
 
-4. Deploy the App. `GET /api/readiness`, signed in, says whether the host can record a call.
+4. Deploy the App. `GET /api/readiness`, signed in, says whether the host can record a call and, with UMF tables, whether the installed tables are still the ones the host started with.

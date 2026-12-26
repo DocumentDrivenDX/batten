@@ -9,7 +9,7 @@ migration, and `tables-migrate` must install it, with the released runtime, and 
 batch role on a local PostgreSQL 18 that stands in for Lakebase. The operator profile's check must
 refuse the environment once the application wheel is installed into it, and the App's
 check (`databricks-apps`) must refuse the operator environment. Runs on the lock's
-targets: Linux x86_64 or macOS arm64, with Python 3.11.
+targets: Linux x86_64, Linux aarch64 or macOS arm64, with Python 3.11.
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ from host_locks import OWN, ROOT, UMF_RUNTIME
 
 PATHS = [ROOT / OWN["novirhyza-batten-local"] / "src", ROOT / "tests/lakebase"]
 
-TARGETS = {("linux", "x86_64"), ("darwin", "arm64")}
+TARGETS = {("linux", "x86_64"), ("linux", "aarch64"), ("darwin", "arm64")}
 CHECK = """
 import json, sys
 from batten.hosting.databricks import _declared, _deployment
@@ -39,8 +39,8 @@ _deployment.check_installed(wheels, None, sys.argv[2])
 
 
 def wheels_and_deployment(root: Path) -> tuple[Path, Path, str, list[Path]]:
+    from batten.hosting.databricks._preparation import prepare
     from batten.hosting.databricks._relational import HOSTED, DataBinding
-    from prepare_databricks_app import prepare
     from table_deployment import AUTHORIZATION, RESOURCE, bundle, roster, unseeded
 
     wheels = root / "source" / "wheels"
@@ -65,12 +65,13 @@ def wheels_and_deployment(root: Path) -> tuple[Path, Path, str, list[Path]]:
         data=DataBinding(HOSTED),
         wheels=wheels,
         source=root / "source",
+        authors=["user:author@example.invalid"],
     )
     return archive, folder, approval, sorted(wheels.glob("*.whl"))
 
 
 def operator_environment(root: Path, wheels: Path) -> Path:
-    from app_install import write_operator_install
+    from batten.hosting.databricks._install import write_operator_install
 
     runtime = root / "runtime"
     runtime.mkdir()
@@ -167,7 +168,8 @@ def main() -> None:
         11,
     ):
         sys.exit(
-            "operator_profile: runs only on Linux x86_64 or macOS arm64 with Python 3.11"
+            "operator_profile: runs only on Linux x86_64 or aarch64, or macOS arm64, "
+            "with Python 3.11"
         )
     sys.path += [str(path) for path in PATHS]
     with tempfile.TemporaryDirectory() as work:
@@ -180,7 +182,7 @@ def main() -> None:
         refuse(
             "of the App on the operator environment",
             check(python, built, "databricks-apps"),
-            "umf-codegen 0.10.24 (locked absent)"
+            "umf-migration-runtime 0.10.24 (locked absent)"
             if sys.platform == "linux"
             else "darwin-arm64-py3.11 is not a locked target",
         )

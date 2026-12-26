@@ -15,7 +15,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-BUNDLE = "/etc/ssl/certs/ca-certificates.crt"
 failures: list[str] = []
 lines: list[str] = []
 STAMP = time.strftime("%H%M%S")
@@ -78,6 +77,7 @@ def connector(
 ) -> Callable[[], Any]:
     import psycopg
     from batten.lakebase._credentials import workspace_generate
+    from batten.umf_postgres.hosted import root_store
 
     def connect() -> Any:
         token = password or workspace_generate(config["endpoint"])
@@ -87,7 +87,7 @@ def connector(
             user=user,
             password=token,
             sslmode="verify-full",
-            sslrootcert=BUNDLE,
+            sslrootcert=root_store(None),
             connect_timeout=15,
         )
 
@@ -263,11 +263,16 @@ async def runtime_checks(
 ) -> None:
     from batten.graph import ABSENT, PutNode, Ref
     from batten.hosting.databricks._graph import graph_binding
+    from batten.umf_postgres.hosted import root_store
     from psycopg import errors
+    from psycopg.conninfo import make_conninfo
 
-    dsn = (
-        f"postgresql://{name}@{config['host']}/{config['database']}"
-        f"?sslmode=verify-full&sslrootcert={BUNDLE}"
+    dsn = make_conninfo(
+        host=config["host"],
+        dbname=config["database"],
+        user=name,
+        sslmode="verify-full",
+        sslrootcert=root_store(None),
     )
     release: Any = Release(SPEC)
     binding = graph_binding(release, dsn, password=lambda: password, bun=bun)

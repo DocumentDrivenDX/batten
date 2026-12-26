@@ -42,6 +42,14 @@ class HostNames:
         return f"{self.branch}/endpoints/primary"
 
     @property
+    def job_prefix(self) -> str:
+        return f"{PREFIX}host-{self.token}-job"
+
+    @property
+    def job_names(self) -> tuple[str, str]:
+        return (f"{self.job_prefix}.job.stamp", f"{self.job_prefix}.schedule.tick")
+
+    @property
     def folder(self) -> str:
         return f"{PREFIX}host-{self.token}"
 
@@ -56,7 +64,8 @@ def plan(names: HostNames) -> list[str]:
 
 
 def workspace(profile: str) -> tuple[str, str, str]:
-    """The operator's email and SCIM id, and the workspace id (the proxy forwards `id@workspace`)."""
+    """The operator's email and SCIM id, and the workspace id (the proxy forwards
+    `id@workspace`)."""
     me = json.loads(databricks(profile, "current-user", "me"))
     env = json.loads(databricks(profile, "auth", "env"))["env"]
     found = re.search(r"adb-(\d+)", env["DATABRICKS_HOST"])

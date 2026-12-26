@@ -4,6 +4,7 @@ import asyncio
 import json
 from pathlib import Path
 
+from batten.umf_postgres.hosted import root_store
 from psycopg.conninfo import make_conninfo
 
 CONFIG: dict[str, str] = {}
@@ -39,5 +40,5 @@ def conninfo() -> str:
         dbname=setting("DATABASE"),
         user=setting("USER"),
         sslmode="verify-full",
-        sslrootcert=CONFIG.get("sslrootcert", "system"),
+        sslrootcert=root_store(None),
     )

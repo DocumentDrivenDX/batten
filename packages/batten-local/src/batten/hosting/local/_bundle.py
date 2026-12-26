@@ -73,6 +73,13 @@ def _name(value: object) -> str:
 
 
 TABLES = "tables."
+
+
+def refuse_table_name(name: str) -> None:
+    if name.startswith(TABLES):
+        raise ValueError(f"operation {name} has a name of the table port")
+
+
 READ = ("statement", "none")
 WRITE = ("transaction", "caller-key-required")
 
@@ -235,8 +242,7 @@ def _own_operations(
         if not required <= set(entry) <= required | optional:
             raise ValueError("an operation needs id, mutation and roles")
         name, mutation = _name(entry["id"]), entry["mutation"]
-        if name.startswith(TABLES):
-            raise ValueError(f"operation {name} has a name of the table port")
+        refuse_table_name(name)
         timeout = entry.get("timeout_seconds", 1)
         if (
             not isinstance(mutation, bool)

@@ -212,6 +212,7 @@ def test_a_shared_installation_opens_only_with_its_key(
 class Refusal(Exception):
     def __init__(self, message: str) -> None:
         super().__init__(message)
+        self.sqlstate = "28000"
         self.diag = SimpleNamespace(message_primary=message)
 
 

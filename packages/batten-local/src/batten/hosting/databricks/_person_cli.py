@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-import argparse
 import asyncio
 import json
 import sys
 from collections.abc import Callable
 from pathlib import Path
 
+from batten.hosting.local.artifacts import ArgumentParser
 from batten.postgres.identity import pinned, release
 
 from ._deployment import Deployment
@@ -49,7 +49,7 @@ async def _run(
 def person_release_command(
     argv: list[str], admit: Callable[[Path, Path], Deployment]
 ) -> int:
-    parser = argparse.ArgumentParser(prog="batten-databricks person-release")
+    parser = ArgumentParser(prog="batten-databricks person-release")
     parser.add_argument("bundle", type=Path)
     parser.add_argument("deployment", type=Path)
     parser.add_argument("login")

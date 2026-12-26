@@ -69,6 +69,11 @@ The provider interface is:
 - `prepare(declaration, context)` is asynchronous and returns a component handle,
   provided capability IDs/versions, dependency references, and readiness outcome.
 - `invoke(handle, call)` is asynchronous and returns the module-defined outcome.
+- `permanent_id(actor)` of an identity service is optional (`PersonIdentity`). It returns the
+  caller's permanent person id on a shared installation (SD-035 3.10), or `None`; on an installation
+  with a database role per person it returns `None` until SD-042 slice 1. The runtime
+  sets `OperationCall.person_id` from it for every call, replacing any value passed in; an execution
+  or a hook reads it there. The signer of table work calls the same method.
 - `still_admitted(actor)` of an identity service is optional (`StandingIdentity`). It says whether the
   service still admits the person at all. Work that outlives a request asks it through
   `Host.still_admitted` (CONTRACT-033). It never grants an operation; `check` does.
@@ -478,6 +483,8 @@ admission by invitation.
    their permanent id (CONTRACT-035). `context.invitations()` is bound with
    the store in the stores schema and the host's entitlements; a job host binds it without a
    caller, so a job may revoke, list and remove but not create.
+
+**Table commands on the local host.** `LocalApplication` refuses an operation whose id starts with `tables.` (`operation <id> has a name of the table port`), as CONTRACT-015 does for a bundle; a call names only a declared operation, so a table command is never called directly, and the table port still checks the caller's `tables.<command>` grant.
 
 **Admission by invitation on the local host ([SD-034](../solution-designs/SD-034-people-admitted-by-invitation.md) slice 7).** Fixture outside
 people are entries of `LocalApplication.people` with `"outside": true` and an `email`; an entry

@@ -156,6 +156,23 @@ async def test_a_permissions_section_default_allows_and_logs(tmp_path, caplog):
     }
 
 
+async def test_bind_permissions_grants_the_bound_browser_hosts(tmp_path):
+    from batten.contracts import ArtifactRef
+    from batten.hosting.local import bind_permissions
+
+    section = {"mode": "default-allow", "ledger": str(tmp_path / "ledger.sqlite3")}
+    profile = load_profile([write(tmp_path / "p.json", {"permissions": section})])
+    binding = await bind_permissions(
+        profile,
+        ArtifactRef("desk", "d1"),
+        {"browser": {"sources": [{"id": "brand"}]}},
+        {"brand": ["brand.example.com"]},
+    )
+    assert binding is not None
+    (item,) = binding.grants.items
+    assert item.params["hosts"] == ["brand.example.com"]
+
+
 async def test_no_permissions_section_binds_no_ledger(tmp_path):
     from batten.contracts import ArtifactRef
     from batten.hosting.local import bind_permissions

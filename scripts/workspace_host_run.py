@@ -5,6 +5,7 @@ from __future__ import annotations
 import http.client
 import json
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.error
@@ -21,7 +22,9 @@ from workspace_host_names import (
     remote,
     workspace,
 )
-from workspace_stores import check_profile, databricks
+from workspace_stores import databricks
+
+RUN_SECONDS = 1800
 
 
 def sync(profile: str, names: HostNames, root: Path) -> None:
@@ -106,21 +109,7 @@ def run_job(profile: str, names: HostNames, steps: list[dict[str, object]]) -> i
             "--overwrite",
         )
     listing = json.loads(databricks(profile, "workspace", "list", f"{base}/wheels"))
-    dependencies = [
-        i["path"]
-        for i in listing
-        if i["path"].endswith(".whl") and "local" not in i["path"]
-    ] + [
-        "psycopg[binary]",
-        "psycopg-pool",
-        "databricks-sdk>=0.81.0",
-        "umf-access>=0.10.24,<0.11",
-        "umf-codegen>=0.10.24,<0.11",
-        "umf-weft>=0.4.57,<0.5",
-        "starlette>=1.10,<2",
-        "uvicorn>=0.54,<1",
-        "opentelemetry-sdk>=1.45,<2",
-    ]
+    wheels = [i["path"] for i in listing if i["path"].endswith(".whl")]
     body = {
         "run_name": f"{names.folder}-{int(time.time())}",
         "tasks": [
@@ -136,30 +125,34 @@ def run_job(profile: str, names: HostNames, steps: list[dict[str, object]]) -> i
         "environments": [
             {
                 "environment_key": "ops",
-                "spec": {"environment_version": "3", "dependencies": dependencies},
+                "spec": {
+                    "environment_version": "3",
+                    "dependencies": [*wheels, "databricks-sdk>=0.81.0", "certifi"],
+                },
             }
         ],
     }
-    # A failed run still exits non-zero but prints the run; nothing on stdout is a CLI error.
-    done = subprocess.run(
-        [
-            "databricks",
-            "--profile",
-            check_profile(profile),
-            "-o",
-            "json",
-            "jobs",
-            "submit",
-            "--json",
-            json.dumps(body),
-        ],
-        capture_output=True,
-        text=True,
+    submitted = databricks(
+        profile, "jobs", "submit", "--no-wait", "--json", json.dumps(body)
     )
-    if not done.stdout.strip():
-        raise RuntimeError(f"jobs submit printed no run: {done.stderr.strip()[:300]}")
-    run_id = json.loads(done.stdout)["run_id"]  # submit waits and prints the run
-    run = json.loads(databricks(profile, "jobs", "get-run", str(run_id)))
+    run_id = json.loads(submitted)["run_id"]
+    deadline = time.monotonic() + RUN_SECONDS
+    while True:
+        run = json.loads(databricks(profile, "jobs", "get-run", str(run_id)))
+        if run["state"].get("life_cycle_state") in {
+            "TERMINATED",
+            "SKIPPED",
+            "INTERNAL_ERROR",
+        }:
+            break
+        if time.monotonic() > deadline:
+            databricks(profile, "jobs", "cancel-run", str(run_id), check=False)
+            print(
+                f"gave up waiting for run {run_id} after {RUN_SECONDS} s and cancelled it",
+                file=sys.stderr,
+            )
+            return 1
+        time.sleep(15)
     out = json.loads(
         databricks(
             profile,
@@ -188,12 +181,9 @@ def call(
         url.rstrip("/") + path,
         method=method,
         data=None if body is None else json.dumps(body).encode(),
-        headers={
-            "Authorization": f"Bearer {token}",
-            "Content-Type": "application/json",
-            **(headers or {}),
-        },
+        headers={"Content-Type": "application/json", **(headers or {})},
     )
+    request.add_unredirected_header("Authorization", f"Bearer {token}")
     try:
         with urllib.request.urlopen(request, timeout=120) as response:
             return response.status, response.read(1_000_000).decode()

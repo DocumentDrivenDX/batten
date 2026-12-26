@@ -100,7 +100,8 @@ def deploy(
 
 def fetch(url: str) -> object:
     token = json.loads(cli("auth", "token", "-o", "json"))["access_token"]
-    request = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
+    request = urllib.request.Request(url)
+    request.add_unredirected_header("Authorization", f"Bearer {token}")
     for _ in range(180):
         try:
             with urllib.request.urlopen(request, timeout=30) as response:

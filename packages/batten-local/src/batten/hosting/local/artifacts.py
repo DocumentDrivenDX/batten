@@ -1,6 +1,7 @@
 from io import BytesIO
 
 from ._app_cli import _prepared
+from ._arguments import ArgumentParser
 from ._bundle import (
     TABLES,
     TableRelease,
@@ -31,6 +32,7 @@ def prepare_release(raw: bytes):
 
 
 __all__ = [
+    "ArgumentParser",
     "DrainingServer",
     "TABLES",
     "LocalObservations",

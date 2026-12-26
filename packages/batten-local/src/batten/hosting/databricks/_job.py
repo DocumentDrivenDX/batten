@@ -18,7 +18,7 @@ from batten.hosting.local.artifacts import parse_json, warn_refused
 from batten.postgres import StoreFamily
 from batten.runtime import create_host
 
-from ._capabilities import DatabricksBindings, effective_bindings
+from ._capabilities import DatabricksBindings, default_bindings
 from ._composition import hosted_execution
 from ._deployment import EMBEDDED, Deployment
 from ._stage import entitlement_source
@@ -95,7 +95,7 @@ def check_entry(deployment: Deployment, own: bool) -> None:
         if deployment.mode != EMBEDDED:
             raise ValueError("the deployment was not prepared for an embedded host")
     elif deployment.own_operations or (
-        deployment.composed and effective_bindings(deployment, None) is None
+        deployment.composed and default_bindings(deployment, None) is None
     ):
         raise ValueError(
             "the release declares hooks, capabilities or operations of its own, which need"

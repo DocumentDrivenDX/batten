@@ -16,6 +16,8 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).parent
+sys.path.extend(str(HERE / source) for source in (
+    "packages/batten-storage/src", "packages/batten/src", "packages/batten-local/src"))
 STATE: dict[str, object] = {"running": False, "code": None, "tail": ""}
 WATCHED = ("PGHOST", "PGDATABASE", "PGUSER", "PGPORT", "PGSSLMODE", "ENDPOINT_NAME",
            "DATABRICKS_HOST", "DATABRICKS_CLIENT_ID", "DATABRICKS_CLIENT_SECRET", "DATABRICKS_APP_NAME")
@@ -28,14 +30,12 @@ def settings() -> dict[str, str]:
         if os.environ.get(name):
             config[key] = os.environ[name]
     config["user"] = os.environ.get("PGUSER") or os.environ.get("DATABRICKS_CLIENT_ID", "")
-    bundle = Path("/etc/ssl/certs/ca-certificates.crt")
-    if bundle.exists():
-        config["sslrootcert"] = str(bundle)
     return config
 
 
 def diag() -> dict[str, object]:
     import psycopg
+    from batten.umf_postgres.hosted import root_store
     from databricks.sdk import WorkspaceClient
     from psycopg.conninfo import make_conninfo
 
@@ -48,7 +48,7 @@ def diag() -> dict[str, object]:
         report["credential"] = "minted"
         info = make_conninfo(host=config["host"], port=5432, dbname=config["database"],
                              user=config["user"], password=password, sslmode="verify-full",
-                             sslrootcert=config.get("sslrootcert", "system"))
+                             sslrootcert=root_store(None))
         with psycopg.connect(info, autocommit=True) as conn:
             report["connected"] = True
             report["server_major"] = conn.info.server_version // 10000

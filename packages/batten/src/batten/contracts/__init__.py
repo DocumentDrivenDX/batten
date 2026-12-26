@@ -20,7 +20,12 @@ from batten.contracts._audit import (
     surfaced,
 )
 from batten.contracts._connection_routes import connection_routes_digest
-from batten.contracts._effects import EffectAuthority, outcome_of, recorded
+from batten.contracts._effects import (
+    EffectAuthority,
+    outcome_of,
+    recorded,
+    running_authority,
+)
 from batten.contracts._resource import RESOURCE_SLOTS, Resource, resource_id
 from batten.contracts._values import freeze_value, snapshot_transport
 
@@ -195,6 +200,7 @@ class OperationCall:
     issued_at: str | None = None
     cursor: str | None = None
     presence: Mapping[str, object] | None = field(default=None, repr=False)
+    person_id: str | None = field(default=None, repr=False)
 
     def snapshot(self) -> OperationCall:
         return replace(self, inputs=snapshot_transport(self.inputs, SelectedKey))
@@ -221,6 +227,11 @@ class Identity(Protocol):
 @runtime_checkable
 class StandingIdentity(Identity, Protocol):
     async def still_admitted(self, actor: Actor) -> bool: ...
+
+
+@runtime_checkable
+class PersonIdentity(Identity, Protocol):
+    def permanent_id(self, actor: Actor) -> str | None: ...
 
 
 class PresenceVerifier(Protocol):
@@ -326,6 +337,7 @@ __all__ = [
     "Operation",
     "OperationCall",
     "OperationOutcome",
+    "PersonIdentity",
     "PreparedSelectedExecution",
     "PresenceVerifier",
     "RequestScopedSelectedExecution",
@@ -345,6 +357,7 @@ __all__ = [
     "outcome_of",
     "outgoing_traceparent",
     "recorded",
+    "running_authority",
     "resource_id",
     "Selection",
     "ShutdownReport",

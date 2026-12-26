@@ -1,5 +1,6 @@
 {
   "batten.hosting.local.artifacts": [
+    "ArgumentParser",
     "DrainingServer",
     "TABLES",
     "LocalObservations",
@@ -139,7 +140,6 @@
     "GraphqlOperation"
   ],
   "batten.hosting.local": [
-    "BuiltNotify",
     "CapabilityProfile",
     "GraphqlExposure",
     "GraphqlOperation",
@@ -176,6 +176,7 @@
     "encode",
     "fingerprint",
     "identity_signer",
+    "observe_head",
     "permanent_id",
     "person",
     "shared_profile"
@@ -194,15 +195,18 @@
   ],
   "batten.asgi": [
     "AppListing",
+    "CorsPolicy",
     "IngressDenials",
     "LocalIdentities",
     "LocalSessions",
     "OperationIngress",
+    "OptionsAnswer",
     "TransferLimits",
     "TransferStores",
     "TransferTicket",
     "TransferTokens",
     "Transfers",
+    "cors_from_environment",
     "create_app",
     "create_registry",
     "transfer_route"
@@ -253,7 +257,8 @@
     "create_approval_app",
     "forwarded_identify",
     "load_approvers",
-    "main"
+    "main",
+    "verified_approver"
   ],
   "batten.hosting.databricks.embedded": [
     "AgentOperator",
@@ -295,6 +300,7 @@
     "Operation",
     "OperationCall",
     "OperationOutcome",
+    "PersonIdentity",
     "PreparedSelectedExecution",
     "RequestScopedSelectedExecution",
     "SelectedCallSpec",
@@ -314,6 +320,7 @@
     "outcome_of",
     "outgoing_traceparent",
     "recorded",
+    "running_authority",
     "Resource",
     "resource_id",
     "INVITED_PERSON",
@@ -490,6 +497,7 @@
     "StorageBindingConfig",
     "VectorBindingConfig",
     "permission_drafts",
+    "provider_secrets",
     "with_hooks",
     "Caller",
     "Entitled",
@@ -941,9 +949,11 @@
     "canonical",
     "default_allow",
     "digest",
+    "fold_principal",
     "holds",
     "make_request",
     "narrows",
+    "principal_problem",
     "status_of"
   ],
   "batten.permissions.sqlite": [
@@ -1276,5 +1286,19 @@
     "mcp_key",
     "parse_catalog",
     "serve_stdio"
+  ],
+  "batten.testing": [
+    "FakeWorkspace",
+    "Me",
+    "Prepared",
+    "approve",
+    "bindings",
+    "embedded_host",
+    "prepare",
+    "provision",
+    "run_job"
+  ],
+  "batten.testing.workspace": [
+    "main"
   ]
 }

@@ -1,13 +1,20 @@
 import json
 
 import pytest
+from batten.capabilities import (
+    HostCapabilities,
+    PermissionBindingConfig,
+    permission_drafts,
+)
+from batten.contracts import Actor, ArtifactRef, ExecutionScope
 from batten.hosting.databricks._notify import RosterDirectory, notify_binding
 from batten.hosting.local import load_profile
 from batten.network.egress import RawResponse
-from batten.notify import Limits
+from batten.notify import Limits, NotifyError
 from batten.notify.https import HttpsBackend
 from batten.notify.memory import MemorySendLedger
 from batten.notify.smtp import SmtpBackend
+from batten.permissions import Approver, Ledger, MemoryStore, Policy
 
 SECRET_VALUE = "fabricated-secret-marker"
 HTTPS = {
@@ -182,11 +189,11 @@ async def test_the_roster_directory_addresses_people_with_a_valid_email_only():
     assert await directory.address("user:odd@example.test", "chat") is None
 
 
-async def build(settings=None, ledger=None, secrets=None, **changes):
-    return await notify_binding(
+def build(settings=None, ledger=None, **changes):
+    return notify_binding(
         settings or {"channels": {"mail": channel()}},
         ledger=ledger or Durable(),
-        secrets=secrets or Secrets({"mail-key": SECRET_VALUE}),
+        secrets=Secrets({"mail-key": SECRET_VALUE}),
         transport=Transport(),
         roster=ROSTER,
         **changes,
@@ -194,7 +201,7 @@ async def build(settings=None, ledger=None, secrets=None, **changes):
 
 
 async def test_the_databricks_binding_applies_the_tighter_defaults_and_sends():
-    binding = await build()
+    binding = build()
     mail = binding.channels["mail"]
     assert mail.limits == Limits(60, 60, 5, 2000)
     assert isinstance(mail.backend, HttpsBackend)
@@ -204,9 +211,9 @@ async def test_the_databricks_binding_applies_the_tighter_defaults_and_sends():
     )
 
 
-async def test_a_memory_ledger_is_refused_on_databricks():
+def test_a_memory_ledger_is_refused_on_databricks():
     with pytest.raises(ValueError, match="durable"):
-        await build(ledger=MemorySendLedger())
+        build(ledger=MemorySendLedger())
 
 
 @pytest.mark.parametrize(
@@ -222,12 +229,58 @@ async def test_a_memory_ledger_is_refused_on_databricks():
         ({"channels": {"m": channel()}, "chat_ids": {"sam": 1}}, "chat_ids"),
     ],
 )
-async def test_each_bad_setting_is_refused_by_name(settings, named):
+def test_each_bad_setting_is_refused_by_name(settings, named):
     with pytest.raises(ValueError, match=named.replace(".", r"\.")):
-        await build(settings)
+        build(settings)
 
 
-async def test_an_unreadable_credential_secret_is_refused_at_startup_without_its_value():
-    with pytest.raises(ValueError) as error:
-        await build(secrets=Secrets({}))
-    assert "channels.mail.backend.credential.secret" in str(error.value)
+class Gate:
+    def scope_active(self, scope):
+        return True
+
+
+class Capture:
+    def __init__(self):
+        self.reads = []
+
+    async def capture(self, actor, operation, invocation, status, mutation):
+        if operation.startswith("secret:"):
+            self.reads.append((actor.subject, operation, invocation, status))
+
+
+async def test_a_send_records_the_credential_read_and_a_refused_send_has_none():
+    sam = "user:sam@example.test"
+    settings = {"channels": [{"id": "mail", "kind": "email", "templates": ["welcome"]}]}
+    ops = Approver("ops", frozenset({"operator"}))
+    ledger = Ledger(MemoryStore(), Policy())
+    (asked,) = await ledger.submit(
+        "app", "r1", "1" * 64, permission_drafts(settings), requested_by="author"
+    )
+    await ledger.decide(asked.id, "approve", ops, decision_id="d", expected_version=1)
+    capture = Capture()
+    capabilities = HostCapabilities(
+        Gate(),
+        capture,
+        settings,
+        notify=build(),
+        permissions=PermissionBindingConfig(
+            ledger, "app", "r1", await ledger.grants("app", "r1")
+        ),
+    )
+
+    async def send(invocation):
+        scope = ExecutionScope(
+            ArtifactRef("app", "d"), Actor(sam), invocation, 10**9, "l"
+        )
+        mail = capabilities.context(scope).notify().channel("mail")
+        await mail.send(sam, "welcome", {"name": "Sam"}, key=invocation)
+
+    await send("req-1")
+    read = (sam, "secret:credential:host:notify:mail", "req-1", "resolved")
+    assert capture.reads == [read]
+
+    (grant,) = [i.grant for i in await ledger.listing("app") if i.grant]
+    await ledger.revoke(grant, "stopped", ops)
+    with pytest.raises(NotifyError, match="permission_denied"):
+        await send("req-2")
+    assert capture.reads == [read]

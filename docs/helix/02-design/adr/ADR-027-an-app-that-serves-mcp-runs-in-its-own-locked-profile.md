@@ -32,8 +32,8 @@ dependency.
 
 1. **A second App profile, `databricks-apps-mcp`.** Its lock is resolved like the others,
    constrained to `uv.lock`, wheels only, every wheel by hash and every locked wheel's `RECORD`
-   digest: `novirhyza-batten-local[lakebase,mcp,serving]` and `umf-access`, for Linux x86_64
-   (glibc 2.34 or later) and Python 3.11, with the same seeded `pip` digest as
+   digest: `novirhyza-batten-local[lakebase,mcp,serving]` and the same `authoring` picks as `databricks-apps`, for Linux x86_64 and
+   aarch64 (glibc 2.34 or later) and Python 3.11, as `databricks-apps` is, with the same seeded `pip` digest as
    `databricks-apps`. It is the `databricks-apps` set plus `novirhyza-batten-mcp` as one of
    Batten's own distributions and ten distributions: `mcp` 2.4.0, `mcp-types` 2.4.0,
    `jsonschema` 4.26.0, `jsonschema-specifications` 2025.9.1, `referencing` 0.37.0,
@@ -73,7 +73,7 @@ dependency.
 
 | Profile | Lock digest |
 |---|---|
-| `databricks-apps-mcp` | `sha256:2fab0d7ba275da343d45cf90d15274358105ed21030cd4338c88a8af00742350` |
+| `databricks-apps-mcp` | `sha256:946aa8de6177878f73cbe930f3a98425d429ced9d6fb5129e17df3b6d80e022c` |
 
 The `databricks-apps`, `databricks-operator` and `local` locks do not change; ADR-024 and
 ADR-025 approve them.

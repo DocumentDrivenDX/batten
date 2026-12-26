@@ -37,7 +37,14 @@ def compile_model(model: Path, configuration: Any) -> tuple[JSON, JSON]:
 def compile_source(source: str, configuration: Any) -> tuple[JSON, JSON]:
     compiled = compile_table_deployment(source, configuration=configuration)
     if compiled["status"] != "compiled":
-        raise ValueError("original UMF deployment compilation refused")
+        reasons = "; ".join(
+            f"{item.get('code')} at {item.get('path')}: {item.get('message')}"
+            for item in compiled.get("diagnostics", [])
+        )
+        raise ValueError(
+            "original UMF deployment compilation refused"
+            + (f": {reasons}" if reasons else "")
+        )
     bundle = compiled["bundle"]
     migration = compile_table_migration(
         migration_id="001", predecessor=None, previous_bundle=None, next_bundle=bundle

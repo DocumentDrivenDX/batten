@@ -27,8 +27,8 @@ import urllib.request
 from contextlib import contextmanager
 from pathlib import Path
 
-import uvicorn
 from batten.hosting.databricks import __main__ as main
+from batten.hosting.databricks import _serving as serving
 from starlette.requests import Request
 from starlette.responses import JSONResponse, StreamingResponse
 from starlette.routing import Route
@@ -92,8 +92,8 @@ def log_tokens(original):
 
 
 def capture_realtime(original):
-    def wrapped(bindings, deployment, family):
-        live = original(bindings, deployment, family)
+    def wrapped(bindings, deployment, family, people):
+        live = original(bindings, deployment, family, people)
         LIVE["realtime"], LIVE["family"] = live, family
         return live
 
@@ -319,22 +319,22 @@ ROUTES = {
 }
 
 
-def run(app, **options) -> None:
+def run(app, port, drain=None) -> None:
     app.router.routes.extend(Route(f"/probe/{n}", h) for n, h in ROUTES.items())
     if os.environ.get("BATTEN_PROBE_DIAL") == "1":  # an open relay for any rostered person
         app.router.routes.append(Route("/probe/dial", dial, methods=["POST"]))
     app.router.routes.append(Route("/probe/publish", publish, methods=["POST"]))
-    ORIGINAL_RUN(app, **options)
+    ORIGINAL_SERVE(app, port, drain)
 
 
-ORIGINAL_RUN = uvicorn.run
+ORIGINAL_SERVE = main.serve
 
 if __name__ == "__main__":
     for name in ("PGHOST", "PGPORT", "PGDATABASE", "PGUSER", "PGSSLMODE", "ENDPOINT_NAME", "DATABRICKS_CLIENT_ID"):
         print(f"env {name}={os.environ.get(name)}", flush=True)
-    main.stage = stage
+    serving.stage = stage
     main.RequestGate.refusal = log_tokens(main.RequestGate.refusal)
     main.RequestGate.refuse = log_refusals(main.RequestGate.refuse)
-    main.with_realtime = capture_realtime(main.with_realtime)
-    main.uvicorn.run = run
+    serving.with_realtime = capture_realtime(serving.with_realtime)
+    main.serve = run
     main.main()

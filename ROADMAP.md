@@ -46,10 +46,10 @@ designed but not built. Nothing here is a claim about the current release.
   [#115](https://github.com/DocumentDrivenDX/tether/issues/115), in Tether 0.4.1) are built. None has been
   measured on a workspace.
 - **Arras discovery and validation module.** A proposed `batten.arras`: ontology validation plus the graph discovery that CONTRACT-009, CONTRACT-004 and ADR-013 expect a host to select. The ontology adapters ship (above); this module does not, and service-binding discovery through Arras is not built. Depends on Arras and the service catalog.
-- **MCP served by the hosts.** `batten.mcp` (CONTRACT-039, wheel `novirhyza-batten-mcp`) ships as library code on the official MCP SDK, revision 2026-07-28: a tool catalog, stdio and stateless streamable HTTP. The `databricks-apps-mcp` host profile can install the SDK on an App (ADR-027). Not built: a local command that signs a person in and serves stdio, a `/mcp` route on the Databricks host, agents naming catalog entries, earlier MCP revisions, and MCP resources, prompts and server-sent events.
+- **MCP served by the hosts.** `batten.mcp` (CONTRACT-039, wheel `novirhyza-batten-mcp`) ships as library code on the official MCP SDK, revision 2026-07-28: a tool catalog, stdio and stateless streamable HTTP. The local host serves a bundle's operations over stdio (`batten run BUNDLE --mcp-catalog FILE`, `mcp` extra, in no host lock). The `databricks-apps-mcp` host profile can install the SDK on an App (ADR-027). Not built: a `/mcp` route on the Databricks host, agents naming catalog entries, earlier MCP revisions, and MCP resources, prompts and server-sent events.
 - **UMF validation.** A proposed `batten.umf`: native validation of application, module and UI UMF documents and projection of their metadata (CONTRACT-003). Service binding and platform assets check digests only.
 - **Packaging.** A proposed `batten.packaging`: wheel metadata, artifact verification, digest and dependency checks. Depends on the contracts; `.bab` bundle admission and the service-binding digest checks are the artifact checks that ship.
-- **Testing helpers.** A proposed `batten.testing`: portable doubles, outcome recorders and public-port conformance runners. Tests use per-module fakes today.
+- **Testing helpers.** `batten.testing` (`novirhiza-batten-testing`) is built with every release and attached to the GitHub release, not published to the package index yet, and carries the Databricks host's test support (SD-043). Not built: portable doubles, outcome recorders and public-port conformance runners; the workspace fake answers only the person's read and the service principal's sign-in.
 - **Worker transport.** A proposed `batten.workers`: worker transport, signed authority envelope, process supervision and limits. Depends on the runtime and contracts; hooks run in-process or, on the local host until it is removed (SD-037), as a Node child (`batten.nodehook`). A worker under SD-037 is not a Node process or another interpreter.
 - **Browser client.** A proposed client for frame calls, navigation, focus, views and downloads (AppHost in architecture.md; client slice in CONTRACT-012). The approval desk's TypeScript is an authored app, and `tests/apps/host.ts` is a test harness, not this client.
 - **Generic host profiles.** CONTRACT-004 is proposed. The Databricks host validates its `app-data` and stores bindings, in `standalone` and `embedded` mode. A general profile validator is not built, and only `child-process` placement is admitted.
@@ -120,8 +120,11 @@ designed but not built. Nothing here is a claim about the current release.
   host admits fixture outside people through the same door. Not built: merging an invitation into a roster or
   group admission, a join page that asks for a role's fields, invited people with UMF tables on Databricks, and a
   workspace run with a guest.
-  A Databricks App signs people in through the platform, so batten has no sign-in of its own there; a host
-  outside Databricks Apps is a fallback only, and not built either.
+  A Databricks App signs people in through the platform, so batten has no sign-in of its own there. The
+  embedded host on a container platform, outside Databricks Apps, is designed in
+  [SD-038](docs/helix/02-design/solution-designs/SD-038-a-host-on-a-container-platform.md) (proposed) and not
+  built. Its image guarantee holds only if CI alone builds the image from the generated `Containerfile`,
+  only CI can push to the registry and the platform runs the image by digest; Batten does not enforce that.
 - **An identity directory, remaining work.** `batten.directory` ships a read-only port for the current
   person, other people and groups, an in-memory provider that the local host fills from its own people
   and groups, and a conformance suite for every provider (CONTRACT-036, slices 1 and 2 of

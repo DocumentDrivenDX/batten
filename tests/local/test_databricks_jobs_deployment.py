@@ -5,26 +5,22 @@ from collections.abc import AsyncGenerator, Generator
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from unittest.mock import patch
-from zipfile import ZipFile
 
-import app_install
-import prepare_databricks_app
 import pytest
+from _release import POLICY, release_archive
 from batten.contracts import Actor, OperationCall, OperationOutcome
-from batten.hosting.databricks import _deployment
+from batten.hosting.databricks import _deployment, _install, _preparation
 from batten.hosting.databricks.__main__ import definitions_command, job_command, main
-from batten.hosting.databricks._deployment import Deployment, load, pin
+from batten.hosting.databricks._deployment import Deployment, load
 from batten.hosting.databricks._job import (
     invocation_key,
     request_from,
     run_job,
     wheel_task,
 )
+from batten.hosting.databricks._preparation import prepare
 from batten.hosting.databricks.identity import DatabricksIdentities, JobIdentity
 from batten.umf_postgres.hosted import DatabaseUnreachable
-from prepare_databricks_app import prepare
-
-POLICY = {"kind": "policy", "profile": "p", "resources": []}
 
 SP = "service-principal:0a1b2c3d-1111-2222-3333-444455556666"
 SP_ID = "0a1b2c3d-1111-2222-3333-444455556666"
@@ -71,35 +67,9 @@ def build(
         {"id": "submit", "authorization": POLICY},
     ),
     mode: str = "standalone",
+    authors: tuple[str, ...] = ("user:author@example.invalid",),
 ) -> tuple[Path, Path, str]:
-    source = json.dumps({
-        "id": "example.app",
-        "umf": "0.10.0",
-        "modules": [{"extensions": {"umf.actions": {"actions": list(actions)}}}],
-        "extensions": {"umf.app": {"roles": [{"id": "member"}, {"id": "worker"}]}},
-    }).encode()
-    prepared = json.dumps({
-        "format": "umf.app.local-postgres/1",
-        "sourceSha256": pin("example.app", source)["sha256"],
-        "operations": [action["id"] for action in actions],
-    }).encode()
-    worker = b"original worker"
-    manifest = json.dumps({
-        "format": "batten.bundle/2",
-        "application": {**pin("example.app", source), "path": "application.umf.json"},
-        "prepared": {
-            "prepared.json": pin("p", prepared)["sha256"],
-            "worker.mjs": pin("w", worker)["sha256"],
-        },
-    })
-    archive = tmp_path / "app.bab"
-    with ZipFile(archive, "w") as bundle:
-        bundle.writestr("manifest.json", manifest)
-        bundle.writestr("application.umf.json", source)
-        bundle.writestr("prepared.json", prepared)
-        bundle.writestr("worker.mjs", worker)
-    for name in ("worker.mjs", "app.js", "app.css"):
-        (tmp_path / name).write_bytes(f"hosted {name}".encode())
+    archive = release_archive(tmp_path, actions)
     people_file = tmp_path / "identities.json"
     people_file.write_text(json.dumps(people))
     jobs_file = None
@@ -112,11 +82,11 @@ def build(
         capabilities_file.write_text(json.dumps(capabilities))
     with (
         patch.object(
-            prepare_databricks_app,
+            _preparation,
             "compile_install_statements",
             return_value=["SELECT 1"],
         ),
-        patch.object(app_install, "published_wheels", published),
+        patch.object(_install, "published_wheels", published),
     ):
         approval = prepare(
             archive,
@@ -127,6 +97,7 @@ def build(
             capabilities_file,
             mode=mode,
             source=tmp_path,
+            authors=authors,
         )
     return archive, tmp_path, approval
 
@@ -163,7 +134,7 @@ def test_admits_jobs_with_one_service_principal_outside_access(
     "jobs,people,message",
     [
         (None, identities(), "service principal without a jobs requirement"),
-        (JOBS, identities(service=False), "unsupported jobs binding"),
+        (JOBS, identities(service=False), "exactly one service principal"),
         (
             {
                 **JOBS,
@@ -193,9 +164,30 @@ def test_refuses_unsound_jobs_composition(
         build(tmp_path, jobs, people)
 
 
+def test_a_function_named_with_an_underscore_is_admitted(tmp_path: Path) -> None:
+    jobs = {
+        **JOBS,
+        "jobs": [{"id": "refresh", "function": "views_refresh"}],
+        "schedules": [
+            {
+                "id": "nightly",
+                "function": "views_refresh",
+                "when": "0 2 * * *",
+                "timezone": "UTC",
+            }
+        ],
+    }
+    actions: tuple[dict[str, object], ...] = (
+        {"id": "views_refresh", "authorization": POLICY},
+    )
+    archive, directory, approval = build(tmp_path, jobs, identities(), actions=actions)
+    plan = load(directory, archive, approval).jobs
+    assert plan is not None and plan.functions == frozenset({"views_refresh"})
+
+
 def test_two_service_principals_are_refused(tmp_path: Path) -> None:
     other = "service-principal:ffffffff-1111-2222-3333-444455556666"
-    with pytest.raises(ValueError, match="unsupported jobs binding"):
+    with pytest.raises(ValueError, match="exactly one service principal.*found 2"):
         build(tmp_path, JOBS, identities(extra=(other,)))
 
 

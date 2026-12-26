@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -251,10 +252,64 @@ async def test_more_than_the_operator_allows_is_refused_when_the_jobs_are_built(
         await build(tmp_path, ceiling=600.0, **limits)
 
 
+async def test_a_function_must_be_an_operation_the_application_declares(
+    tmp_path: Path,
+) -> None:
+    identities = LocalIdentities(
+        {"worker": {"profile": {"name": "Worker"}, "operations": ["views_refresh"]}},
+        max_sessions=4,
+        ttl_seconds=60,
+    )
+    capture, execution = Capture(), Recording()
+    host = create_host(
+        HostConfig(ARTIFACT, (Operation("views_refresh", True),), 4, 30.0),
+        HostServices(identities, capture, execution, "owned"),
+    )
+    await host.start()
+    await host.admit(ARTIFACT)
+    store = SqliteStore(tmp_path / "jobs.sqlite3")
+    schedule = {"id": "nightly", "when": "* * * * *", "timezone": "UTC"}
+
+    def caps(function: str) -> HostCapabilities:
+        settings = {
+            "jobs": [{"id": "refresh", "function": function}],
+            "schedules": [{**schedule, "function": function}],
+        }
+        return HostCapabilities(
+            Gate(), capture, settings, jobs=JobsBindingConfig(StoreBackend(store))
+        )
+
+    made = caps("views_refresh")
+    jobs = LocalJobs(
+        store, host, identities, "worker", made.job_specs, made.schedule_specs, 0.05
+    )
+    now = {"at": datetime(2026, 1, 5, 12, 0, tzinfo=UTC)}
+    jobs.supervisor._clock = lambda: now["at"]
+    await jobs.tick()
+    now["at"] += timedelta(seconds=65)
+    await jobs.tick()
+    await jobs.supervisor.drain()
+    assert [(c.operation, dict(c.inputs)) for c in execution.calls] == [
+        ("views_refresh", {})
+    ]
+    refused = caps("views-refresh")
+    with pytest.raises(
+        ValueError, match="not an application operation: views-refresh$"
+    ):
+        LocalJobs(
+            store,
+            host,
+            identities,
+            "worker",
+            refused.job_specs,
+            refused.schedule_specs,
+            0.05,
+        )
+
+
 async def test_local_supervisor_dispatches_authorized_schedule_function_on_id_collision(
     tmp_path: Path,
 ) -> None:
-    from datetime import UTC, datetime, timedelta
 
     from batten.capabilities import PermissionBindingConfig, permission_drafts
     from batten.jobs import JobsError

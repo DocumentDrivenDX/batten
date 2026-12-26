@@ -13,7 +13,7 @@ from batten.messaging import Limits
 from batten.postgres import ConnectionSource, SourceSettings, migrate
 from batten.postgres.messaging import COMPONENT as MESSAGING
 from batten.postgres.messaging import PostgresMessageStore, StageTarget
-from batten.umf_postgres.hosted import HostedConnection
+from batten.umf_postgres.hosted import HostedConnection, root_store
 from batten.umf_postgres.local._emit import requirements
 from batten.umf_postgres.local.app_worker import MULTI_FORMAT
 from batten.umf_postgres.local.prepared import PreparedCommand
@@ -73,7 +73,7 @@ def conninfo() -> str:
         dbname=CONFIG["database"],
         user=CONFIG["user"],
         sslmode="verify-full",
-        sslrootcert="system",
+        sslrootcert=root_store(None),
         **({"hostaddr": CONFIG["hostaddr"]} if "hostaddr" in CONFIG else {}),
     )
 

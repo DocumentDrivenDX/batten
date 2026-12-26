@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
+from contextvars import ContextVar
 from typing import Protocol, TypeVar
 
 T = TypeVar("T")
@@ -16,6 +17,15 @@ UNCERTAIN = "uncertain"
 class EffectAuthority(Protocol):
     async def check(self, operation: str) -> None: ...
     async def observe(self, operation: str, outcome: str, mutation: bool) -> None: ...
+
+
+_RUNNING: ContextVar[EffectAuthority | None] = ContextVar(
+    "batten_running_authority", default=None
+)
+
+
+def running_authority() -> EffectAuthority | None:
+    return _RUNNING.get()
 
 
 def outcome_of(error: BaseException | None) -> str:
@@ -48,6 +58,7 @@ async def recorded(
     except Exception:
         raise refusal(UNRECORDED, operation) from None
     lost = UNCERTAIN if mutation else UNRECORDED
+    running = _RUNNING.set(authority)
     try:
         result = await call()
     except BaseException as error:
@@ -57,6 +68,8 @@ async def recorded(
             if isinstance(error, Exception):
                 raise refusal(lost, operation) from None
         raise
+    finally:
+        _RUNNING.reset(running)
     try:
         await authority.observe(operation, outcome(None), mutation)
     except Exception:

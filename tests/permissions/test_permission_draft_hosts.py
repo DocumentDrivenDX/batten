@@ -43,6 +43,9 @@ class _RecordingLedger:
         self.submitted = drafts
         return ()
 
+    async def listing(self, *args: object, **kwargs: object) -> tuple[()]:
+        return ()
+
     async def grants(self, *args: object, **kwargs: object) -> None:
         raise _Submitted()
 

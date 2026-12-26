@@ -11,6 +11,7 @@ from batten.contracts import INVITED_PERSON, LOCAL_PERSON, WORKSPACE_PERSON
 from .entitlement_rows import APPLICATION
 
 if TYPE_CHECKING:
+    from umf_access.unified import AsyncSession
     from umf_access.unified.signed_identity import IdentitySigner, IdentityStatement
 
 SHARED = "umf.signed-identity/0.1"
@@ -25,6 +26,35 @@ PERSON = re.compile(
 )
 LOCAL = re.compile(re.escape(LOCAL_PERSON) + r"[0-9a-f]{32}")
 """A development identity's permanent id, which only the local host signs (SD-035 3.8)."""
+
+
+REFUSED = "umf identity refused: "
+STARTUP_REFUSALS = {
+    "not-signed": "the identity key is not one of the installation's",
+    "expired": "the database refused the host's signed identity as expired; "
+    "check that the host's clock agrees with the database's",
+}
+
+
+async def observe_head(
+    session: AsyncSession, identity: Any, bundle: Any, reference: Any, signed: bool
+) -> None:
+    """Open the installation, and say in a plain sentence why a signed start was refused."""
+    from umf_access.unified import SessionError, observe_table_head_async
+
+    try:
+        await observe_table_head_async(session, identity, bundle, reference)
+    except SessionError as error:
+        cause = error.__cause__
+        said = getattr(getattr(cause, "diag", None), "message_primary", "") or ""
+        reason = said.removeprefix(REFUSED) if said.startswith(REFUSED) else None
+        if (
+            not signed
+            or getattr(cause, "sqlstate", None) != "28000"
+            or reason not in STARTUP_REFUSALS
+        ):
+            raise
+        raise ValueError(STARTUP_REFUSALS[reason]) from None
 
 
 def shared_profile(configuration: Mapping[str, Any]) -> bool:
@@ -87,6 +117,7 @@ def batch_identity() -> IdentityStatement:
 
 __all__ = [
     "SHARED",
+    "observe_head",
     "batch_identity",
     "check_shared",
     "decode",

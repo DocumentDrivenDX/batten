@@ -75,8 +75,9 @@ TLS, asks `password` for a fresh credential on every connection (Lakebase; a DSN
 failed before a session existed (so a retry never repeats a write; a rejected password
 calls `invalidate` and retries once). Build one with `lakebase_connection(endpoint,
 credentials, *, root_cert=None)` or `dsn_connection(dsn)`. Both require
-`sslmode=verify-full`; `require_tls_dsn` is that check. `NotConnected` is raised when no
-session was established.
+`sslmode=verify-full`; `require_tls_dsn` is that check. `root_cert=None` verifies against the
+`certifi` bundle batten ships; a path replaces it with that file (`BATTEN_LAKEBASE_CA_FILE` on
+the Databricks hosts). `NotConnected` is raised when no session was established.
 
 ### Operator steps
 

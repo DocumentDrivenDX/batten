@@ -132,8 +132,8 @@ def call(profile: str, url: str, path: str, method: str = "GET") -> dict[str, ob
         url + path,
         method=method,
         data=b"" if method == "POST" else None,
-        headers={"Authorization": f"Bearer {token}"},
     )
+    request.add_unredirected_header("Authorization", f"Bearer {token}")
     for _ in range(30):
         try:
             with urllib.request.urlopen(request, timeout=60) as response:

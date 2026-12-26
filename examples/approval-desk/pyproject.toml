@@ -4,13 +4,13 @@ build-backend = "hatchling.build"
 
 [project]
 name = "novirhyza-batten-approval-desk"
-version = "0.1.0a5"
+version = "0.1.0a6"
 description = "Batten example: a local approval desk on PostgreSQL 18"
 requires-python = ">=3.11,<3.14"
 authors = [{name = "Synaptiq"}]
 license = "MIT OR Apache-2.0"
 license-files = ["LICENSE-MIT", "LICENSE-APACHE", "NOTICE"]
-dependencies = ["novirhyza-batten-local[authoring]==0.1.0a5"]
+dependencies = ["novirhyza-batten-local[authoring]==0.1.0a6"]
 
 [project.urls]
 Repository = "https://github.com/DocumentDrivenDX/batten"

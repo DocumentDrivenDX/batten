@@ -5,7 +5,7 @@ import hmac
 import os
 import re
 import sys
-from collections.abc import AsyncGenerator, Mapping
+from collections.abc import AsyncGenerator, Iterator, Mapping
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import cast
@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 from batten.asgi.approval import Identify, StaticRoles, approval_app
 from batten.hosting.local.artifacts import LocalObservations, parse_json
 from batten.lakebase import LakebasePin
-from batten.permissions import Ledger, Policy
+from batten.permissions import Ledger, Policy, fold_principal, principal_problem
 from batten.postgres import ConnectionSource, SourceSettings
 from batten.postgres.permissions import COMPONENT, LedgerKeys, PostgresEventStore
 from batten.umf_postgres.hosted import HostedConnection, connected
@@ -24,10 +24,29 @@ from starlette.requests import Request
 from ._relational import PREPARED_LAKEBASE, DataBinding, connection_for, lakebase_pin
 from ._server import serve
 from ._stores import ledger_key
+from ._workspace_me import Verified
 from .identity import DatabricksIdentities, ForwardedPeople, TokenVerifier, WorkspaceMe
 
 ROLE = re.compile(r"operator|secret-owner|owner:[a-z][a-z0-9-]*/[a-z][a-z0-9-]*/[^\s]*")
 LEDGER = re.compile(r"[a-z][a-z0-9-]{0,40}")
+
+
+class FoldedTable(Mapping[str, Mapping[str, object]]):
+    def __init__(self, table: Mapping[str, Mapping[str, object]]) -> None:
+        self._table = table
+        self._keys = {fold_principal(subject): subject for subject in table}
+
+    def __getitem__(self, subject: str) -> Mapping[str, object]:
+        return self._table[self._keys[fold_principal(subject)]]
+
+    def key(self, subject: str) -> str | None:
+        return self._keys.get(fold_principal(subject))
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._table)
+
+    def __len__(self) -> int:
+        return len(self._table)
 
 
 class Approvers:
@@ -38,16 +57,25 @@ class Approvers:
     ) -> None:
         for subject, entry in table.items():
             roles = entry.get("roles")
+            problem = principal_problem(subject)
+            if problem is not None:
+                raise ValueError(f"approvers: the key {subject!r} {problem}")
             if (
-                not subject.startswith("user:")
-                or set(entry) != {"id", "roles"}
+                set(entry) != {"id", "roles"}
                 or not isinstance(entry["id"], str)
                 or not isinstance(roles, list)
                 or not roles
                 or not all(isinstance(r, str) and ROLE.fullmatch(r) for r in roles)
             ):
-                raise ValueError("approvers: invalid entry")
-        self.people, self.pin = table, pin
+                raise ValueError(f"approvers: invalid entry for {subject!r}")
+        seen: dict[str, str] = {}
+        for subject in table:
+            other = seen.setdefault(fold_principal(subject), subject)
+            if other != subject:
+                raise ValueError(
+                    f"approvers: {other!r} and {subject!r} are one person, listed twice"
+                )
+        self.people, self.pin = FoldedTable(table), pin
         self.roles = StaticRoles({
             s: cast(list[str], e["roles"]) for s, e in table.items()
         })
@@ -74,6 +102,21 @@ def database_of(approvers: Approvers) -> HostedConnection:
     )
 
 
+def verified_approver(
+    approvers: Approvers, subject: str, who: Verified | None
+) -> str | None:
+    key = approvers.people.key(subject)
+    if key is None or who is None:
+        return None
+    entry = approvers.people[key]
+    email = subject.removeprefix("user:")
+    if not hmac.compare_digest(who[1].encode(), email.encode()):
+        return None
+    if who[0] != str(entry["id"]).split("@")[0]:
+        return None
+    return key
+
+
 def forwarded_identify(
     approvers: Approvers, hostname: str, verifier: TokenVerifier | None = None
 ) -> Identify:
@@ -86,13 +129,7 @@ def forwarded_identify(
         if verifier is not None:
             token = DatabricksIdentities.token_of(request)
             who = None if token is None else await verifier(token)
-            entry = approvers.people[found.subject]
-            email = found.subject.removeprefix("user:")
-            if (
-                who is None
-                or not hmac.compare_digest(who[1].encode(), email.encode())
-                or who[0] != str(entry["id"]).split("@")[0]
-            ):
+            if verified_approver(approvers, found.subject, who) is None:
                 return None
         return found.subject
 
@@ -174,6 +211,7 @@ __all__ = [
     "forwarded_identify",
     "load_approvers",
     "main",
+    "verified_approver",
 ]
 
 if __name__ == "__main__":

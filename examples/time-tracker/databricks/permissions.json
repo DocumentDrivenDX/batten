@@ -9,7 +9,7 @@
   ],
   "rules": [
     "the host submits the requests (requested_by databricks-host); an approver is never the host or an author of the release",
-    "set BATTEN_MANIFEST_AUTHORS to the identities that wrote or published the release",
+    "prepare the deployment with --authors naming the identities that wrote or published the release",
     "a new release revision submits new requests; approve them before deploying that revision"
   ]
 }

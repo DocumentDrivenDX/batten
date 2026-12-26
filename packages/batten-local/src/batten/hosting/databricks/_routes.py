@@ -39,6 +39,10 @@ def credentials_reply(
     return JSONResponse({"purposes": identities.credentials.scopes(actor, purposes)})
 
 
+SESSION_FIELDS = ("id", "name", "email", "roles", "attributes")
+
+
 def session_reply(identities: DatabricksPersonIdentities, request: Request) -> Response:
     actor = cast(Actor, request.state.actor)
-    return JSONResponse({"actor": identities.effective_people[actor.subject]})
+    entry = identities.effective_people[actor.subject]
+    return JSONResponse({"actor": {k: entry[k] for k in SESSION_FIELDS if k in entry}})

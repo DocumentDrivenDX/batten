@@ -83,17 +83,14 @@ def regular(parent: int, name: str, flags: int = os.O_RDONLY) -> int:
 
 
 def load(parent: int, name: str, maximum: int) -> JSONMap:
-    fd = regular(parent, name)
-    try:
-        data = os.read(fd, maximum + 1)
-        if len(data) > maximum:
-            raise StorageError("limit_exceeded")
-        value = json.loads(data)
-        if not isinstance(value, dict):
-            raise StorageError("io_failure")
-        return cast(JSONMap, value)
-    finally:
-        os.close(fd)
+    with os.fdopen(regular(parent, name), "rb") as source:
+        data = source.read(maximum + 1)
+    if len(data) > maximum:
+        raise StorageError("limit_exceeded")
+    value = json.loads(data)
+    if not isinstance(value, dict):
+        raise StorageError("io_failure")
+    return cast(JSONMap, value)
 
 
 def save(

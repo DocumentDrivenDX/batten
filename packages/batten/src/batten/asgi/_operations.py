@@ -23,7 +23,10 @@ async def body(request: Request, maximum: int) -> dict[str, object]:
         if len(chunks) + len(chunk) > maximum:
             raise ValueError("request too large")
         chunks.extend(chunk)
-    value: object = json.loads(chunks)
+    try:
+        value: object = json.loads(chunks)
+    except RecursionError:
+        raise ValueError("JSON nested too deeply") from None
     if not isinstance(value, dict):
         raise ValueError("object required")
     return cast(dict[str, object], value)

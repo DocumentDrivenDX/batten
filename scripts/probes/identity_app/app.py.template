@@ -27,10 +27,8 @@ WATCHED = (
 def me(token: str) -> dict[str, object]:
     """Ask the workspace who this token is (SCIM Me); report only shape and status."""
     host = os.environ.get("DATABRICKS_HOST", "").removeprefix("https://").rstrip("/")
-    request = urllib.request.Request(
-        f"https://{host}/api/2.0/preview/scim/v2/Me",
-        headers={"Authorization": f"Bearer {token}"},
-    )
+    request = urllib.request.Request(f"https://{host}/api/2.0/preview/scim/v2/Me")
+    request.add_unredirected_header("Authorization", f"Bearer {token}")
     try:
         with urllib.request.urlopen(request, timeout=3) as response:
             body = json.loads(response.read(4096))

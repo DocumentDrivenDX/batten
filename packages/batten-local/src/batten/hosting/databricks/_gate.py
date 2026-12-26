@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 
-from batten.asgi import IngressDenials
+from batten.asgi import IngressDenials, OptionsAnswer, cors_from_environment
 from batten.contracts import Actor, Observations, correlated
+from starlette.applications import Starlette
 from starlette.datastructures import MutableHeaders
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
@@ -151,4 +152,23 @@ class RequestGate:
             )
 
 
-__all__ = ["RequestGate"]
+def answer_options(
+    app: Starlette, log: Callable[[], Observations | None]
+) -> Callable[[], Awaitable[None]]:
+    policy = cors_from_environment()
+    built: list[OptionsAnswer] = []
+
+    def outermost(app: ASGIApp) -> ASGIApp:
+        built.append(OptionsAnswer(app, log=log, policy=policy))
+        return built[-1]
+
+    app.add_middleware(outermost)
+
+    async def drain() -> None:
+        for answer in built:
+            await answer.drain()
+
+    return drain
+
+
+__all__ = ["RequestGate", "answer_options"]

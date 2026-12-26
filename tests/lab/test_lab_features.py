@@ -25,7 +25,7 @@ from batten.services import Binder, Operator, services
 from batten.storage import Absent, Any, Digest, Matches, StorageError
 from batten.storage import for_resource as storage_for
 from batten.vector import Item, collection
-from conftest import OPERATOR, SETTINGS, Capture, Gate, Lab
+from conftest import OPERATOR, SETTINGS, Capture, Gate, Lab, browser_hosts
 
 
 def audited(lab: Lab, operation: str) -> bool:
@@ -433,7 +433,7 @@ async def test_the_ledger_stops_storage_writes_once_the_grant_is_revoked(
     ledger = Ledger(
         SqliteEventStore(tmp_path / "p.db"), LOCAL_POLICY, lambda: datetime.now(UTC)
     )
-    drafts = permission_drafts(SETTINGS)
+    drafts = permission_drafts(SETTINGS, browser_hosts(bindings))
     grants = await default_allow(ledger, "capability-lab", "r1", "a" * 64, drafts)
     caps = HostCapabilities(
         Gate(),

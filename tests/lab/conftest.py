@@ -335,6 +335,10 @@ async def bindings(
         await provider.aclose()
 
 
+def browser_hosts(bindings) -> dict[str, tuple[str, ...]]:
+    return {id: s.hosts for id, s in bindings["browser"].sources.items()}
+
+
 async def bindings_for(
     tmp_path: Path,
     provider: StorageProvider,

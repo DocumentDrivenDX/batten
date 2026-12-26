@@ -9,6 +9,7 @@ from datetime import datetime
 from typing import Literal
 
 NAME = re.compile(r"[a-z][a-z0-9-]{0,62}")
+FUNCTION = re.compile(r"\S+")
 RunState = Literal["queued", "running", "succeeded", "failed", "cancelled", "timed_out"]
 FINAL_STATES: frozenset[str] = frozenset({
     "succeeded",
@@ -77,6 +78,12 @@ def _name(value: object, what: str) -> str:
     return value
 
 
+def _function(value: object) -> str:
+    if not isinstance(value, str) or not FUNCTION.fullmatch(value):
+        raise JobsError("invalid_request", "function")
+    return value
+
+
 def _limit(item: Mapping[str, object], key: str) -> int | None:
     value = item.get(key)
     if value is None:
@@ -94,7 +101,7 @@ def parse_jobs(raw: object) -> tuple[JobSpec, ...]:
         specs.append(
             JobSpec(
                 _name(item.get("id"), "id"),
-                _name(item.get("function"), "function"),
+                _function(item.get("function")),
                 _limit(item, "timeout_ms"),
                 _limit(item, "max_concurrency"),
             )

@@ -63,6 +63,12 @@ class LocalJobs:
         interval: float,
         permitted: Callable[[ScheduleSpec], Awaitable[bool]] | None = None,
     ) -> None:
+        declared = {operation.id for operation in host.config.operations}
+        functions = {spec.function for spec in (*jobs, *schedules)}
+        if unknown := sorted(functions - declared):
+            raise ValueError(
+                "job function is not an application operation: " + ", ".join(unknown)
+            )
         unlisted = {s.function for s in schedules} - {j.function for j in jobs}
         for spec in (*jobs, *(JobSpec(name, name) for name in sorted(unlisted))):
             job_limit(host.config, spec.function, spec.timeout_ms)

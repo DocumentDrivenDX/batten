@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import argparse
 import asyncio
 import json
 import os
@@ -11,7 +10,7 @@ from html import escape
 from pathlib import Path
 
 from batten.contracts import Observations
-from batten.hosting.local.artifacts import LocalObservations
+from batten.hosting.local.artifacts import ArgumentParser, LocalObservations
 from batten.jobs.databricks import DatabricksJobs, JsonFactories
 from batten.umf_postgres.hosted import HostedConnection
 from starlette.applications import Starlette
@@ -29,7 +28,6 @@ from ._environment import (
     admit,
     admit_operator,
     audit_from_environment,
-    authors_from_environment,
     identity_key_from_environment,
     key_from_environment,
     material_from_environment,
@@ -37,7 +35,7 @@ from ._environment import (
     token_seconds_from_environment,
     verifier_from_environment,
 )
-from ._gate import RequestGate
+from ._gate import RequestGate, answer_options
 from ._job import check_entry, own_entry, wheel_task
 from ._job_command import job_command
 from ._job_principal import application_id
@@ -150,7 +148,6 @@ def create_app(
     realtime_keepalive: float = 15.0,
     verifier: TokenVerifier | None = None,
     ledger_key: bytes | None = None,
-    authors: tuple[str, ...] = (),
     store_connections: int = 8,
     agent_connections: int = 4,
     token_seconds: float = CEILING_SECONDS,
@@ -168,7 +165,6 @@ def create_app(
         identities,
         bindings,
         ledger_key,
-        authors,
         Limits(store_connections, agent_connections, token_seconds=token_seconds),
         host_material,
         identity_key,
@@ -179,6 +175,7 @@ def create_app(
         app.state.log = log
 
     async def drain() -> None:
+        await answered()
         started: Running | None = getattr(app.state, "started", None)
         if started is not None:
             await started.drain()
@@ -217,6 +214,7 @@ def create_app(
         log=lambda: getattr(app.state, "log", None),
         headers=_HEADERS,
     )
+    answered = answer_options(app, lambda: getattr(app.state, "log", None))
     return app
 
 
@@ -241,7 +239,7 @@ def stores_migrate_command(argv: list[str]) -> int:
 
 
 def definitions_command(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="batten-databricks job-definitions")
+    parser = ArgumentParser(prog="batten-databricks job-definitions")
     parser.add_argument("bundle", type=Path)
     parser.add_argument("deployment", type=Path)
     parser.add_argument("--task-template", type=Path, required=True)
@@ -286,7 +284,7 @@ def main() -> None:
     commands = {
         "job": job_command,
         "job-definitions": definitions_command,
-        "permissions": permissions_command,
+        "permissions": lambda argv: permissions_command(argv, admit_operator),
         "stores-migrate": stores_migrate_command,
         **data_commands(admit, admit_operator),
         "platform": lambda argv: platform_command(argv, admit_operator),
@@ -296,7 +294,7 @@ def main() -> None:
     if len(sys.argv) > 1 and sys.argv[1] in commands:
         run_command(sys.argv[1], commands[sys.argv[1]], sys.argv[2:])
         return
-    parser = argparse.ArgumentParser(prog="python -m batten.hosting.databricks")
+    parser = ArgumentParser(prog="python -m batten.hosting.databricks")
     parser.add_argument("bundle", type=Path)
     parser.add_argument("deployment", type=Path)
     provision_arguments(parser)
@@ -321,7 +319,6 @@ def main() -> None:
                 audit_from_environment(),
                 verifier=verifier_from_environment(),
                 ledger_key=key_from_environment(admitted),
-                authors=authors_from_environment(),
                 store_connections=budget.stores,
                 agent_connections=budget.agents,
                 token_seconds=token_seconds_from_environment(),

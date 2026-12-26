@@ -15,6 +15,7 @@ from tempfile import TemporaryDirectory
 from batten.asgi import AppListing
 from batten.contracts import ArtifactRef, OperationCall
 from batten.hosting.local import LocalApplication, LocalRuntime, LocalSettings
+from batten.hosting.local.artifacts import ArgumentParser
 
 from .deployment import load_deployment
 from .exposure import graphql_exposure
@@ -149,7 +150,7 @@ async def run_local(
 
 def main() -> None:
     resources = Path(str(files("approval_desk")))
-    parser = argparse.ArgumentParser(
+    parser = ArgumentParser(
         description="Fabricated local approval app; no production authentication"
     )
     parser.add_argument("command", choices=["init", "serve", "call"])

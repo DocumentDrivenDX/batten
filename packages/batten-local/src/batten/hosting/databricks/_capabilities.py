@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 from collections.abc import Callable, Container, Mapping
 from dataclasses import dataclass, field, replace
 
@@ -39,7 +40,12 @@ from batten.messaging import Limits as MessagingLimits
 from batten.messaging import PayloadCodec
 from batten.messaging import parse_requirements as parse_messaging
 from batten.network.egress.address import PUBLIC_ONLY
-from batten.permissions import LOCAL_POLICY, Ledger, Policy, Store
+from batten.permissions import (
+    Ledger,
+    Policy,
+    Store,
+    fold_principal,
+)
 from batten.postgres import StoreFamily
 from batten.postgres.messaging import PostgresMessageStore
 from batten.postgres.model import PostgresSpend
@@ -65,6 +71,7 @@ from ._stage import batch_tables
 from ._stores_binding import check_stores, check_transfers
 
 REQUESTED_BY = "databricks-host"
+_LOG = logging.getLogger("batten.hosting.databricks")
 
 
 class NoCredentials:
@@ -83,8 +90,6 @@ class MessagingOperator:
 class DatabricksBindings:
     ledger: Store | None = None
     host_ledger: bool = field(default=False, init=False)
-    authors: tuple[str, ...] = ()
-    policy: Policy = field(default_factory=Policy)
     hooks: Mapping[str, Hook] = field(default_factory=dict)
     secrets: SecretsBinding | None = None
     egress: EgressBinding | None = None
@@ -108,11 +113,11 @@ class DatabricksBindings:
     execution: Callable[[TablePort, Mapping[str, str]], Execution] | None = None
 
 
-def effective_bindings(
-    deployment: Deployment,
-    bindings: DatabricksBindings | None,
-    authors: tuple[str, ...] = (),
+def default_bindings(
+    deployment: Deployment, bindings: DatabricksBindings | None
 ) -> DatabricksBindings | None:
+    """What the host runs on when the application gives none: empty bindings for a
+    release that composes only the permission ledger, none otherwise."""
     plan = deployment.stores
     if (
         bindings is None
@@ -121,7 +126,7 @@ def effective_bindings(
         and plan is not None
         and "permissions" in plan.components
     ):
-        return DatabricksBindings(authors=authors)
+        return DatabricksBindings()
     return bindings
 
 
@@ -165,7 +170,7 @@ def with_realtime(
     return built
 
 
-async def notifications(
+def notifications(
     deployment: Deployment, bindings: DatabricksBindings, family: StoreFamily | None
 ) -> NotifyBindingConfig | None:
     plan = deployment.stores
@@ -177,7 +182,7 @@ async def notifications(
         )
     if bindings.secrets is None or bindings.egress is None:
         raise ValueError("notification channels need the secrets and egress bindings")
-    return await notify_binding(
+    return notify_binding(
         plan.notify,
         ledger=PostgresSendLedger(family.source, family.scope),
         secrets=bindings.secrets.source,
@@ -223,8 +228,6 @@ def _composed(deployment: Deployment, bindings: DatabricksBindings | None) -> No
         raise ValueError("a durable permission ledger is required")
     one_broker(deployment, bindings)
     check_browser("browser" in deployment.settings, bindings.browser)
-    if bindings.policy == LOCAL_POLICY:
-        raise ValueError("local default-allow policy refused on a deployed host")
     if (
         bindings.egress is not None
         and getattr(bindings.egress.transport, "address_policy", None)
@@ -248,7 +251,7 @@ async def compose_capabilities(
     check_bindings(deployment, bindings)
     if bindings.ledger is None:
         raise ValueError("a durable permission ledger is required")
-    ledger = Ledger(bindings.ledger, bindings.policy)
+    ledger = Ledger(bindings.ledger, Policy())
     application, revision = deployment.artifact.id, deployment.artifact.digest
     settings = deployment.settings
     await ledger.submit(
@@ -257,8 +260,22 @@ async def compose_capabilities(
         hashlib.sha256(revision.encode()).hexdigest(),
         permission_drafts(settings, bound_hosts(bindings.browser)),
         requested_by=REQUESTED_BY,
-        authors=bindings.authors,
+        authors=deployment.authors,
     )
+    configured = {fold_principal(a) for a in deployment.authors}
+    for listed in await ledger.listing(application):
+        recorded = {fold_principal(a) for a in listed.request.authors} - {
+            fold_principal(REQUESTED_BY)
+        }
+        if listed.request.revision == revision and recorded != configured:
+            _LOG.warning(
+                "the %d configured authors do not apply to this revision, whose"
+                " requests were recorded with %d; a new release revision is"
+                " needed for them to take effect",
+                len(configured),
+                len(recorded),
+            )
+            break
     grants = await ledger.grants(application, revision)
     return compose(
         gate,
@@ -270,7 +287,7 @@ async def compose_capabilities(
             ontology=bindings.ontology,
             model=model_binding(deployment, bindings, family),
             realtime=bindings.realtime,
-            notify=await notifications(deployment, bindings, family),
+            notify=notifications(deployment, bindings, family),
             governed=None
             if bindings.governed is None
             else GovernedBindingConfig(bindings.governed, credentials),

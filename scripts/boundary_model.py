@@ -14,7 +14,14 @@ ROOTS = {
     "storage": ("contracts",),
     "storage.local": ("contracts", "storage"),
     "packaging": ("contracts",),
-    "testing": ("contracts", "runtime"),
+    "testing": (
+        "contracts",
+        "hosting.databricks",
+        "permissions",
+        "postgres",
+        "postgres.permissions",
+        "umf_postgres.hosted",
+    ),
     "umf": ("contracts",),
     "hosting": ("contracts", "runtime"),
     "tables": ("contracts",),
@@ -181,6 +188,7 @@ ROOTS = {
         "nodehook",
         "lintel",
         "tether",
+        "mcp",
         "hosting.invited",
         "invitations",
         "postgres",
@@ -292,7 +300,7 @@ VENDORS = {
     },
     "asgi": {"starlette", "uvicorn"},
     "lintel": {"lintel", "starlette", "umf_access", "umf_access_generated_executor"},
-    "umf_postgres.hosted": {"psycopg"},
+    "umf_postgres.hosted": {"psycopg", "certifi"},
     "umf_postgres": {
         "umf_access",
         "umf_codegen",
@@ -307,7 +315,14 @@ VENDORS = {
         "pgserver",
         "opentelemetry",
     },
-    "hosting.databricks": {"uvicorn", "starlette", "psycopg", "tether", "databricks"},
+    "hosting.databricks": {
+        "uvicorn",
+        "starlette",
+        "psycopg",
+        "tether",
+        "databricks",
+        "umf_codegen",
+    },
     "hosting.invited": {"starlette"},
     "hosting.local": {
         "opentelemetry",
@@ -324,6 +339,7 @@ VENDORS = {
     "app.studio": {"starlette", "umf"},
     "mcp": {"mcp", "mcp_types", "starlette"},
     "presence": {"webauthn", "starlette"},
+    "testing": {"trustme"},
     "realtime.sse": {"starlette"},
 }
 

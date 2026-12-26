@@ -98,6 +98,9 @@ class ServedTables(TableExecution):
         with starting():
             await self._tables.open()
 
+    async def installed_unchanged(self) -> bool:
+        return await self._tables.installed_unchanged()
+
     async def aclose(self) -> None:
         await self._tables.aclose()
 
@@ -112,6 +115,9 @@ class ServedApplication:
         self._tables, self._build, self._entitled = tables, build, entitled
         self.batch = tables.batch
         self._execution: Execution | None = None
+
+    async def installed_unchanged(self) -> bool:
+        return await self._tables.installed_unchanged()
 
     async def prepare(self) -> None:
         with starting():

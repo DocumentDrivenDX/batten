@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from batten.capabilities import OntologyBindingConfig
+from batten.capabilities import OntologyBindingConfig, provider_secrets
 from batten.network.egress import Transport
 from batten.network.egress.address import PUBLIC_ONLY
 from batten.ontology.arras_http import (
@@ -10,15 +10,18 @@ from batten.ontology.arras_http import (
     Credentials,
     parse_arras_binding,
 )
-from batten.secrets import SecretSource
+from batten.secrets import SecretsError, SecretSource
 
 
 class SecretGateway:
     def __init__(self, source: SecretSource, key: str) -> None:
-        self._source, self._key = source, key
+        self._secrets = provider_secrets("ontology", {"gateway": key}, source)
 
     async def token(self) -> str | None:
-        return await self._source.read(self._key)
+        try:
+            return (await self._secrets.resolve("gateway")).reveal()
+        except SecretsError:
+            return None
 
     def __repr__(self) -> str:
         return "SecretGateway()"

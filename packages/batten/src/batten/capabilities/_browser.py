@@ -42,6 +42,12 @@ class BrowserWiring:
             if c.host is not None
         }
 
+    @property
+    def hosts(self) -> dict[str, tuple[str, ...]]:
+        declared = self.declaration.sources if self.declaration else ()
+        bound = self._binding.sources if self._binding else {}
+        return {s.id: bound[s.id].hosts for s in declared if s.id in bound}
+
     def admit(self) -> None:
         declaration, binding = self.declaration, self._binding
         if declaration is None:
