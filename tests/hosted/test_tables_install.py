@@ -233,7 +233,7 @@ class Operator:
         release = self.folder / f"release-{n}"
         self.capsys.readouterr()
         argv = [str(release / "app.bab"), str(release), *more]
-        done = data_commands(admit)[command](argv)
+        done = data_commands(admit, admit)[command](argv)
         said = self.capsys.readouterr().out
         assert done == code, said
         return said if code else json.loads(said)
@@ -415,5 +415,6 @@ __all__ = ["lakebase_fake"]
 def test_the_runtime_is_the_released_wheel_when_ci_says_so() -> None:
     if not released_wheel():
         pytest.skip("the released umf-migration-runtime wheel is installed in CI only")
-    runtime = pytest.importorskip("umf_migration_runtime")
+    import umf_migration_runtime as runtime
+
     assert "umf_access" not in str(runtime.__file__)

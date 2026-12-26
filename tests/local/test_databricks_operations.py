@@ -250,8 +250,8 @@ async def test_only_an_operation_declared_as_a_job_runs_as_one(tmp_path: Path) -
         "job_operations": ["close_request"],
     }
     assert deploy(tmp_path / "e", **named)
-    with pytest.raises(ValueError, match="invalid jobs declaration"):
-        deploy(tmp_path / "f", **named, **with_jobs("close_request"))
+    jobs = deploy(tmp_path / "f", **named, **with_jobs("close_request")).jobs
+    assert jobs is not None and jobs.functions == frozenset({"close_request"})
     given["job_operations"] = ["erase"]
     with pytest.raises(ValueError, match="not declared operations: erase"):
         deploy(tmp_path / "d", **given)

@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import psycopg
-from batten.hosting.local.artifacts import parse_json
+from batten.hosting.local.artifacts import ArgumentParser, parse_json
 from batten.lakebase import LakebaseCredentials, LakebaseError
 from batten.umf_postgres.hosted import connect_once
 from batten.umf_postgres.local.provision import create_login_role
@@ -74,7 +74,7 @@ def _probe(connection: Any) -> str:
 
 
 def probe_command(argv: list[str], admit: Admit) -> int:
-    parser = argparse.ArgumentParser(prog="batten-databricks lakebase-probe")
+    parser = ArgumentParser(prog="batten-databricks lakebase-probe")
     parser.add_argument("bundle", type=Path)
     parser.add_argument("deployment", type=Path)
     args = parser.parse_args(argv)
@@ -85,7 +85,7 @@ def probe_command(argv: list[str], admit: Admit) -> int:
         credentials = LakebaseCredentials(admitted.data.pin.endpoint)
         env = environment()
         authority = env.pop("BATTEN_LAKEBASE_CA_FILE", None)
-        system = _probe(connection_for(admitted.data, env, credentials=credentials))
+        default = _probe(connection_for(admitted.data, env, credentials=credentials))
         file = (
             "unset"
             if not authority
@@ -98,9 +98,9 @@ def probe_command(argv: list[str], admit: Admit) -> int:
             )
         )
         result = (
-            "ok-system" if system == "ok" else "ok-file" if file == "ok" else "failed"
+            "ok-default" if default == "ok" else "ok-file" if file == "ok" else "failed"
         )
-        print(json.dumps({"result": result, "system": system, "file": file}))
+        print(json.dumps({"result": result, "default": default, "file": file}))
         return 0 if result != "failed" else 1
     except (KeyError, OSError, ValueError) as error:
         print(f"lakebase-probe refused: {error}")
@@ -128,7 +128,7 @@ def write_new(outputs: dict[Path, bytes]) -> None:
 
 
 def prepare_command(argv: list[str], admit: Admit) -> int:
-    parser = argparse.ArgumentParser(prog="batten-databricks tables-prepare")
+    parser = ArgumentParser(prog="batten-databricks tables-prepare")
     parser.add_argument("bundle", type=Path)
     parser.add_argument("deployment", type=Path)
     for name in ("--configuration", "--prepared-migration", "--binding"):
@@ -197,7 +197,7 @@ def tables_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def tables_command(argv: list[str], admit: Admit) -> int:
-    parser = argparse.ArgumentParser(prog="batten-databricks tables-migrate")
+    parser = ArgumentParser(prog="batten-databricks tables-migrate")
     tables_arguments(parser)
     args = parser.parse_args(argv)
     try:
@@ -427,16 +427,26 @@ def prepared_migration(args: argparse.Namespace, data: DataBinding) -> int:
     )
     with connect_once(provisioning_dsn(data), autocommit=True) as db:
         if args.install:
-            done = install_prepared_tables(
-                db,
-                migration,
-                binding,
-                **pins,
-                people=roles["people"],
-                memberships=roles["memberships"],
-                adopt_roles=args.adopt_roles,
-                identity=key_store(args.identity_key_file, args.identity_key_secret),
-            )
+            try:
+                done = install_prepared_tables(
+                    db,
+                    migration,
+                    binding,
+                    **pins,
+                    people=roles["people"],
+                    memberships=roles["memberships"],
+                    adopt_roles=args.adopt_roles,
+                    identity=key_store(
+                        args.identity_key_file, args.identity_key_secret
+                    ),
+                )
+            except psycopg.errors.DuplicateObject as error:
+                if args.adopt_roles:
+                    raise
+                raise ValueError(
+                    f"{str(error).splitlines()[0]}; if the roles are left from an "
+                    "earlier installation in this cluster, repeat with --adopt-roles"
+                ) from error
         else:
             done = {
                 "head": apply_prepared_upgrade(
@@ -455,9 +465,11 @@ def provision_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--create-login-role", metavar="CLIENT_ID")
 
 
-def data_commands(admit: Any) -> dict[str, Any]:
+def data_commands(admit: Admit, operator: Admit) -> dict[str, Any]:
+    """`lakebase-probe` connects as the App and checks the App's profile; the table
+    commands check `operator`, the operator profile (ADR-025)."""
     return {
         "lakebase-probe": lambda argv: probe_command(argv, admit),
-        "tables-prepare": lambda argv: prepare_command(argv, admit),
-        "tables-migrate": lambda argv: tables_command(argv, admit),
+        "tables-prepare": lambda argv: prepare_command(argv, operator),
+        "tables-migrate": lambda argv: tables_command(argv, operator),
     }

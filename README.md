@@ -91,7 +91,8 @@ uv run python scripts/prepare_approval.py && uv run pytest -m integration && bun
 ```
 
 The last line needs native PostgreSQL (pgserver) and a Playwright browser; it runs
-in CI on every pull request. See [AGENTS.md](AGENTS.md) for the layout and rules.
+in CI on every pull request that is ready for review. See [AGENTS.md](AGENTS.md) for the
+layout and rules.
 
 ## More
 

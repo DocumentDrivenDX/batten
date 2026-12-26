@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   schedule:
     - cron: '17 5 * * *'
   workflow_dispatch:
@@ -14,11 +15,12 @@ permissions:
   pull-requests: read # the native job lists its own pull request's files to skip documentation-only runs
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -57,6 +59,9 @@ jobs:
       # ADR-024
       - name: Install the databricks-apps profile on Python 3.11 and run the start check
         run: uv run --no-sync python scripts/apps_profile.py
+      # ADR-025
+      - name: Install the databricks-operator profile on Python 3.11 and install tables from it
+        run: uv run --no-sync python scripts/operator_profile.py
       # CONTRACT-040
       - name: Pinned executables under Linux namespaces
         run: |
@@ -102,7 +107,7 @@ jobs:
   # all three shards finish within seconds and `check` still runs in full.
   native:
     name: native (${{ matrix.shard }})
-    if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+    if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     runs-on: ubuntu-24.04
     # Shards were observed dying right at completion at the 30-minute cap under
     # contention (eight such kills last week, ~242 minutes of work lost with no
@@ -152,7 +157,7 @@ jobs:
             echo 'skip-native=false' >> "$GITHUB_OUTPUT"
           else
             echo 'skip-native=true' >> "$GITHUB_OUTPUT"
-            echo '::notice title=Native suite skipped::Documentation-only change; the full suite runs on every code pull request, the nightly schedule and releases.'
+            echo '::notice title=Native suite skipped::Documentation-only change; the full suite runs on every code pull request that is ready for review, the nightly schedule and releases.'
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.classify.outputs.skip-native != 'true'
@@ -190,8 +195,9 @@ jobs:
         run: |
           mkdir -p .cache/umf-runtime
           gh release download umf-v0.10.24 --repo DocumentDrivenDX/umf --dir .cache/umf-runtime \
-            --pattern 'umf_migration_runtime-0.10.24-*.whl' --pattern SHA256SUMS
-          (cd .cache/umf-runtime && grep ' umf_migration_runtime-0.10.24-' SHA256SUMS | sha256sum -c -)
+            --pattern 'umf_migration_runtime-0.10.24-*.whl'
+          echo 'd308508afa72abcf7aec7ebbcc44f3400a6bf777f4871656c6734e41abead9af  umf_migration_runtime-0.10.24-py3-none-any.whl' > .cache/umf-runtime/pinned.sha256
+          (cd .cache/umf-runtime && sha256sum -c pinned.sha256)
           uv pip install --no-deps .cache/umf-runtime/umf_migration_runtime-0.10.24-*.whl
           uv run --no-sync pytest tests/hosted/test_tables_install.py -m integration
       - name: Truss graph integration tests

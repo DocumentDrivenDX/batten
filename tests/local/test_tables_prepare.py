@@ -37,7 +37,7 @@ class Operator:
 
     def run(self, command: str, *more: str) -> int:
         argv = [str(self.bundle), str(self.release), *more]
-        code: int = data_commands(admit)[command](argv)
+        code: int = data_commands(admit, admit)[command](argv)
         return code
 
     def prepare(self, *more: str) -> int:
@@ -140,6 +140,20 @@ def test_a_configuration_umf_does_not_accept_is_refused(
     assert operator.prepare() == 2
     assert "compilation refused" in capsys.readouterr().out
     assert not operator.migration.exists()
+
+
+def test_the_compilers_reason_is_printed_with_the_refusal(
+    operator: Operator, capsys: pytest.CaptureFixture[str]
+) -> None:
+    operator.configuration.write_text(
+        json.dumps({**CONFIGURATION, "toleratedFunctions": []})
+    )
+    assert operator.prepare() == 2
+    said = capsys.readouterr().out
+    assert "compilation refused" in said
+    assert "TABLE_DEPLOYMENT_UNSUPPORTED" in said
+    assert "/configuration/toleratedFunctions" in said
+    assert "Expected a nonempty, strictly ascending array" in said
 
 
 class Upgrade(Operator):

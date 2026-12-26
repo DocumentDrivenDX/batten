@@ -163,7 +163,7 @@ def test_admits_jobs_with_one_service_principal_outside_access(
     "jobs,people,message",
     [
         (None, identities(), "service principal without a jobs requirement"),
-        (JOBS, identities(service=False), "unsupported jobs binding"),
+        (JOBS, identities(service=False), "exactly one service principal"),
         (
             {
                 **JOBS,
@@ -193,9 +193,30 @@ def test_refuses_unsound_jobs_composition(
         build(tmp_path, jobs, people)
 
 
+def test_a_function_named_with_an_underscore_is_admitted(tmp_path: Path) -> None:
+    jobs = {
+        **JOBS,
+        "jobs": [{"id": "refresh", "function": "views_refresh"}],
+        "schedules": [
+            {
+                "id": "nightly",
+                "function": "views_refresh",
+                "when": "0 2 * * *",
+                "timezone": "UTC",
+            }
+        ],
+    }
+    actions: tuple[dict[str, object], ...] = (
+        {"id": "views_refresh", "authorization": POLICY},
+    )
+    archive, directory, approval = build(tmp_path, jobs, identities(), actions=actions)
+    plan = load(directory, archive, approval).jobs
+    assert plan is not None and plan.functions == frozenset({"views_refresh"})
+
+
 def test_two_service_principals_are_refused(tmp_path: Path) -> None:
     other = "service-principal:ffffffff-1111-2222-3333-444455556666"
-    with pytest.raises(ValueError, match="unsupported jobs binding"):
+    with pytest.raises(ValueError, match="exactly one service principal.*found 2"):
         build(tmp_path, JOBS, identities(extra=(other,)))
 
 
@@ -334,6 +355,9 @@ def test_definitions_command_prints_one_job_per_declaration(
     template.write_text('{"environment_key": "default"}')
     monkeypatch.setenv("BATTEN_ENVIRONMENT_SHA256", approval)
     monkeypatch.setenv("BATTEN_POSTGRES_RESOURCE", "postgres:example/app")
+    monkeypatch.setattr(
+        _deployment, "installed", lambda: _deployment.locked(_deployment.OPERATOR)
+    )
     code = definitions_command([
         str(archive),
         str(directory),

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import argparse
 import json
 import pkgutil
 import sys
@@ -10,7 +9,7 @@ from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from app_install import declare_install
+from app_install import declare_install, write_operator_install
 from batten.contracts import ArtifactRef, Operation
 from batten.hosting.databricks._channels import profile_of
 from batten.hosting.databricks._deployment import (
@@ -43,6 +42,7 @@ from batten.hosting.databricks._stores_binding import (
     STORES_REQUIREMENT,
 )
 from batten.hosting.local.artifacts import (
+    ArgumentParser,
     parse_json,
     prepare_release,
     refusal_notice,
@@ -254,6 +254,7 @@ def prepare(
     source directory (the parent of `folder` when omitted), and declared by its hash
     (ADR-024)."""
     data = data or DataBinding()
+    folder.mkdir(parents=True, exist_ok=True)
     if (operations is None) != (roles is None):
         raise ValueError("operations and the roles that may call them go together")
     if entitlements is not None and operations is None:
@@ -311,6 +312,12 @@ def prepare(
         for entry in identities["identityBindings"]
         if entry["principal"].startswith("service-principal:")
     ]
+    if extras and len(services) != 1:
+        raise ValueError(
+            "the release declares jobs, so identityBindings needs exactly one service "
+            'principal to run them as, one starting with "service-principal:"; '
+            f"found {len(services)}"
+        )
     settings = {
         "prefix": declared.get("prefix"),
         "runAs": services[0] if services else None,
@@ -381,7 +388,7 @@ def prepare(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = ArgumentParser(description=__doc__)
     parser.add_argument("bundle", type=Path)
     parser.add_argument("directory", type=Path)
     parser.add_argument("identities", type=Path)
@@ -444,7 +451,19 @@ def main() -> None:
         help="the App source directory, where requirements.txt is written and declared "
         "(default: the deployment folder's parent; ADR-024)",
     )
+    parser.add_argument(
+        "--operator-install",
+        type=Path,
+        metavar="FILE",
+        help="also write the operator's install file here, outside the App source: "
+        "Batten's own wheels and the databricks-operator lock (ADR-025)",
+    )
     args = parser.parse_args()
+    if args.operator_install is not None:
+        if args.operator_install.resolve().is_relative_to(
+            (args.app_source or args.directory.parent).resolve()
+        ):
+            parser.error("--operator-install must be outside the App source directory")
     chosen = None
     if args.data_binding is not None:
         value = parse_json(bounded(args.data_binding).decode())
@@ -468,6 +487,8 @@ def main() -> None:
             source=args.app_source,
         )
     )
+    if args.operator_install is not None:
+        write_operator_install(args.operator_install, args.wheels)
 
 
 if __name__ == "__main__":

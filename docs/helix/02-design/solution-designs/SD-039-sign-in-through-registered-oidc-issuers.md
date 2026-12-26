@@ -159,9 +159,10 @@ The approved environment gains `access.signIn`:
   registering an issuer: changing `clientId` can give every person from that issuer a new subject (3.6). Each is
   then a new pair with an address batten holds. Where the token states `email_verified: true`, each person is
   merged back into their earlier self at their next sign-in (3.10). Where it does not, as expected of the first
-  deployment's issuer, every returning person is refused `merge_unverified` and cannot be invited again, so the
-  change locks everyone from that issuer out until each is linked by hand with `person-link`, unless the owner's
-  answer to the question of section 9 lets a trusted email merge. The start check stays for that reason.
+  deployment's issuer, nobody from it holds a current address (only a stated email writes one, 3.10), so every
+  returning person is a new person, with none of their admissions, rows or history, and must be invited again or
+  linked by hand with `person-link`, unless the owner's answer to the question of section 9 lets a trusted email
+  count on both sides of the merge. The start check stays for that reason.
 - `clientSecret` names a secret the host reads through CONTRACT-028, at each code exchange, so a new secret takes
   effect without a restart. The client authenticates with `client_secret_basic`.
 - `email` is `"claim"`, the default (the address is verified only when the token says `email_verified: true`),
@@ -377,8 +378,8 @@ so the platform sends it no traffic (SD-038 3.8).
   So a new client registration at such an issuer gives every person a new pair. The client id is therefore part of
   the registration the operator keeps, and changing it is changing the issuer. **The operator guide says this where
   it describes registering an issuer**: after the change, a person whose token states a verified email is merged
-  back into their earlier self at their next sign-in, and a person whose token does not is refused and cannot be
-  invited again until an operator links them, which on an issuer that never states it is everyone (3.2, 3.10). The
+  back into their earlier self at their next sign-in, and a person whose token does not is a new person who must be
+  invited again or linked by an operator, which on an issuer that never states it is everyone (3.2, 3.10). The
   start check of 3.2 stops the change happening by mistake. The real-issuer run checks which claim is stable, by signing one person in
   through two registrations (section 6, run A). This design does not read a tenant-wide id (for example `oid`) in
   place of `sub`; offboarding at the identity provider (a later request) may store one beside the admission.
@@ -508,13 +509,19 @@ outside ASCII is never looked up. A person's current address lives in one table,
 3.9), which is append-only: the newest row for an application and person is the current address, and a newest row
 with no address means the person has none and is found by nobody. Every row carries the login that wrote it and the
 time, both filled by the database and not insertable. The outside role may only insert, and only for an `invited:`
-id that has no ended mark; nobody updates or deletes; the operator's commands write by inserting too. The door
-inserts a row with the person's first admission, and again in its transaction at each admitted sign-in of any of
-their pairs:
+id that has no ended mark; nobody updates or deletes; the operator's commands write by inserting too. **An address
+is written into `identity_addresses` only from an email the token states as verified** (`email_verified` as the
+JSON boolean `true`), so the holder a merge lands on was proven by a token exactly as the arriving pair is; the
+`"issuer"` setting (3.2) counts for redeeming invitations and for nothing here. The door inserts a row with the
+person's first admission, with the address if the email is stated as verified and with no address if it is not,
+and again in its transaction at each admitted sign-in of any of their pairs:
 
-- whose email counts as verified (3.2) and differs from the current address: a row with the new address;
-- whose email differs from the current address but does not count as verified: **the old address stays current**.
-  A new email the issuer has not verified never replaces or clears it.
+- whose email is stated as verified and differs from the current address: a row with the new address. Having no
+  current address counts as differing;
+- whose email differs from the current address but is not stated as verified: **the old address stays current**.
+  A new email that is not stated as verified never replaces or clears it.
+
+The door skips the address insert for an ended person.
 
 Older addresses stay with the admissions, in the table's older rows and in the audit, and are never looked up, so
 an address a person has left behind, which may lapse and be given to someone else, does not lead to them. **The
@@ -523,7 +530,10 @@ those rows that SD-040 proposed is not needed, since marking them changes nothin
 
 **The ended mark** is the operator's alone: `person-end` sets it, under the operator's login, once for a person, and
 the outside role can read it but neither write nor clear it. An ended person holds no current address (`person-end`
-clears it), the outside role cannot give them one, and the lookup skips them. The door decides from
+clears it), the outside role cannot give them one, and **the lookup query itself excludes every person with an
+ended mark**, not only those whose newest row is empty. That covers a door insert that passed the insert policy
+while a concurrent `person-end` had not yet committed, which can leave an address as the newest row of an ended
+person; the test table has that interleaving. The door decides from
 the email and `email_verified` the session row took from this sign-in's token (3.4), and from nothing else. It
 merges only when all of these hold:
 
@@ -707,6 +717,9 @@ Every refusal is a test:
 | An address an earlier person holds in ASCII, arriving with the Kelvin sign (U+212A) for `k` in the local part; with the dotted capital I (U+0130) for `i` in the domain | Not merged, never looked up; an addressed invitation to the ASCII address refuses it as a mismatch |
 | The same address with dots or a `+tag` added in the local part; with the domain in its `xn--` form against its Unicode form | Not merged; two addresses |
 | The same with `email_verified` false or absent, under `"claim"` and under `"issuer"` | `merge_unverified`; no new person |
+| A first admission under `"issuer"` with an email the token does not state as verified | A row with no address: no current address |
+| A new pair with `email_verified: true` whose address was earlier held only by a person whose email was never stated as verified | A new person on its own invitation; not merged |
+| A door's address insert for a person whose `person-end` commits after the insert passed the policy; then a new pair with that address | The lookup skips the ended person: a new person on its own invitation |
 | An address two people hold | `merge_ambiguous` |
 | A bound pair whose email changes to another person's address | Still the first person; no merge |
 | Two new pairs with one new address joining at once | One person, one merge |
@@ -860,7 +873,11 @@ in under a new identity with the same verified email. Two ways an address passes
 rule within the decision: only a person's current address is looked up, so an address they have left behind does
 not lead to them, and `person-end` clears the person's current address, so an address reissued after offboarding
 finds nobody and its new holder is a new person (3.10). What a taken-over container host can still do is a known
-limit with its recovery step (3.10, SD-040 4.1).
+limit with its recovery step (3.10, SD-040 4.1). A reassigned address works in both directions: when an address
+passes to a new holder while the earlier holder was never ended (a role mailbox handed to a new employee, for
+example), the new holder merges into the earlier person, and **the earlier holder, still signing in under their own
+pair, also sees everything the new holder does**. The runbook's `person-end` at offboarding (3.8) is what prevents
+it.
 
 **Open to the owner: may an email the operator has marked as trusted for an issuer (`"issuer"`), which the token
 does not state as verified, merge a new sign-in into an earlier person?** The first deployment's issuer is expected
@@ -872,14 +889,18 @@ the address's domain belongs to the tenant and was verified by its administrator
 mailbox; a customer's address at their own domain is not such an address. So naming another claim per issuer would
 not help on the first issuer.
 
-- **Yes**, for an issuer the operator has marked `"issuer"` after a real sign-in showed how it behaves: a person
+The answer covers both sides of a merge together: the arriving pair's email, and the address of the person it
+lands on, which is written only from an email the token states as verified until then (3.10).
+
+- **Yes**, for an issuer the operator has marked `"issuer"` after a real sign-in showed how it behaves: both sides
+  switch from "stated as verified" to "counts as verified" together. A person
   who recreates their account, or whose client registration changes, is their earlier self at once, as decided.
   The cost: the merge then rests on the operator's word about the issuer rather than on the token. If the issuer
   ever issues an address it has not proven, for example after another sign-up method is turned on there, whoever
   holds that address inherits the earlier person.
-- **No**: a merge happens only on a stated claim. On the first issuer, a person whose address is already held is
-  refused `merge_unverified`, cannot be invited again, and gets back in only by an operator's `person-link`; a
-  change of client registration locks out everyone from that issuer until each is linked.
+- **No**: a merge happens only on stated claims on both sides. On the first issuer, nobody holds a current address,
+  so a person who recreates their account, or whose client registration changes, is a new person, with none of
+  their admissions, rows or history, and must be invited again or linked by an operator's `person-link`.
 
 **Recommended: yes**, for an issuer marked `"issuer"` after run A, because its addresses already redeem invitations
 on that same trust (3.2, and the SD-034 question 6 row of 3.10), so the merge rests on the same trust that already

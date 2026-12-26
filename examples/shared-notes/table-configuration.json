@@ -1,0 +1,23 @@
+{
+  "module": "notebook",
+  "schema": "notebook_app",
+  "ownerRole": "notebook_owner",
+  "personRole": "notebook_person",
+  "batchRole": "notebook_batch",
+  "groupRoles": {},
+  "identityProfile": "umf.signed-identity/0.1",
+  "identityHostLogin": "notebook_host",
+  "identityKeyReaders": [
+    "databricks_superuser"
+  ],
+  "toleratedFunctions": [
+    "public.grant_all_on_new_sequences()",
+    "public.grant_select_on_new_objects()",
+    "public.grant_usage_on_new_schema()"
+  ],
+  "toleratedGrantees": [
+    "databricks_gateway",
+    "databricks_reader_fill_in",
+    "databricks_superuser"
+  ]
+}

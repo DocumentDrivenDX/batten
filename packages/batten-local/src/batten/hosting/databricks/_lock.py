@@ -282,6 +282,7 @@ def installed() -> Installed:
     if not safe_path():
         problems.append(
             "the host was not started with python -P; the working directory or script directory is on sys.path"
+            " (run python -P -m batten.hosting.databricks)"
         )
     problems.extend(path_problems())
     owned: set[tuple[Path, str]] = set()

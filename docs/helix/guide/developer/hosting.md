@@ -223,6 +223,14 @@ batten.serve(app)
 - **Every route needs a signed-in person**, yours included. A handler reads them from
   `request.state.actor`. The host does not open when the gate is not installed, and WebSockets are
   refused.
+- **`OPTIONS` never reaches your code.** The Databricks Apps proxy passes an anonymous `OPTIONS`
+  request to the App on any path, and returns what the App answers. The host answers every
+  `OPTIONS` itself, before the gate, with an empty `204`. `batten.serve(app)` installs that layer
+  in front of the whole application. If you run the server yourself, give it `batten.front(app)`
+  and not `app`: the host does not open when its lifespan did not pass through the front layer.
+  Answers are counted in one audit row a minute (`ingress:options`, with `answered`), never one
+  row per request. There is no cross-origin policy: a browser on another origin cannot call the
+  host with a preflight.
 - **Your own routes** call an operation with
   `await batten.invoke(request, "submit", {...}, key=<a UUID>)`. An action that changes data needs the
   key; the same key again returns the first result. They use a declared capability with `async with batten.capabilities(request) as context:`. Both act as
@@ -234,7 +242,9 @@ batten.serve(app)
 - **Health.** `/healthz` answers without a person and says only `ok`. Only something inside the
   App can ask it: the Databricks Apps proxy answers that path itself, 200 with no body, whatever
   state the host is in. From outside, use `readiness`. It tells a signed-in person whether the
-  host can record the next call, and answers 503 when it cannot.
+  host can record the next call, and answers 503 when it cannot. With UMF tables it also answers 503,
+  with `tables` set to `changed`, when the installed tables are no longer the ones the host started
+  with, as after an [upgrade](#upgrade-umf-tables): restart the App then.
 - **Prepare** the deployment with `scripts/prepare_databricks_app.py --embedded`. It needs no
   renderer files. The stores binding must list `audit`, or the host refuses the deployment.
 - **Provision** with the standalone host's `--provision` command before you deploy. The embedded
@@ -379,13 +389,26 @@ application cannot turn the export on or off. If the collector fails, calls cont
 `audit.jsonl` gains a frame with `"type": "export"` that states the failure and the number of
 frames lost.
 
-**Operator-trusted destinations.** The collector address above and the Files API host that
-Databricks Volumes reach are set by the operator alone: no application and no end user can
-choose either destination. Neither connection passes through the resolved-address rule that
-capability egress applies; the always-on address policy of `batten.hosting.databricks._egress`
-covers application egress only. A deployer must therefore point the OTLP endpoint and the Files
-API host only at destinations they trust, because nothing on these two paths refuses an address
+**Operator-trusted destinations.** The operator alone sets the addresses below: no application
+and no end user can name or change one. These connections do not pass through the
+resolved-address rule that capability egress applies; the always-on address policy of
+`batten.hosting.databricks._egress` covers application egress only. A deployer must therefore
+point them only at destinations they trust, because nothing on these paths refuses an address
 that resolves to a private, loopback or link-local range.
+
+- **The OTLP collector** (`BATTEN_OTLP_ENDPOINT`). The headers are sent only over HTTPS with a
+  verified certificate, or over HTTP to a collector on loopback.
+- **The Files API host** that Databricks Volumes reach. The token is sent only over HTTPS with a
+  verified certificate, or over HTTP on loopback when the operator's code allows it.
+- **The model serving workspace** (`workspace` of `serving_alias`). The token is sent only over
+  HTTPS with a verified certificate. A workspace reached over a private link resolves to a
+  private address.
+- **The email relay** (`host` of an `smtp` notification channel). The user name and password are
+  sent only after STARTTLS or implicit TLS with a verified certificate. An internal relay on a
+  private address is the common case.
+
+If anyone but the operator can ever set one of these addresses, through a declaration, a request
+or a stored record, the address checks of application egress apply to it.
 
 A Databricks App can send the copy to Unity Catalog. Turn on the App's telemetry export and choose
 its tables; Databricks then runs a collector inside the App that speaks gRPC only. Set
@@ -548,6 +571,9 @@ app. The effective roles (roster plus group-granted) reach the hosted worker's i
 input, its receipts and `/session`, so a `policy` authorization sees them; a receipt
 records the roles held at the call, so a retry after a group change is a different identity.
 
+On the Databricks hosts `/session` answers `actor` with `id`, `name`, `email` and `roles`, and
+`attributes` when `groupNames` is set; nothing else is sent. A person's `key` is not sent.
+
 ### Let the worker see a person's groups
 
 A prepared worker's rules read `user.groups`. Set `groupNames` in the operator's identity map
@@ -705,11 +731,10 @@ Lakebase deployment includes `databricks-sdk` (`pip install novirhyza-batten-loc
 - **Operator commands.** Every command that takes `BUNDLE DEPLOYMENT` checks the deployment document
   first. Set `BATTEN_ENVIRONMENT_SHA256` to its reviewed digest and `BATTEN_POSTGRES_RESOURCE` to the
   PostgreSQL resource it names, or the command is refused.
-- **TLS.** Only `sslmode=verify-full`, trusting the operating system store
-  (`sslrootcert=system`) or the CA file in `BATTEN_LAKEBASE_CA_FILE`. There is no downgrade.
-  In a job on ARM machines, as Databricks serverless now uses, `sslrootcert=system` does not find the
-  system's certificates and fails with `certificate verify failed`. Set
-  `SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt` for the database steps; verification stays on.
+- **TLS.** Only `sslmode=verify-full`, against the locked `certifi` bundle, or the CA file in
+  `BATTEN_LAKEBASE_CA_FILE` when the operator sets one; a deployment sets nothing to connect.
+  There is no downgrade: an unreadable bundle refuses the start, and a certificate that does not
+  verify stops it with `database_certificate_unverified`.
   Run `batten-databricks lakebase-probe BUNDLE DEPLOYMENT` to learn which verifies.
   The probe connects as the App does, so it also needs the App's variables: `PGHOST`, `PGDATABASE`,
   `PGUSER`, `ENDPOINT_NAME` and `DATABRICKS_CLIENT_ID`.
@@ -742,8 +767,7 @@ Lakebase deployment includes `databricks-sdk` (`pip install novirhyza-batten-loc
 - **Tables (`HostedTables`).** `tables-prepare` builds a migration and its matching table binding;
   [Install UMF tables](#install-umf-tables) and [Upgrade UMF tables](#upgrade-umf-tables) have the
   whole sequences.
-  Install the pinned `umf-migration-runtime` wheel in the
-  operator environment. Pass `--prepared-migration FILE --artifact-sha256 A --binding FILE
+  Run it in the [operator environment](#the-operator-environment). Pass `--prepared-migration FILE --artifact-sha256 A --binding FILE
   --binding-sha256 B --approve-digest D` to `tables-migrate BUNDLE DEPLOYMENT --login ROLE`.
   For initial installation, add `--install --config FILE --config-sha256 C`. The config
   contains `people` and `memberships`, and the runtime login already exists. For upgrades,
@@ -759,6 +783,33 @@ Lakebase deployment includes `databricks-sdk` (`pip install novirhyza-batten-loc
   shared by every database of a branch.
 - **No permission key.** Nothing here can be requested by an application; minting a credential
   is host plumbing and the endpoint is approved by pinning the host document.
+
+### The operator environment
+
+The App and the operator's commands check different locks ([ADR-025](../../02-design/adr/ADR-025-operator-commands-run-in-a-locked-operator-profile.md)).
+The App, an embedding application, `job` and `lakebase-probe` check `databricks-apps`.
+`tables-prepare`, `tables-migrate`, `stores-migrate`, `job-definitions`, `platform`,
+`receipts-prune`, `person-release`, `permissions approve-release` and `--provision` check `databricks-operator`: the App's set
+plus the `umf-migration-runtime` release wheel (the App's set already carries `umf-codegen` and
+`umf-weft`, which serving tables imports), on Linux x86_64 or
+macOS arm64 with Python 3.11. Neither environment passes the other's check, and the application's
+own wheel is refused in the operator's.
+
+1. Give the preparation `--operator-install FILE`, a path outside the App source directory. It
+   writes the operator's install file beside the App's: Batten's own wheels from `--wheels` (or
+   PyPI) and the operator's lock.
+2. Download `umf_migration_runtime-0.10.24-py3-none-any.whl` from UMF's GitHub release
+   `umf-v0.10.24` into a folder of its own. The install file holds its hash.
+3. Install with pip, from the App source directory (the file names `./wheels/<file>`). uv records no
+   archive hash for a local wheel, so Batten's own would be refused.
+
+   ```sh
+   python3.11 -m venv "$OPERATOR"
+   cd "$APP_SOURCE" && "$OPERATOR/bin/pip" install --find-links RUNTIME_FOLDER -r FILE
+   ```
+
+4. Run every command as `"$OPERATOR/bin/python" -P -m batten.hosting.databricks COMMAND ...`. The
+   `batten-databricks` script puts its own folder on `sys.path`, which the check refuses.
 
 ### Install UMF tables
 
@@ -790,7 +841,7 @@ another machine than the install.
    }
    ```
 
-3. Build the two files, where the `authoring` extra of `novirhyza-batten-local` is installed. A file
+3. Build the two files in the [operator environment](#the-operator-environment). A file
    that exists is never replaced. The command prints `artifact-sha256`, `binding-sha256` and
    `approve-digest`, named after the options they go to.
 
@@ -811,7 +862,7 @@ another machine than the install.
    }
    ```
 
-6. Install, where the `umf-migration-runtime` wheel is installed, as the provisioning identity
+6. Install, in the operator environment, as the provisioning identity
    (`BATTEN_PROVISION_DATABASE_URL`, or on Lakebase `BATTEN_PROVISION_USER`). If the deployment has a
    stores binding, run `stores-migrate` first, or after this step with `--platform-extension`
    ([which order](#two-orders-on-lakebase)).
@@ -900,18 +951,33 @@ included. So:
 2. As the provisioning identity, create the login with nothing but `LOGIN`:
    `CREATE ROLE notebook_host LOGIN NOREPLICATION NOSUPERUSER NOCREATEROLE NOCREATEDB NOBYPASSRLS`. Then give
    it a long random password, generated inside a job in the workspace and written straight to a secret;
-   never print it. Send the server a SCRAM verifier made on the client, not the password, so the password
-   is not in the statement that a server log or `pg_stat_statements` may keep. With psycopg:
+   never print it. On **Lakebase** the provider accepts only a plaintext password in `ALTER ROLE` (a SCRAM
+   verifier is refused with `Neon only supports being given plaintext passwords`), so the provider receives the
+   password in plain text, and a copy in its logs cannot be ruled out; the operator cannot inspect them.
+   `sql.Literal` puts the value into the statement text, and a statement that fails is logged with its full text by
+   default (`log_min_error_statement = error`). So run it only inside a job: never in a notebook cell, a shell or
+   `psql`, and never pass the password as a job parameter or print it. Rotate it at once if the statement failed or
+   the value was printed or typed anywhere. With psycopg:
 
    ```python
    password = secrets.token_urlsafe(32)
+   db.execute(sql.SQL("ALTER ROLE notebook_host PASSWORD {}").format(sql.Literal(password)))
+   ```
+
+   On **local PostgreSQL** keep the client-side SCRAM verifier, which keeps the password out of the statement:
+
+   ```python
    verifier = db.pgconn.encrypt_password(
        password.encode(), b"notebook_host", b"scram-sha-256"
    ).decode()
    db.execute(sql.SQL("ALTER ROLE notebook_host PASSWORD {}").format(sql.Literal(verifier)))
    ```
 
-   This was checked on local PostgreSQL 18; the workspace run set the password in plain SQL.
+   Do not try the platform's roles API for this. On Autoscaling projects a role made through it gets a password
+   the platform generates, but the role carries `REPLICATION`, which neither `ALTER ROLE` (the role belongs to the
+   control plane) nor the API can remove. UMF's install check would refuse such a login as the host login because
+   of its `rolreplication`, which the trial read from the catalog on a throwaway project on 2026-12-25; no UMF
+   install was run against it. The login created in SQL, as above, stays the route.
 3. Put the whole connection string in that secret: `host`, `port`, `dbname`, `user`, `password`,
    `sslmode=verify-full` and `sslrootcert=/etc/ssl/certs/ca-certificates.crt`.
 4. Bind the data with the DSN binding, `{"connection": "dsn", "identity": "shared"}`, and name the login as
@@ -932,8 +998,14 @@ deploy the App at once; on the dev workspace the calls failed for about 27 secon
 This needs the `umf-migration-runtime` wheel of UMF 0.10.24 or later, which can write the key; it is a
 release asset of the UMF release, not on PyPI, so check it against the release's `SHA256SUMS`. It ran on
 local PostgreSQL 18 with Lakebase imitated, and on the dev workspace on 2026-12-23 with one person, the
-password login above and the key in a Databricks secret (SD-035 5.2). That two people see only their own
-rows is shown by the native tests, not on a workspace. Invitations on a shared installation have not run end to end on the Databricks
+password login above and the key in a Databricks secret (SD-035 5.2). It ran again on 2026-12-25 on the
+[shared-notes example](../../../../examples/shared-notes/README.md), still with one person.
+`--identity-key-secret` writes the secret with `WorkspaceClient()` in the command's own process. A child process
+of a serverless job cannot sign in by itself, and the install stops with `identity_key_store_failed`, leaving
+nothing installed. Give the child `DATABRICKS_HOST` and `DATABRICKS_TOKEN` in the `env=` of that one subprocess
+call only: the job's own token from its client, never a personal one, never in `os.environ`, a command line, a
+file or a job parameter, and print nothing from that environment. The same holds for `--add-key` with a secret.
+That two people see only their own rows is shown by the native tests, not on a workspace. Invitations on a shared installation have not run end to end on the Databricks
 host: the start allows them, and the door and signing are each tested, but no test has an invited person
 join and then call the tables there.
 
@@ -1068,7 +1140,10 @@ earlier migration too, and UMF compares them with the history in the database.
    ```
 
    It prints `digest`, `head` and `tolerated`, which is empty here. `digest` must be the `approve-digest` of step 3. If it is not, stop.
-6. Upgrade. `A`, `B` and `D` are from step 3, and `H` is the `head` of step 5.
+6. Take a physical restore point: a Lakebase branch or point-in-time restore, and on a local PostgreSQL a
+   physical base backup, for example with `pg_basebackup`. A logical dump (`pg_dump`) and restore cannot
+   be started: the start check of the head view fails with `head-view-catalog-mismatch`.
+7. Upgrade. `A`, `B` and `D` are from step 3, and `H` is the `head` of step 5.
 
    ```sh
    batten-databricks tables-migrate BUNDLE DEPLOYMENT --login ROLE \
@@ -1076,7 +1151,7 @@ earlier migration too, and UMF compares them with the history in the database.
      --binding-sha256 B --approve-digest D --expected-head H
    ```
 
-7. Deploy the new release. From step 6 until then the old one answers table calls with `unavailable`,
+8. Deploy the new release. From step 7 until then the old one answers table calls with `unavailable`,
    and does not start again.
 
 `tables-prepare` refuses the same things as for an install, and a previous migration that does not end
@@ -1164,6 +1239,17 @@ object that holds `schema` and `ownerRole`. The role names here are made up:
   A pattern, an empty list, or a name that does not exist is refused. Batten has no default list and adds
   no name.
 
+Leave out `toleratedFunctions` and the install is refused with `external-authority-present`; leave out
+`toleratedGrantees` and it is refused with `privilege-mismatch`.
+
+Two more facts bite when you deploy a host App:
+
+- An App keeps its virtual environment between deployments, and pip does not reinstall a local wheel
+  whose version is already installed. Restamp the wheels with a fresh version on every build, as
+  `scripts/workspace_host_build.py` does.
+- Any request other than `GET` or `HEAD` through the Apps proxy needs exactly one `Origin` header equal to the
+  App's origin (`BATTEN_APP_ORIGIN`), or the host refuses it with `origin`.
+
 What you accept:
 
 - **The platform's superuser role holds every right on the application's tables, with grant option.** It
@@ -1223,7 +1309,17 @@ batten = EmbeddedHost.from_environment(
   row, and their table calls are `unavailable`.
 - **Table commands are not operations.** A browser, a GraphQL query or an agent tool that names
   one is refused, whatever roles the person holds. An operation may have the same name as a
-  command; the application's code answers it.
+  command; the application's code answers it. In an application with its own operations, on the
+  local host and on Databricks, no person can call a table command directly: a call is looked up
+  among the application's operations, and a table command is not one of them. Tests cover this
+  over HTTP on both hosts. An operation id that starts with `tables.` is refused when the
+  `LocalApplication` is built or the bundle is read.
+- **The table grant.** The table port checks the caller's `tables.<command>` grant. On the local
+  host the application lists it in the person's `operations`. On Databricks batten gives every
+  table command of an own-operations release to every admitted person, so the operation lookup,
+  not the grant, is what keeps a table command from being called directly. A rule that must hold
+  whatever application code runs belongs in the model (checks and unique indexes for values and
+  single completion, related rules for another row) or behind a batch-listed write.
 - **Roles and rows.** The roles decide who may call an operation. What its code then reads or
   writes is decided by UMF's row rules for that person. Table commands have no roles of their own
   here, so the code must not run a command for a person who should not cause it.
@@ -1246,8 +1342,8 @@ local PostgreSQL 18 only.
 Name each operation that may run as a job function with `--job-operation` when you prepare the
 release. The manifest then holds `job: true` for it. A job or schedule with any other function is
 refused at load, by name. The function also needs a role that the jobs' service principal holds, as
-any caller does. A job's `function` may hold only lowercase letters, digits and hyphens, so name such
-an operation that way.
+any caller does. A job's `function` is the operation's id as declared, underscores included
+([SD-045](../../02-design/solution-designs/SD-045-a-job-function-is-a-declared-operation-id.md)).
 
 Start the run from [your own entry point](jobs.md), with the bindings the App gets, `execution`
 included. The function then runs as the application's batch actor, in the same code and with the same

@@ -189,9 +189,14 @@ WHOLE_ENVIRONMENT = {
     ("scripts.host_locks", "os.environ"),
     # ADR-024
     ("scripts.host_locks", "sys.path"),
+    ("scripts.workspace_host", "sys.path"),
     # ADR-023
     ("batten.hosting.databricks._lock", "sys.path"),
     ("tests.local.test_host_locks", "sys.path"),
+    # ADR-025
+    ("scripts.operator_profile", "sys.path"),
+    ("scripts.operator_profile", "os.environ"),
+    ("scripts.probes.job_app.batten_probe_job", "os.environ"),
 }
 
 

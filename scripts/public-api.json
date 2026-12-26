@@ -1,5 +1,6 @@
 {
   "batten.hosting.local.artifacts": [
+    "ArgumentParser",
     "DrainingServer",
     "TABLES",
     "LocalObservations",
@@ -139,7 +140,6 @@
     "GraphqlOperation"
   ],
   "batten.hosting.local": [
-    "BuiltNotify",
     "CapabilityProfile",
     "GraphqlExposure",
     "GraphqlOperation",
@@ -176,6 +176,7 @@
     "encode",
     "fingerprint",
     "identity_signer",
+    "observe_head",
     "permanent_id",
     "person",
     "shared_profile"
@@ -198,6 +199,7 @@
     "LocalIdentities",
     "LocalSessions",
     "OperationIngress",
+    "OptionsAnswer",
     "TransferLimits",
     "TransferStores",
     "TransferTicket",
@@ -314,6 +316,7 @@
     "outcome_of",
     "outgoing_traceparent",
     "recorded",
+    "running_authority",
     "Resource",
     "resource_id",
     "INVITED_PERSON",
@@ -490,6 +493,7 @@
     "StorageBindingConfig",
     "VectorBindingConfig",
     "permission_drafts",
+    "provider_secrets",
     "with_hooks",
     "Caller",
     "Entitled",
@@ -941,9 +945,11 @@
     "canonical",
     "default_allow",
     "digest",
+    "fold_principal",
     "holds",
     "make_request",
     "narrows",
+    "principal_problem",
     "status_of"
   ],
   "batten.permissions.sqlite": [

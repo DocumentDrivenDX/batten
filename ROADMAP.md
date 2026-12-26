@@ -5,7 +5,7 @@ designed but not built. Nothing here is a claim about the current release.
 
 ## Not built yet
 
-- **Python-only backend with a locked module set.** [SD-037](docs/helix/02-design/solution-designs/SD-037-python-only-backend-with-a-locked-module-set.md) is the owner's decision: a host is one Python process, no Node process runs on any host, modules come only from a locked design-time set, and hooks are Python that the operator installs. Headless Chromium and `mini-racer` are barred from hosts, and pinned executables are not planned for them. The lock is built ([ADR-023](docs/helix/02-design/adr/ADR-023-host-module-locks.md)): one per host profile with hashes, the install file generated from it, the Databricks host's start check over every installed distribution, and the CI check. Not built: the import allow-list for hooks, a host that interprets a studio document without the prepared worker, a Truss release without `mini-racer`, generated hooks as proposals under the permission ledger, and removal of the transitional Node code (the prepared worker and its four profiles, `batten.nodehook`, bundled `.mjs` hooks). Until that removal the Node 25 gate stays, and the deployed studio stays on the Batten commit it vendors from before the gate.
+- **Python-only backend with a locked module set.** [SD-037](docs/helix/02-design/solution-designs/SD-037-python-only-backend-with-a-locked-module-set.md) is the owner's decision: a host is one Python process, no Node process runs on any host, modules come only from a locked design-time set, and hooks are Python that the operator installs. Headless Chromium and `mini-racer` are barred from hosts, and pinned executables are not planned for them. The lock is built ([ADR-023](docs/helix/02-design/adr/ADR-023-host-module-locks.md)): one per host profile with hashes, the install file generated from it, the Databricks host's start check over every installed distribution, and the CI check. Operator commands check a lock of their own ([ADR-025](docs/helix/02-design/adr/ADR-025-operator-commands-run-in-a-locked-operator-profile.md)); it has not run on a workspace. Not built: the import allow-list for hooks, a host that interprets a studio document without the prepared worker, a Truss release without `mini-racer`, generated hooks as proposals under the permission ledger, and removal of the transitional Node code (the prepared worker and its four profiles, `batten.nodehook`, bundled `.mjs` hooks). Until that removal the Node 25 gate stays, and the deployed studio stays on the Batten commit it vendors from before the gate.
 - **Prepared Lintel API and a TypeScript Relay client.** With the `lintel` extra
   installed, the approval desk serves `list`, `get`, `submit`, `edit` and `decide`
   at `/apps/approval-desk/api/graphql` through `LintelExecution` (CONTRACT-016). Host
@@ -120,9 +120,12 @@ designed but not built. Nothing here is a claim about the current release.
   host admits fixture outside people through the same door. Not built: merging an invitation into a roster or
   group admission, a join page that asks for a role's fields, invited people with UMF tables on Databricks, and a
   workspace run with a guest.
-  A Databricks App signs people in through the platform, so batten has no sign-in of its own there; a host
-  outside Databricks Apps is a fallback only, and not built either. Its sign-in through
-  operator-registered OpenID Connect issuers is designed in
+  A Databricks App signs people in through the platform, so batten has no sign-in of its own there. The
+  embedded host on a container platform, outside Databricks Apps, is designed in
+  [SD-038](docs/helix/02-design/solution-designs/SD-038-a-host-on-a-container-platform.md) (accepted) and not
+  built. Its image guarantee holds only if CI alone builds the image from the generated `Containerfile`,
+  only CI can push to the registry and the platform runs the image by digest; Batten does not enforce that.
+  Its sign-in through operator-registered OpenID Connect issuers is designed in
   [SD-039](docs/helix/02-design/solution-designs/SD-039-sign-in-through-registered-oidc-issuers.md) (accepted, not built).
 - **An identity directory, remaining work.** `batten.directory` ships a read-only port for the current
   person, other people and groups, an in-memory provider that the local host fills from its own people

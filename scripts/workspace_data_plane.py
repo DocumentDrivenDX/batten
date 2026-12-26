@@ -244,6 +244,7 @@ def lakebase_run(profile: str, names: Names, user: str, folder: Path) -> None:
         "psycopg[binary]>=3.2",
         "psycopg-pool",
         "databricks-sdk>=0.81.0",
+        "certifi",
         "umf-access>=0.10.24,<0.11",
         "umf-codegen>=0.10.24,<0.11",
         "umf-weft>=0.4.57,<0.5",

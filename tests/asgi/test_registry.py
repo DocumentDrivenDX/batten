@@ -109,3 +109,10 @@ def test_invalid_listings_are_rejected(
 ) -> None:
     with pytest.raises(ValueError):
         AppListing(slug, title, description, thumbnail)
+
+
+def test_the_registry_and_its_apps_answer_options_with_nothing() -> None:
+    with client(registry()) as http:
+        for path in ("/", "/apps/alpha/", "/apps/alpha/post", "/nowhere"):
+            found = http.options(path)
+            assert (found.status_code, found.content) == (204, b""), path
