@@ -1664,6 +1664,31 @@
       ]
     },
     {
+      "id": "umf-validation",
+      "status": "requested",
+      "kind": "capability",
+      "package": null,
+      "imports": [],
+      "summary": "A hook validates a UMF document on the host, against UMF core, the packages the host bundles (umf.actions first) and the JSON extension packages the release carries and the operator admits by digest. The app's own semantics run in the hook.",
+      "contract": null,
+      "design": "docs/helix/02-design/solution-designs/SD-011-umf-validation-for-hooks.md",
+      "guide": null,
+      "tests": [],
+      "gaps": [
+        "Proposed in SD-011; no contract and no code",
+        "Not admitted on any host"
+      ],
+      "interface": {
+        "id": "batten.umf.validation",
+        "version": "1"
+      },
+      "request": {
+        "problem": "A hook must refuse a change that would leave a UMF document invalid. A TypeScript hook cannot load UMF's native Node module under Node's permission model, and UMF's WebAssembly build is too large to load in a process per call.",
+        "needed_when": "A hook saves a UMF document it made while it ran, such as a new version of an app definition, and must validate it first.",
+        "origin": "UX Builder Studio, moving its own backend onto a bundled Batten app with TypeScript hooks (SD-007)"
+      }
+    },
+    {
       "id": "postgres-services",
       "status": "shipped",
       "kind": "module",
