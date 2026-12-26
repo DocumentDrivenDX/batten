@@ -5,6 +5,7 @@ separate GitHub prereleases (`runtime-v*`, `storage-v*`).
 
 ## Unreleased
 
+- The local host serves a bundle's operations as MCP tools on stdio: `batten run BUNDLE --mcp-catalog FILE` signs in the local fixture person and runs `batten.mcp`'s stdio transport. It needs the new `mcp` extra of `novirhyza-batten-local`, which, like `tether` and `lintel`, is in neither host lock.
 - `OperationCall` gains `person_id`, the caller's permanent person id (SD-035 3.10). On a shared installation the host fills it for every person's call from its identity service, replacing anything a caller passed, and an execution or a hook reads `call.person_id`; it is `None` for batch and service actors and, until SD-042 slice 1 sets it there, on an installation with a database role per person. The identity services gain `permanent_id(actor)` (`PersonIdentity`), which the signer calls too. Nothing else changes.
 
 ## 0.1.0a6 - 2026-12-25
