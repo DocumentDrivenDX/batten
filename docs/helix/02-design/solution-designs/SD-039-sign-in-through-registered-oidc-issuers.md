@@ -12,6 +12,8 @@ ddx:
       kind: informed_by
     - id: CONTRACT-004
       kind: informed_by
+    - id: CONTRACT-017
+      kind: informed_by
     - id: CONTRACT-028
       kind: informed_by
     - id: CONTRACT-035
@@ -22,10 +24,6 @@ ddx:
       kind: informed_by
     - id: SD-035
       kind: informed_by
-    - id: SD-038
-      kind: informed_by
-    - id: SD-040
-      kind: informed_by
     - id: ADR-024
       kind: informed_by
 ---
@@ -33,16 +31,38 @@ ddx:
 # SD-039: Sign-in through operator-registered OIDC issuers
 
 **Status**: Proposed, with the merge on the verified email (section 9). One question on that
-merge is open to the owner (section 9). Nothing is built. The container host that this sign-in serves is
-SD-038, designed in parallel; one release on two hosts and one database is SD-040. Where the three meet, this record
-cites the other two rather than restating them. Batten is read at `24080727`.
+merge is open to the owner (section 9), alongside renewal-key and groups questions added with this
+revision. Nothing is built. This record is written for the host without Databricks (accepted design
+`batten-outside-databricks.md`, 2026-12-25; SD-047) and holds for a host connected to a workspace as
+well. It does not depend on SD-038 or SD-040, which remain proposals; passages that only concern a
+host connected to a Databricks workspace are marked **Proposed (connected host only)**. On 2026-12-25
+the owner allowed Batten to keep an encrypted key that renews a person's sign-in (`"Yes, until they
+sign out or the session ends"`). Batten is read at `24080727`.
 
 ## 1. The question
 
-A batten host that runs outside Databricks Apps has no platform proxy to sign people in. Some applications serve
-people who are not users of any workspace: client people who join by invitation (SD-034), and later people who
-register themselves. They must sign in on that host, through an identity provider the operator chooses, and then
-pass the same gate, roles, entitlements and audit as everybody else.
+A Batten host without Databricks has no platform proxy to sign people in. Applications on it serve
+people who sign in through a company's own OpenID Connect identity provider (and external people who
+join by invitation, SD-034), and must pass the same gate, roles, entitlements and audit as on every
+host. The same sign-in source also holds for a host connected to a Databricks workspace.
+
+Principles from section 3 of the accepted design (`batten-outside-databricks.md`, 2026-12-25):
+
+- The host checks the sign-in itself, with a company's sign-in service over OpenID Connect. A person
+  is the pair of issuer and subject, never the email address.
+- A header in which a proxy names the person is refused if it is not signed.
+- Groups come from the sign-in. If it reports none, roles are given by invitation or by the
+  operator's list.
+- The rights inside the application's own tables work as today: they stand in PostgreSQL and not in
+  Unity Catalog.
+- **The application never stands in for the person.** If something needs the rights of the person
+  and the person has no Databricks sign-in (or no credential for that capability), it is refused.
+  The host never reads it with its own rights instead. Otherwise everybody would see what the
+  application may see.
+- **Proposed (connected host only):** Databricks can exchange the token of another sign-in service
+  for one of its own. That could bring the person's rights back to a connected host. It works only
+  if the company sets it up and the person exists in Databricks. Nobody has tried it with Batten. It
+  is not part of this design; it would be a proof of its own.
 
 What is asked:
 
@@ -52,15 +72,14 @@ What is asked:
    `SameSite=Lax`.
 3. **CSRF and origin checks, and sign-out.**
 4. **The subject is `(issuer, subject)`, never an email.** The verified email is read only for the invitation
-   match of SD-034.
-5. **Platform headers are never trusted** unless the operator selects them. There is no such choice in this
-   design: which identity source runs is fixed by the launcher the host is started with, and the deployment must
-   agree (3.1).
+   match of SD-034 and the merge of 3.10.
+5. **Unsigned platform or proxy headers naming a person are refused.** There is no operator option to trust
+   unsigned headers: the host selects `OidcSignIn` from its platform/approved settings.
 6. **The operator declares which issuers may hold which roles**, so a staff role can never be held by a subject of a
    customer tenant.
 
 Acceptance: a tampered or expired token, a wrong audience and a forged header are refused; sign-out ends the
-session.
+session (and deletes any encrypted renewal key).
 
 ## 2. What exists today
 
@@ -89,41 +108,79 @@ So there are two ways of learning who a caller is, written twice, and no third.
 
 ### 3.1 One identity seam for every host
 
-SD-038 cuts the platform-specific part out of the gate. **The seam is the identity source, `IdentitySource`,
-answering `SignedIn` or a refusal reason; its shape is SD-038 3.2's**, and this record does not restate it. This
-record implements one source behind it, `OidcSignIn`. What it gives each part of that shape:
+Every host gate asks one question of one interface, `IdentitySource`, which this record defines
+directly without depending on SD-038:
+
+```python
+class IdentitySource(Protocol):
+    sign_in: str | None
+    """The path a browser with no session is sent to; None for sources with no sign-in route."""
+
+    async def identify(self, request: Request) -> SignedIn | str: ...
+    async def still_signed_in(self, session: str) -> bool: ...
+    def routes(self) -> Sequence[BaseRoute]: ...
+    def ready(self) -> bool: ...
+
+
+@dataclass(frozen=True)
+class SignedIn:
+    issuer: str                # who vouched: a registered issuer, the local host, or a platform
+    subject: str               # the issuer's stable subject, never an address
+    session: str               # opaque; sign-out ends it
+    expires: datetime | None   # timezone-aware UTC; None when the source sets no end
+    email: str | None          # only an address the issuer verified; used for invitations and merge
+    groups: tuple[str, ...]    # groups the sign-in reported; empty when it reports none
+```
+
+This record implements one source behind it, `OidcSignIn`. What it gives each part of that shape:
 
 - `identify` reads the session row (3.4) and answers `SignedIn` or one of the reasons of 3.4.
 - `SignedIn`: `issuer` is the registered issuer URL; `subject` is the ID token's `sub`; `session` is the session
   handle of 3.4; `expires` is the session's absolute expiry, a timezone-aware UTC time, never `None`; `email` is the
-  token's email, only as 3.6 allows. `SignedIn` carries no person token; `OidcSignIn` never has one. On the Apps
-  host it is the Apps platform part, beside the seam, that reads the forwarded token for the token vault.
+  token's email, only as 3.6 allows; `groups` are the groups reported by the sign-in (empty when none are reported).
+  **`SignedIn` carries no person token and no renewal key.** Any encrypted renewal key stays in PostgreSQL (3.4) for
+  host-internal token renewal and exchange only, never in `SignedIn` and never exposed to application code.
 - `still_signed_in` reads the same row (3.8).
 - `ready` is the flag of 3.5: set once every issuer has been fetched once, and never cleared.
 - `routes` are the routes of 3.3, under `/_batten/sign-in/`.
 - `sign_in` is `/_batten/sign-in/`, the entry route of 3.3. The gate sends a `GET` with no session whose `Accept`
-  prefers `text/html` there with `303`, the requested path as `return` (SD-038 3.2); with one issuer the entry
-  goes straight on to that issuer, and with more it shows a page with one link per issuer.
+  prefers `text/html` there with `303`, the requested path as `return`; with one issuer the entry goes straight on to
+  that issuer, and with more it shows a page with one link per issuer.
 
-SD-038's first slice moves the two sources that exist today (the Apps headers and the local fixture people) behind
-the seam as a pure refactor; this design adds only `OidcSignIn` and builds on that slice. Every host runs exactly
-one source.
+Every host runs exactly one identity source. On the host without Databricks, the host selects `OidcSignIn` from its
+host configuration and approved settings, with no fallback to unsigned headers. **Proposed (connected host only,
+SD-038):** moving the existing Databricks Apps headers source and local fixture source behind the same seam and
+choosing between Apps and `databricks-container` via two Batten launchers with no default platform is SD-038's
+proposal (not required by this record).
 
-**The host, not the source, turns `SignedIn` into an `Actor`.** On this host there is one door in the first
-release: invitations (3.10). **A roster entry is refused at start on the container host**, so no person is
-admitted there except through an admission the invited door holds. The issuer-per-role rule (3.7) is applied at
-that door. One code path runs from the source to `Identity.check`.
+**The host, not the source, turns `SignedIn` into an `Actor`.** Roles come from three paths in order:
 
-**Platform headers.** On the container host the gate never reads an `X-Forwarded-*` identity header or
-`X-Forwarded-Access-Token`, and it removes them from the request before the application sees it, as the Databricks
-gate removes the token header today, so an application's own routes cannot trust them by mistake either.
+- **Groups from sign-in:** when the issuer reports groups, the host maps them into declared roles through the
+  operator's approved settings.
+- **Invitations and operator's list (roster):** when the issuer reports no groups, roles are given by invitation
+  (SD-034, section 3.10) or by the operator's approved list (roster). The issuer-per-role rule (3.7) applies to all
+  admitted roles.
+- **Proposed (connected host only, SD-038/SD-040):** refusing any roster entry at start on the Databricks-connected
+  container host in the first release (limiting that host to invitations only) applies only to that connected host,
+  not to the host without Databricks.
 
-**There is no operator option to trust platform headers**, although the request allowed for one. Which source runs
-is fixed by the Batten launcher the process is started with, and the deployment must agree with it; there is no
-default platform (SD-038 3.1). The Apps launcher runs the Apps headers source, the container launcher runs
-`OidcSignIn`, and no setting moves either onto the other. `OidcSignIn` never reads a platform
-header. No other platform's headers (for example a container platform's built-in sign-in) are offered: each would be
-one more source and one more path to keep, for nothing this design cannot already do.
+**Application table rights** stand in PostgreSQL and not in Unity Catalog (design section 3).
+
+**The application never stands in for the person.** If a capability or operation requires the rights of the person
+and the person has no credential for it (for example, no Databricks sign-in on a connected host, or no exchanged
+audience token on the host without Databricks), the call is refused (`permission_denied`). The host never falls back
+to the application's or service principal's own rights.
+
+**Proxy and platform headers.** A header in which a proxy names a person is refused if it is not signed. The gate
+never reads an `X-Forwarded-*` identity header or `X-Forwarded-Access-Token`, and removes them from the request
+before the application sees it, as the Databricks gate removes the token header today, so an application's own routes
+cannot trust them by mistake either. There is no operator option to trust unsigned headers, and a signed front-proxy
+assertion source (for example Access, IAP, or a load balancer's signed OIDC header) is not part of this record.
+
+**Proposed (connected host only):** Databricks token exchange (exchanging a token from the company's OIDC service for
+a Databricks token) could restore a person's Databricks rights on a connected host if the company sets it up and the
+person exists in Databricks. Nobody has tried it with Batten; it is outside this design and would be a proof of its
+own.
 
 ### 3.2 What the operator registers
 
@@ -163,8 +220,17 @@ The approved environment gains `access.signIn`:
   returning person is a new person, with none of their admissions, rows or history, and must be invited again or
   linked by hand with `person-link`, unless the owner's answer to the question of section 9 lets a trusted email
   count on both sides of the merge. The start check stays for that reason.
-- `clientSecret` names a secret the host reads through CONTRACT-028, at each code exchange, so a new secret takes
-  effect without a restart. The client authenticates with `client_secret_basic`.
+- `clientSecret` names a secret the host reads through CONTRACT-028 (through the host's configured secrets binding,
+  e.g. `directory:` mounted secret files on the host without Databricks, per SD-043), at each code exchange, so a new
+  secret takes effect without a restart. The client authenticates with `client_secret_basic`.
+- **Groups (optional).** If the issuer reports groups in its sign-in claims, the host reads them for role mapping. If
+  it reports none, roles come from invitations (3.10) or the operator's approved list (roster). Exact claim name and
+  overage handling are open questions (section 9).
+- **Renewal (optional).** When a host needs to renew a person's sign-in token past its ~1 hour lifetime (for example
+  for governed company tables in CONTRACT-017), the operator enables renewal for that issuer, requesting
+  `offline_access` and keeping the encrypted renewal key in PostgreSQL (3.3, 3.4). When renewal is not enabled,
+  `offline_access` is not requested and any access or refresh token is dropped. The encryption key for renewal keys
+  is supplied through the host's secrets binding, never stored in PostgreSQL.
 - `email` is `"claim"`, the default (the address is verified only when the token says `email_verified: true`),
   `"issuer"` (the operator attests that the issuer verifies every address it issues, so a token without the claim is
   taken as verified) or `"never"` (the issuer's email is never read, and nobody from it can redeem an invitation
@@ -185,10 +251,12 @@ The approved environment gains `access.signIn`:
 
 The start is refused when `access.signIn` is given on a host whose source is not `OidcSignIn`, when it is missing
 on one whose source is, when two issuers share an `issuer` URL or an `id`, when a role is not declared by the
-release, when an issuer's `clientId` differs from the recorded one, when the environment has a roster, or when the
-stores binding lacks `identity` and `audit`.
+release, when an issuer's `clientId` differs from the recorded one, when renewal is enabled without a configured
+encryption key outside the database, or when the stores binding lacks `identity` and `audit`. **Proposed (connected
+host only, SD-038/SD-040):** refusing a roster entry in the environment applies only to the Databricks-connected
+container host in its first release.
 
-The host's origin is the operator's, in the deployment SD-038 prepares, never taken from a request. Each issuer has
+The host's origin is the operator's, in the approved host configuration, never taken from a request. Each issuer has
 **exactly one redirect URI, a path of its own**: `<origin>/_batten/sign-in/callback/<id>`, which the operator
 registers with that issuer. A path per issuer is the standard defence against a code from one issuer being sent to
 another's callback; it is fixed now so that the address registered with the first issuer never changes when a
@@ -224,17 +292,24 @@ Every route answers with `Cache-Control: no-store`.
      registered issuer ([RFC 9207](https://www.rfc-editor.org/rfc/rfc9207)), or the audit says `issuer_mixup`.
      An `error` from the issuer is audited as `issuer_error` with its code only, never its description.
    - The host exchanges the code at the token endpoint, with the verifier, the redirect URI and the client secret.
-     It takes only `id_token` from the answer. An access token or refresh token in it is dropped, never stored or
-     logged. `offline_access` is never asked for.
+     - **When renewal is enabled for the issuer** (owner-allowed, 2026-12-25: `"Yes, until they sign out or the session ends"`):
+       the start request may include `offline_access`, and the host may keep the renewal key (refresh token)
+       **encrypted in PostgreSQL** in the session row (3.4) for as long as the session lasts. **The encryption key is
+       not in the database** (it comes from the host's configured secrets source outside PostgreSQL). The renewal key
+       is deleted when the person signs out or the session ends (3.4, 3.8). Neither the renewal key nor any renewed or
+       exchanged token is exposed to the application, put in `SignedIn`, or logged or audited. Downstream providers
+       receive only audience-scoped tokens made for them (CONTRACT-017).
+     - **When renewal is not enabled for the issuer**: `offline_access` is not asked for, and any access token or
+       refresh token in the answer is dropped, never stored or logged.
    - It verifies the ID token (3.5). On success it creates a session (3.4), clears the attempt cookie, sets the
      session cookie and redirects to the attempt's return path. **If the browser already held a live session, that
-     row is ended** (`ended_reason = 'replaced'`), not only overwritten in the cookie, so a shared machine keeps no
-     earlier person's session.
-3. **Sign-out**: `POST /_batten/sign-in/out`, with the gate's `Origin` check. It ends the session (3.4), clears
-   the cookie, and answers `303` to the issuer's `end_session_endpoint`, if its discovery document has one, with the
-   client id and `post_logout_redirect_uri=<origin>/`, or to `/` if not. No ID token is kept, so no `id_token_hint`
-   is sent; whether the issuer then signs the person out without a prompt is checked against the real issuer
-   (section 6). Sign-out is never a `GET`, so no page elsewhere can sign a person out.
+     row is ended** (`ended_reason = 'replaced'`) and its encrypted renewal key is deleted, not only overwritten in
+     the cookie, so a shared machine keeps no earlier person's session.
+3. **Sign-out**: `POST /_batten/sign-in/out`, with the gate's `Origin` check. It ends the session and deletes any
+   encrypted renewal key (3.4), clears the cookie, and answers `303` to the issuer's `end_session_endpoint`, if its
+   discovery document has one, with the client id and `post_logout_redirect_uri=<origin>/`, or to `/` if not. No ID
+   token is kept, so no `id_token_hint` is sent; whether the issuer then signs the person out without a prompt is
+   checked against the real issuer (section 6). Sign-out is never a `GET`, so no page elsewhere can sign a person out.
 
 ID tokens never come from the browser: there is no implicit or hybrid flow and no `form_post`. The only token batten
 verifies is the one it fetched itself over TLS from the issuer's token endpoint.
@@ -248,25 +323,30 @@ verifies is the one it fetched itself over TLS from the issuer's token endpoint.
   `Max-Age`: it ends with the browser or with the row.
 - The row holds the SHA-256 of the id (never the id), the issuer, the subject, the email or none and whether the
   token stated it verified (`email_verified` as the JSON boolean `true`), both exactly as the sign-in's token gave
-  them, the creation time, the last-seen time, the idle and absolute expiry, and when and why it ended.
-- `identify` hashes the cookie and reads the row by its key, **in one statement with SD-040's removal read and
-  table-model digest read** (SD-040 3.6 and 3.8): one round trip per request, on every instance. A row that has
-  ended or expired, or is not there, is `session_ended`, `session_expired` or `no_session`. A cookie that is not 43
-  URL-safe characters is `malformed` and reads nothing.
+  them, any groups reported at sign-in, an optional encrypted renewal key (nullable; encrypted with a key not stored
+  in the database, kept only when renewal is enabled for the issuer and cleared when the session ends), the creation
+  time, the last-seen time, the idle and absolute expiry, and when and why it ended.
+- `identify` hashes the cookie and reads the row by its key (one round trip per request, on every instance; it does
+  not read or decrypt the renewal key). **Proposed (connected host only, SD-040):** reading the session row in one
+  statement together with SD-040's removal read and table-model digest read (SD-040 3.6 and 3.8) applies to the
+  two-host connected deployment. A row that has ended or expired, or is not there, is `session_ended`,
+  `session_expired` or `no_session`. A cookie that is not 43 URL-safe characters is `malformed` and reads nothing.
 - The last-seen time is written at most once a minute per session, so the idle expiry moves without a write per
   request.
-- A subject holds at most 20 live sessions. The 21st ends the oldest.
-- Sign-out sets `ended_at` and `ended_reason = 'signed_out'` once; the column is set-once by the same trigger as
-  `revoked_at` and `removed_at` (SD-034 5.5). The sweep, as the operator's login, deletes rows that ended or
-  expired more than 30 days ago.
-- **Grants.** The stores schema is shared by both hosts on one database (SD-040). Only the container host's login
-  is granted anything on the sign-in tables. That login is the container host's service principal's role, which
-  the operator makes with `databricks_create_role`; `stores-migrate --person-only-login` makes no login and only
-  makes it a member of the second runtime role and grants that role (SD-040 3.3, 3.9). The sign-in grants go to that
-  second runtime role, in addition to SD-040 3.5's grants on `identity`: `SELECT` and `INSERT`
-  on `sign_in_sessions` and `UPDATE` of `last_seen` and `ended_at` only; `SELECT`, `INSERT` and `DELETE` on
-  `sign_in_attempts`; `SELECT` and `INSERT` on `sign_in_issuers`. The App's login is granted nothing on them, so a
-  staff host cannot create a session for an outside subject.
+- A subject holds at most 20 live sessions. The 21st ends the oldest and deletes its encrypted renewal key.
+- Sign-out, idle or absolute expiry, replacement, eviction, or `person-end` sets `ended_at` and `ended_reason` once
+  (the column is set-once by the same trigger as `revoked_at` and `removed_at`, SD-034 5.5) and **immediately sets
+  the encrypted renewal key to `NULL`** (never kept for the 30-day sweep window). The sweep, as the operator's login,
+  deletes rows that ended or expired more than 30 days ago (and clears any expired row's renewal key if not already
+  cleared).
+- **Grants on the host without Databricks:** only the host's runtime role holds `SELECT` and `INSERT` on
+  `sign_in_sessions` and `UPDATE` of `last_seen`, `ended_at`, `ended_reason` and the encrypted renewal key column
+  only; `SELECT`, `INSERT` and `DELETE` on `sign_in_attempts`; `SELECT` and `INSERT` on `sign_in_issuers`.
+  **Proposed (connected host only, SD-038/SD-040):** where the stores schema is shared by a Databricks App host and a
+  connected container host on one Lakebase database (SD-040), only the container host's service-principal role (made
+  with `databricks_create_role`; `stores-migrate --person-only-login` makes it a member of the second runtime role,
+  SD-040 3.3, 3.9) receives those sign-in grants, and the App's login is granted nothing on them, so a staff host
+  cannot create a session for an outside subject.
 
 **Why no cookie signing key.** The request expected cookie signing keys from the operator and a rotation for them.
 A signed cookie lets a host trust a session without a read; batten reads anyway, because sign-out must end the
@@ -274,12 +354,19 @@ session on every instance at the next call. With a random id looked up in the le
 and there is no key to hold, leak or rotate. If the ledger cannot be read, the request is refused
 (`session_unavailable`), as SD-022 refuses on a failed pin read.
 
+**Why an encrypted renewal key in PostgreSQL (and not in the cookie).** Identity tokens typically last about an hour,
+whereas a Batten session lasts up to 7 days by default. On 2026-12-25 the owner allowed Batten to keep an encrypted
+key that renews a person's sign-in (`"Yes, until they sign out or the session ends"`). Keeping it encrypted in
+PostgreSQL with its encryption key outside the database (in the host's secrets binding) keeps the token off the
+browser, lets sign-out and `person-end` delete it immediately across all instances, and prevents a database dump alone
+from exposing renewal credentials.
+
 **Attempts** are rows of their own, in the same component, keyed by the SHA-256 of the state, consumed by a single
 `DELETE … RETURNING`, so a replayed callback finds nothing on any instance.
 
-**Three new tables** in the stores schema, component `identity`: `sign_in_attempts`, `sign_in_sessions`, and
-`sign_in_issuers` (issuer, client id, first sign-in), added by a stores migration and run by the operator's
-commands, as every stores migration is (SD-038). The container host never migrates.
+**Three new tables** in PostgreSQL 18 (the stores schema, component `identity`): `sign_in_attempts`,
+`sign_in_sessions`, and `sign_in_issuers` (issuer, client id, first sign-in), added by a stores migration and run by
+the operator's commands, as every stores migration is. The serving host never migrates.
 
 ### 3.5 Verifying the ID token
 
@@ -325,11 +412,12 @@ library would replace about 40 lines (base64url, JSON, picking the algorithm) an
 **The three calls.** Batten makes three kinds of call only (discovery, keys, token exchange), with the standard
 library, each with a 10-second time-out and a 64 KiB answer limit.
 
-- **TLS** is verified against the locked `certifi` bundle by default, the same default SD-038 3.7 gives Lakebase,
-  so the trust store changes only with a lock change. **One operator variable names another bundle for both the
-  issuer calls and Lakebase**: `BATTEN_LAKEBASE_CA_FILE`, as SD-038 3.7 says. It keeps that name because shipped
-  code and operator guides already read it. There is no reason for two: both are public endpoints, and an
-  operator who must add a root (for example behind an inspecting egress proxy) needs it for both.
+- **TLS** is verified against the locked `certifi` bundle by default, so the trust store changes only with a lock
+  change. An operator may name another bundle file (for example behind an inspecting egress proxy). On Databricks
+  hosts, the existing variable is `BATTEN_LAKEBASE_CA_FILE` (kept because shipped code and operator guides already
+  read it); **proposed (connected host only, SD-038):** sharing `BATTEN_LAKEBASE_CA_FILE` between Lakebase and
+  issuer calls applies on the connected host. What to name the CA bundle setting on the host without Databricks is an
+  open question (section 9).
 - **No redirects** are followed on any of the three calls; a `3xx` is a failure.
 - **Proxies from the environment are honoured**: `HTTPS_PROXY` and `NO_PROXY`, through the standard library's
   proxy handler. HTTPS goes through a proxy as a `CONNECT` tunnel, and TLS is checked end to end against the bundle
@@ -348,7 +436,7 @@ background, retrying with backoff (from 1 second, doubling, at most 60 seconds).
 kind, is a failed fetch with backoff**; the background task ends only when the host stops. **`ready()` is true once
 every issuer has been fetched once, and stays true.** A later outage at an issuer stops new sign-ins from that
 issuer and nothing else: sessions do not depend on the issuer. Until the first fetch succeeds the host is not ready,
-so the platform sends it no traffic (SD-038 3.8).
+so the platform sends it no traffic.
 
 - The key set is kept for the answer's `max-age`, held between 5 minutes and 24 hours, 1 hour if none is given, and
   fetched again in the background when it lapses; a failed fetch keeps the old set.
@@ -371,8 +459,9 @@ so the platform sends it no traffic (SD-038 3.8).
   is `oidc:` + the percent-encoded issuer + `:` + the percent-encoded subject, with nothing left unencoded but
   letters, digits and `-._~`, so the separator cannot occur inside either part. That string is the `subject` and the
   `user_id` the host gives the invited door (SD-034 5.4). It is never signed into the database: the signed person is
-  the permanent id this host's invited door mints, `invited:` and 32 lower-case hexadecimal characters, the
-  `outside` signer's prefix (SD-040 3.3 and 3.5).
+  the permanent id this host's invited door mints, `invited:` and 32 lower-case hexadecimal characters. **Proposed
+  (connected host only, SD-040):** tying `invited:` to the `outside` signer prefix (SD-040 3.3 and 3.5) applies only
+  to the two-host connected deployment.
 - **Some issuers give a subject per application.** Microsoft's ID tokens say `sub` "is unique to a particular
   application ID" ([ID token claims](https://learn.microsoft.com/en-us/entra/identity-platform/id-token-claims-reference)).
   So a new client registration at such an issuer gives every person a new pair. The client id is therefore part of
@@ -421,28 +510,31 @@ Each registered issuer lists the roles its subjects may hold. The doors apply it
   anything is written.
 - **At every check**, a person's roles are their admissions' roles cut down to their issuer's roles. A role taken
   away from an issuer by the operator is gone at the next call, as a removal is.
-- **At start**, the issuers' roles must be roles the release declares, and must be within the outside signer's
-  roles (SD-040 3.3).
+- **At start**, the issuers' roles must be roles the release declares. **Proposed (connected host only, SD-040):**
+  requiring those roles to stay within the `outside` signer's roles (SD-040 3.3) applies only to the two-host
+  connected deployment.
 
 So an application that invites a customer into a staff role, by mistake or by a flaw in its own rules, admits
-nobody. That the database accepts a host's signature only for its own issuers' subjects is SD-040's.
+nobody. **Proposed (connected host only, SD-040):** that the database accepts a host's signature only for its own
+issuers' subjects is SD-040's proposal.
 
 ### 3.8 Sign-out, removal, streams and agent turns
 
 | Event | What ends it | When |
 | --- | --- | --- |
-| Sign-out | `still_signed_in` is false | The next call; an open stream at its next event or 15-second heartbeat; an agent turn at its next gate |
-| Idle or absolute expiry | The same | The same |
-| Removal of the person's admission, or revocation (SD-034 5.7) | `still_admitted` is false; the session stays and admits nothing | The next call on every instance of every host, through the removal read of SD-040 3.6, which `identify` makes in the same statement as the session read (3.4) |
-| The operator ends the person (`person-end`, below) | Every session and every admission of the person | The same |
+| Sign-out | `still_signed_in` is false; encrypted renewal key deleted | The next call; an open stream at its next event or 15-second heartbeat; an agent turn at its next gate |
+| Idle or absolute expiry | The same; encrypted renewal key deleted | The same |
+| Removal of the person's admission, or revocation (SD-034 5.7) | `still_admitted` is false; the session stays and admits nothing | The next call on every instance (on the connected two-host deployment: **proposed (connected host only, SD-040)** through SD-040 3.6's removal read folded with `identify`) |
+| The operator ends the person (`person-end`, below) | Every session and every admission of the person; every encrypted renewal key deleted | The same |
 | An issuer removed from `access.signIn` | Every session of it is `issuer_unknown` | The next start |
-| The person deleted at the identity provider | Nothing in batten | The session's own expiry. The offboarding runbook runs `person-end` first |
+| The person deleted at the identity provider | Nothing in batten | The session's own expiry (or next token renewal failure). The offboarding runbook runs `person-end` first |
 
 **Ending one person.** One audited operator command, `person-end <issuer id> <subject>`, run as the other operator
 commands are (ADR-025): in one transaction it ends every live session of every pair bound to the person that pair
-resolves to (`ended_reason = 'operator'`), sets `removed_at` on every live admission of that person, deletes the person's allow rows in the grant record
+resolves to (`ended_reason = 'operator'`) and deletes their encrypted renewal keys, sets `removed_at` on every live admission of that person, deletes the person's allow rows in the grant record
 (SD-042) and keeps their exclusions, clears the person's current address (3.10) by inserting a row with no
-address, sets the person's ended mark (3.10), inserts a row in `identity_removals` (SD-040 3.6), and writes the required audit row `identity:ended` with the counts. It prints the counts and changes nothing
+address, sets the person's ended mark (3.10), inserts a row in `identity_removals` (**proposed (connected host only,
+SD-040)** for cross-host removal propagation, SD-040 3.6), and writes the required audit row `identity:ended` with the counts. It prints the counts and changes nothing
 if the pair is unknown. The operator guide's offboarding runbook for this host is:
 
 1. Run `person-end` for the person's issuer and subject (shown in the audit of their admission), and check that it
@@ -484,12 +576,11 @@ SD-034's invitation, link and door are unchanged; this is its slice 5b, "the inv
    person's permanent id, and the pair is bound to that id: a later sign-in by the same pair finds the person by the
    pair, never by email. Only a pair batten has not seen before is looked up by its email, for the merge below.
 
-**Who invites, and shared links.** Invitations are created by operations on either host (a staff person on the App
-invites a client's main contact; the main contact invites colleagues from this host, singly or by a shared link),
-and all are redeemed here. An invitation written from this host must be to a role and scope kind the release marks
-invitable by an outside role (`outside: true`); the host checks that when it is written and `joined` again when it
-is used (SD-040 3.5). The door takes the role and scope from the invitation, and the issuer-per-role rule (3.7)
-applies on top. A **shared link** carries no address, so there is nothing for the email to equal. What
+**Who invites, and shared links.** Invitations are created by authorized operations and redeemed here. **Proposed
+(connected host only, SD-040):** the two-host split where a staff person on the Databricks App invites a client's main
+contact and an invitation written from the outside host must be to a role and scope kind marked `outside: true`,
+rechecked by `joined` (SD-040 3.5), applies only to the connected two-host deployment. The door takes the role and
+scope from the invitation, and the issuer-per-role rule (3.7) applies on top. A **shared link** carries no address, so there is nothing for the email to equal. What
 the host requires instead is what the owner decided for SD-034's question 4 and SD-034 5.11 records: nobody is
 admitted without a verified email. So for a shared link the email is checked against the issuer's verification
 only (3.2, 3.6): a sign-in with no verified email cannot redeem it, `email_unverified`. The verified email is stored
@@ -505,11 +596,12 @@ batten has not seen before signs in, and its email is one an earlier person hold
 
 *When a merge happens.* At the first admitted check or join of a pair that is bound to nobody, the door looks for
 the person whose **current address** is its email, compared by the rule of 3.6, so an address with a character
-outside ASCII is never looked up. A person's current address lives in one table, `identity_addresses` (SD-040
-3.9), which is append-only: the newest row for an application and person is the current address, and a newest row
-with no address means the person has none and is found by nobody. Every row carries the login that wrote it and the
-time, both filled by the database and not insertable. The outside role may only insert, and only for an `invited:`
-id that has no ended mark; nobody updates or deletes; the operator's commands write by inserting too. **An address
+outside ASCII is never looked up. A person's current address lives in one table, `identity_addresses` (**proposed
+(connected host only, SD-040)** for SD-040 3.9's two-host grants), which is append-only: the newest row for an
+application and person is the current address, and a newest row with no address means the person has none and is found
+by nobody. Every row carries the login that wrote it and the time, both filled by the database and not insertable.
+The runtime role may only insert, and only for an `invited:` id that has no ended mark; nobody updates or deletes;
+the operator's commands write by inserting too. **An address
 is written into `identity_addresses` only from an email the token states as verified** (`email_verified` as the
 JSON boolean `true`), so the holder a merge lands on was proven by a token exactly as the arriving pair is; the
 `"issuer"` setting (3.2) counts for redeeming invitations and for nothing here. The door inserts a row with the
@@ -598,8 +690,8 @@ the person's word. In one transaction it writes:
   already holds is not duplicated;
 - every row of the grant record naming the newer id, allows and exclusions alike, rewritten to the earlier id (SD-042
   5, with the owner's answer there that grants move as well as exclusions);
-- a row in `identity_removals` (SD-040 3.6) for each scope touched, so both hosts drop the newer id's admissions at
-  the next call;
+- a row in `identity_removals` for each scope touched (on the connected two-host deployment: **proposed (connected
+  host only, SD-040)**, SD-040 3.6), so all instances drop the newer id's admissions at the next call;
 - a row in `identity_addresses` with no address for the newer id, which no longer leads to anyone; the earlier id's
   current address is left as it is;
 - the required audit row `identity:linked`, with both ids and the counts of admissions and grant rows moved.
@@ -607,9 +699,10 @@ the person's word. In one transaction it writes:
 It is refused for an earlier id that is unknown or the same as the newer one, and for a pair whose verified email
 a third person holds, which it checks under the join lock. Running it again for a pair already bound to that earlier id writes nothing and only starts
 again what the first run started. After the transaction commits, it starts `joined` once for each admission it
-inserted, with the admission's id as its one parameter, as the outside door does after a join (SD-040 3.5), and then
+inserted, with the admission's id as its one parameter, as the invited door does after a join (**proposed (connected
+host only, SD-040)** for SD-040 3.5's two-host rule), and then
 the release's `linked` step once, if the release declares one and a newer id existed. It starts both with the
-operator's own credential, in the operator profile (ADR-025). The container host starts nothing new, so the rule
+operator's own credential, in the operator profile (ADR-025). The serving host starts nothing new, so the rule
 that it starts no job but `joined`, and that only for admissions its door has just written, is unchanged. If a
 start fails, the command says so and exits non-zero.
 
@@ -629,8 +722,9 @@ was asked of it, and what this record gives:
    to an account, it is the account id; batten knows no other notion of an account. Because the step runs as the
    batch identity, the application can also list from its own rows the accounts where `newer` holds a role, which
    covers a role that did not come from an admission.
-3. **On the host where the staff operations run, as the batch identity, as asked**: it is a job of the release,
-   started by the operator command as `joined` is and signed as the batch identity on the staff side (SD-040 3.4).
+3. **As the batch identity, as asked**: it is a job of the release, started by the operator command as `joined` is.
+   **Proposed (connected host only, SD-040):** running it on the staff host and signing it as the batch identity on
+   the staff side (SD-040 3.4) applies only to the two-host connected deployment.
    Batten starts it once per link and does not retry it. A rerun of `person-link` starts it again, so the handler is
    idempotent per pair of ids; an application that declares it must make it so.
 4. **A refusal inside the handler is not a failed link, as asked**: the handler's result, whatever it says, is
@@ -644,16 +738,17 @@ step has run; the operator runs `person-link` again once the staff host is up. T
 so no sign-in ever waits on an application's handler or on the staff host. An application that does not declare
 `linked` is not told of a link, and its rows under the newer id are left behind; the operator guide says so.
 
-Neither the merge nor the link is undone by the host's login. The grants for `identity_links` (the outside role
-inserts bindings at a merge; the operator writes and rebinds them at a link; nobody deletes them), for
-`identity_addresses` and the ended mark, and for the admissions' `email` column are SD-040 3.9's.
+Neither the merge nor the link is undone by the host's login. **Proposed (connected host only, SD-040):** the
+two-host grants for `identity_links` (the outside role inserts bindings at a merge; the operator writes and rebinds
+them at a link; nobody deletes them), for `identity_addresses` and the ended mark, and for the admissions' `email`
+column are SD-040 3.9's proposal.
 
-**A container host that has been taken over** can, until it is rebuilt, insert a current address for any live
-`invited:` person, and so claim that person for a later merge by an address the attacker has verified. That is a
-known limit, recorded in SD-040 4.1 with its recovery step: the operator clears, by inserting a row with no address,
-every current address whose newest row the container host's login wrote inside the window. Those people miss one
-automatic merge and set their address again at their next verified sign-in. No further mechanism is added for that
-attacker.
+**Proposed (connected host only, SD-040): a connected container host that has been taken over** can, until it is
+rebuilt, insert a current address for any live `invited:` person, and so claim that person for a later merge by an
+address the attacker has verified. That is a known limit, recorded in SD-040 4.1 with its recovery step: the
+operator clears, by inserting a row with no address, every current address whose newest row the container host's login
+wrote inside the window. Those people miss one automatic merge and set their address again at their next verified
+sign-in. No further mechanism is added for that attacker.
 
 **SD-034's owner questions in this form:**
 
@@ -664,7 +759,7 @@ attacker.
 | A cap on open invitations per resource | **Still applies**, unchanged by sign-in. It belongs to SD-034's slice 4 ceilings; recommended there as an operator ceiling `maxOpen` per scope beside `maxUses` |
 | Roles that need extra fields at joining | **Still applies**, unchanged by sign-in. The join page that asks for them is not built (ROADMAP); it is the same page on every host |
 | 7. Trusting a platform-forwarded email | **Falls away** on this host. It is replaced by the per-issuer `email` setting (3.2) |
-| Merging across doors (5.11, slice 4b) | **Not needed.** The container host has one door, invitations; a roster is refused at start (3.1) |
+| Merging across doors (5.11, slice 4b) | **Not needed when only invitations are used.** Where a host without Databricks admits people via both groups/roster and invitations, cross-door merging remains outside this record |
 
 ## 4. Dependencies and the host lock
 
@@ -673,13 +768,14 @@ The HTTP calls use the standard library.
 
 | Lock | Change | Why |
 | --- | --- | --- |
-| The container profile (SD-038, approved by ADR-026) | `batten-local`'s `sign-in` extra names `cryptography` and `certifi` as direct requirements, and the profile's roots name the extra (SD-038 3.4). Both are already in the Apps closure, so no distribution or version changes; `batten-local`'s `pyproject.toml` and `uv.lock` change, and the container lock and its ADR-026 digest are made with them in SD-038's slice 2 | So the verifier's library and its trust roots are in the lock deliberately, not because `google-auth` and `requests` happen to need them |
+| The host without Databricks lock (SD-047) | `batten-local`'s `sign-in` extra names `cryptography` and `certifi` as direct requirements, and the Databricks-free container lock includes it with no `databricks-sdk` | So the verifier's library and its trust roots are in the lock deliberately without pulling in Databricks libraries |
+| **Proposed (connected host only, SD-038):** `databricks-container` (ADR-026) | The same `sign-in` extra included in SD-038's connected-host lock (already in the Apps closure via `google-auth` and `requests`) | Applies only if the connected container host is adopted |
 | `databricks-apps` | None. The Databricks host does not load the sign-in extra | — |
 | `local` | None. The local host keeps its fixture people; the sign-in is tested in the development environment | — |
 
 The package `batten.hosting.signin` imports both, so it cannot be imported from an install of the `local` lock
-alone; nothing on the local host imports it. The ADR digest table changes only with SD-038's lock slice. None of the
-lock files, `scripts/host_locks.py` or the digest tables change in this design.
+alone; nothing on the local host imports it. None of the lock files, `scripts/host_locks.py` or the digest tables
+change in this design.
 
 **Decided: no JOSE library.** PyJWT 2.15.1 (one pure-Python wheel of 34 KB, using `cryptography`) would add one
 distribution to the container lock. It handles many algorithms and key formats this design refuses, so it adds
@@ -709,7 +805,10 @@ Every refusal is a test:
 | A callback at another issuer's path; an `iss` parameter unlike the issuer where discovery advertises it | `attempt_unknown`, `issuer_mixup` |
 | A new sign-in in a browser holding a live session | The old row is ended, `replaced` |
 | A start with a `clientId` unlike the recorded one; after `sign-in-client` | Refused, naming both; then starts |
-| A roster in the environment of the container host | Start refused |
+| A roster in the environment of the connected container host (**proposed (connected host only, SD-038/SD-040)**) | Start refused |
+| Groups reported by sign-in; issuer reporting no groups with invitation or roster | Roles mapped from sign-in groups; fallback to invitation or operator's list |
+| Renewal enabled: token stored encrypted; key not in DB; renewal disabled | Ciphertext in `sign_in_sessions`, never plaintext, never in `SignedIn` or audit/logs; `offline_access` omitted and tokens dropped when disabled |
+| Renewal enabled: sign-out, expiry, replacement, 21st-session eviction, `person-end` | Encrypted renewal key deleted (`NULL`) immediately, never kept for the 30-day sweep window |
 | A `GET` with no session preferring `text/html`; the same preferring JSON | `303` to `/_batten/sign-in/` with the path as `return`; the uniform `403` |
 | The entry with one issuer; with two | `303` to that issuer's start; a page with one link per issuer |
 | A new pair with `email_verified: true` and an address an earlier person holds, with no invitation | Merged: signs in as the earlier permanent id with every live admission and can read its scopes; `identity_links` row and `identity:merged` audit row without the address; no new id is minted |
@@ -750,7 +849,7 @@ Every refusal is a test:
 | `HTTPS_PROXY` set; the issuer in `NO_PROXY` | Calls tunnel through the proxy; calls go direct |
 | `person-end` with a stream open on another instance | Every session and admission ended; the stream ends at its next heartbeat |
 | No issuer reachable at start; then reachable; then unreachable again | Not ready; ready; still ready, new sign-ins refused, existing sessions served |
-| The App's login inserting a session row | Refused by the grants |
+| The App's login inserting a session row (**proposed (connected host only, SD-040)**) | Refused by the grants |
 | `iss` with a trailing `/` | `token_issuer` |
 | Another nonce; a replayed callback; `state` not the cookie's | `token_nonce`, `attempt_unknown`, `state_mismatch` |
 | A 1024-bit key | `token_signature` |
@@ -788,15 +887,16 @@ passcode, and records:
 5. The `sub` across a deletion and re-registration with the same address (expected: a new `sub`, which section 9
    governs).
 
-**Run B, through the host**, once on the container host with the same tenant (the run SD-038's plan calls the first
-run of a sign-in through a host we run):
+**Run B, through the host**, once on the host without Databricks with the same tenant:
 
 6. An invited person creating their account with the emailed passcode and coming back to the join page in the
    same tab.
 7. Sign-out through `end_session_endpoint` with no `id_token_hint`: whether the person is signed out at the issuer
    without a prompt, and returned.
 8. The time from sign-in to first call through the container platform and its edge, warm, and **the time of an
-   ordinary call, warm**, with the session, removal and admission reads over the network to the database.
+   ordinary call, warm**, with the session and admission reads over the network to PostgreSQL.
+9. With renewal enabled, a session continuing past one hour (renewed using the encrypted renewal key), and verifying
+   that sign-out deletes the renewal key.
 
 Key rotation by the issuer cannot be forced; it is covered by the test issuer only.
 
@@ -808,41 +908,46 @@ Working days for one engineer, including tests and review rounds. None starts be
 | --- | --- | --- | --- |
 | 0 | This record | — | 1 |
 | A | Run A of section 6, the claims: no batten code; the findings go into this record | a tenant, the owner's approval for a new one | 0.5 |
-| 1 | The seam and the two existing sources behind it | SD-038's first slice, counted there | — |
+| 1 | The `IdentitySource` seam (3.1) on the host without Databricks (independent of SD-038) | — | 1.5 |
 | 2 | The verifier, the key cache and discovery, readiness, the three calls (TLS default, no redirects, `https` only), and the test issuer, with every token refusal of section 5, algorithm confusion first; its own security review | — | 3 |
-| 3 | `sign_in_attempts`, `sign_in_sessions` and `sign_in_issuers`: the stores migration, the grants, the store port, an in-memory store, the PostgreSQL store, the set-once rule, the sweep, and a conformance suite | — | 2 |
-| 4 | `OidcSignIn`: the entry route and `sign_in`, the routes with a callback per issuer, PKCE, `state` and `nonce`, the return path rule, the cookies, a new sign-in ending the old row, the code exchange with the secret from CONTRACT-028, `access.signIn` and its start checks (roster refused, `clientId` against the record, and `sign-in-client`), the per-issuer `email` setting with `"issuer"`, `ready`, forged headers ignored; contract text in CONTRACT-001 and CONTRACT-004, and the operator guide's page on registering an issuer, with the warning of 3.6 | 1, 2, 3, SD-038's host | 6 |
+| 3 | `sign_in_attempts`, `sign_in_sessions` (including optional encrypted renewal key column, cleared on end) and `sign_in_issuers`: the stores migration, the grants, the store port, an in-memory store, the PostgreSQL store, the set-once rule, the sweep, and a conformance suite | — | 2 |
+| 4 | `OidcSignIn`: the entry route and `sign_in`, the routes with a callback per issuer, PKCE, `state` and `nonce`, the return path rule, the cookies, a new sign-in ending the old row, the code exchange with the secret from CONTRACT-028, opt-in encrypted renewal key (with encryption key outside PostgreSQL) and deletion on session end, groups from sign-in with fallback to invitations or roster, `access.signIn` and its start checks (`clientId` against the record, and `sign-in-client`), the per-issuer `email` setting with `"issuer"`, `ready`, forged headers ignored; contract text in CONTRACT-001, CONTRACT-004 and CONTRACT-017, and the operator guide's page on registering an issuer, with the warning of 3.6 | 1, 2, 3, host without Databricks (SD-047) | 6.5 |
 | 5 | Issuer per role, and the invited door over this sign-in (SD-034 slice 5b): `Person` from `SignedIn`, `issuer_role`, the join page across the sign-in | 4 | 3 |
-| 5a | The verified email stored with every admission, `email_unverified` for a shared link, the merge on the verified email with its refusals, and `person-link` for a pair never admitted | 5, SD-040 3.9's grants | 2 |
+| 5a | The verified email stored with every admission, `email_unverified` for a shared link, the merge on the verified email with its refusals, and `person-link` for a pair never admitted | 5 | 2 |
 | 5c | `person-link` for a newer id: the admissions moved with `joined` started for each, the grant record's rows rewritten (SD-042 5), and the optional `linked` step declared, checked and started; contract text in CONTRACT-001 | 5a, SD-042's grant record | 2 |
-| 6 | Streams and agent turns end at sign-out and expiry; the session read folded with SD-040's removal and digest reads; `person-end` and the offboarding runbook; the tests of 3.8 | 4, SD-040 slice 3 | 2.5 |
+| 6 | Streams and agent turns end at sign-out and expiry; `person-end` (also deleting renewal keys) and the offboarding runbook; the tests of 3.8. **Proposed (connected host only, SD-040):** folding the session read with SD-040's removal and digest reads | 4 | 2.5 |
 | 7 | The browser test on the local cluster with the test issuer as a process | 4, 5 | 2 |
-| 8 | Run B of section 6, then this record and the guide updated with its findings | 5, SD-038 deployed, the tenant of run A | 1 |
+| 8 | Run B of section 6 (including renewal past one hour), then this record and the guide updated with its findings | 5, host without Databricks (SD-047), the tenant of run A | 1 |
 
 | Total | Days | With 20 percent |
 | --- | --- | --- |
-| Slices 0, A and 2 to 8 | 25 | 30 |
+| Slices 0, A and 1 to 8 | 27 | 32.5 |
 | Of which the invited door (slices 5, 5a and 5c), which is G1 on this issuer | 7 | 8.5 |
 
 The `"issuer"` email setting is counted in slice 4 (half a day), since the first deployment's issuer is expected
 to need it.
 
-Slices A, 2 and 3 need no answer from the owner and no host, and can run beside SD-038. Slice 4 and everything after
-it builds on SD-038's refactor of the gate (slice 1 here) and its host.
+Slices A, 1, 2 and 3 need no answer from the owner and no Databricks host. Slice 4 and everything after it builds on
+the host without Databricks (SD-047). **Proposed (connected host only, SD-038/SD-040):** wiring this source onto the
+Databricks-connected container host (SD-038) and folding two-host removal/digest reads and grants (SD-040) is step 5
+of SD-047.
 
-**Migrations.** Slice 3 here and SD-040's slice 3 both add a migration to the stores component `identity`.
-Whichever merges first takes the next number; the other renumbers on rebase.
+**Migrations.** Slice 3 adds a migration to the stores component `identity` (if SD-040's proposed slice 3 also adds
+one later, whichever merges first takes the next number; the other renumbers on rebase).
 
-**Not included:** SD-038's host; invited people with UMF tables on this host (SD-034 slice 8, 2 days, on SD-035,
-which is built); merging across doors (SD-034 slice 4b), not needed for the first deployment; offboarding at the
-identity provider; self-registration.
+**Not included:** Databricks-connected host integration (SD-038/SD-040, proposed); Databricks token exchange (section
+1); invited people with UMF tables on Databricks (SD-034 slice 8); merging across doors (SD-034 slice 4b);
+offboarding at the identity provider; self-registration.
 
 ## 8. Acceptance
 
 - A tampered token, an expired token, a token for another audience and a forged identity header are each refused,
   and the audit says why. (Section 5.)
-- Signing out ends the session: the old cookie is refused at the next call on any instance, an open stream ends
-  within one heartbeat, and an agent turn at its next gate.
+- Signing out ends the session and deletes any encrypted renewal key: the old cookie is refused at the next call on
+  any instance, an open stream ends within one heartbeat, and an agent turn at its next gate.
+- When renewal is enabled, the renewal key is stored encrypted in PostgreSQL with its encryption key outside the
+  database, never exposed to the application or logged, and deleted on sign-out, expiry, replacement, eviction, or
+  `person-end`. When disabled, `offline_access` is omitted and tokens are dropped.
 - An invited person signs up or in at the registered issuer, redeems the invitation with a matching verified email,
   and holds only the invited role on the invited resource; a mismatched email is refused.
 - A role the issuer may not hold is never held by its subjects, whatever an invitation says.
@@ -872,8 +977,8 @@ the refusals of 3.10 are its guard. What it gains: no operator step, and no lost
 in under a new identity with the same verified email. Two ways an address passes to someone else are closed by
 rule within the decision: only a person's current address is looked up, so an address they have left behind does
 not lead to them, and `person-end` clears the person's current address, so an address reissued after offboarding
-finds nobody and its new holder is a new person (3.10). What a taken-over container host can still do is a known
-limit with its recovery step (3.10, SD-040 4.1). A reassigned address works in both directions: when an address
+finds nobody and its new holder is a new person (3.10). What a taken-over connected container host can still do is a
+known limit with its recovery step (3.10; **proposed (connected host only, SD-040 4.1)**). A reassigned address works in both directions: when an address
 passes to a new holder while the earlier holder was never ended (a role mailbox handed to a new employee, for
 example), the new holder merges into the earlier person, and **the earlier holder, still signing in under their own
 pair, also sees everything the new holder does**. The runbook's `person-end` at offboarding (3.8) is what prevents
@@ -908,6 +1013,22 @@ lets those addresses redeem invitations; what differs is the reach: a wrongly is
 everything the earlier person had, not just one invited scope. Until the owner answers, the record holds the safe reading: no merge on an unstated email. The answer
 goes into 3.2, 3.10 and the tests (the `merge_unverified` row under `"issuer"`).
 
+**The owner's decision, 2026-12-25 (item 656): encrypted renewal key.** May Batten keep an encrypted key that renews
+a person's sign-in? The owner answered: `"Yes, until they sign out or the session ends"`. The encryption key is not
+in PostgreSQL; the renewal key is deleted when the person signs out or the session ends (3.3, 3.4, 3.8;
+CONTRACT-017).
+
+**Open design questions (not decided by this record):**
+
+- Whether an `"issuer"`-trusted email (without `email_verified`) may merge a new sign-in into an earlier person (above).
+- Cipher, key format, key rotation and re-encryption strategy for the encrypted renewal key, and behavior when the
+  identity provider revokes a refresh token.
+- Which OIDC claim(s) carry groups, group overage handling, and whether groups refresh when the renewal key is used.
+- Neutral person-id prefix for people signed in over OpenID Connect (and how it relates to `invited:` on the host
+  without Databricks).
+- What to name the operator CA bundle setting on the host without Databricks (currently `BATTEN_LAKEBASE_CA_FILE` on
+  Databricks hosts).
+
 **Decided in this record and proposed with it:**
 
 - The session bounds are operator settings with defaults of 12 hours idle and 7 days in all. Where people are
@@ -917,6 +1038,7 @@ goes into 3.2, 3.10 and the tests (the `merge_unverified` row under `"issuer"`).
   It is expected to be needed for the first deployment; turning it on for that issuer is the owner's decision once
   run A confirms the claim is missing (3.2).
 - No JOSE library: the verifier is batten's own, over `cryptography` (section 4).
-- No roster on the container host in the first release (3.1).
+- **Proposed (connected host only, SD-038/SD-040):** no roster on the connected container host in the first release
+  (3.1).
 - `person-link` stays, for two ids of one human that no email ties; it moves admissions and grant rows, and starts
   the optional `linked` step, which is not started at a merge (3.10).
