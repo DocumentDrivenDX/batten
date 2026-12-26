@@ -315,3 +315,28 @@ def test_the_local_host_answers_options_itself_on_every_path(
         for path in ("/", "/api/session", "/api/operations/echo", "/nowhere"):
             found = http.options(path, headers=headers)
             assert (found.status_code, found.content) == (204, b""), path
+
+
+def test_the_local_host_answers_a_listed_preflight_itself(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    listed = "https://reader.example.test"
+    monkeypatch.setenv("BATTEN_CORS_ORIGINS", listed)
+    asked = {"origin": listed, "access-control-request-method": "GET"}
+    with application_client(tmp_path) as http:
+        for path in ("/", "/api/session", "/api/operations/echo", "/nowhere"):
+            found = http.options(path, headers=asked)
+            assert (found.status_code, found.content) == (204, b""), path
+            assert found.headers["access-control-allow-origin"] == listed
+            assert "access-control-allow-credentials" not in found.headers
+        other = http.options("/", headers={**asked, "origin": "https://x.example.test"})
+        assert "access-control-allow-origin" not in other.headers
+
+
+@pytest.mark.parametrize("bad", ["*", "null", "http://reader.example.test", ""])
+def test_a_bad_cors_setting_stops_the_local_host_at_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bad: str
+) -> None:
+    monkeypatch.setenv("BATTEN_CORS_ORIGINS", bad)
+    with pytest.raises(ValueError, match="exact https origins"):
+        application_client(tmp_path)

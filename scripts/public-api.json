@@ -195,6 +195,7 @@
   ],
   "batten.asgi": [
     "AppListing",
+    "CorsPolicy",
     "IngressDenials",
     "LocalIdentities",
     "LocalSessions",
@@ -205,6 +206,7 @@
     "TransferTicket",
     "TransferTokens",
     "Transfers",
+    "cors_from_environment",
     "create_app",
     "create_registry",
     "transfer_route"

@@ -119,6 +119,7 @@ ENVIRONMENT_INPUTS = {
         "FIXTURE_WORKSPACE_HOST",
         "FIXTURE_WORKSPACE_ID",
     },
+    "batten.asgi._options": {"BATTEN_CORS_ORIGINS"},
     "batten.hosting.databricks.__main__": {"DATABRICKS_APP_PORT"},
     "batten.hosting.databricks.embedded": {"DATABRICKS_APP_PORT"},
     "batten.hosting.databricks._environment": {
