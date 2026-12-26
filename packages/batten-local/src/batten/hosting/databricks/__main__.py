@@ -36,7 +36,7 @@ from ._environment import (
     token_seconds_from_environment,
     verifier_from_environment,
 )
-from ._gate import RequestGate
+from ._gate import RequestGate, answer_options
 from ._job import check_entry, own_entry, wheel_task
 from ._job_command import job_command
 from ._job_principal import application_id
@@ -178,6 +178,7 @@ def create_app(
         app.state.log = log
 
     async def drain() -> None:
+        await answered()
         started: Running | None = getattr(app.state, "started", None)
         if started is not None:
             await started.drain()
@@ -216,6 +217,7 @@ def create_app(
         log=lambda: getattr(app.state, "log", None),
         headers=_HEADERS,
     )
+    answered = answer_options(app, lambda: getattr(app.state, "log", None))
     return app
 
 

@@ -223,6 +223,14 @@ batten.serve(app)
 - **Every route needs a signed-in person**, yours included. A handler reads them from
   `request.state.actor`. The host does not open when the gate is not installed, and WebSockets are
   refused.
+- **`OPTIONS` never reaches your code.** The Databricks Apps proxy passes an anonymous `OPTIONS`
+  request to the App on any path, and returns what the App answers. The host answers every
+  `OPTIONS` itself, before the gate, with an empty `204`. `batten.serve(app)` installs that layer
+  in front of the whole application. If you run the server yourself, give it `batten.front(app)`
+  and not `app`: the host does not open when its lifespan did not pass through the front layer.
+  Answers are counted in one audit row a minute (`ingress:options`, with `answered`), never one
+  row per request. There is no cross-origin policy: a browser on another origin cannot call the
+  host with a preflight.
 - **Your own routes** call an operation with
   `await batten.invoke(request, "submit", {...}, key=<a UUID>)`. An action that changes data needs the
   key; the same key again returns the first result. They use a declared capability with `async with batten.capabilities(request) as context:`. Both act as
@@ -234,7 +242,9 @@ batten.serve(app)
 - **Health.** `/healthz` answers without a person and says only `ok`. Only something inside the
   App can ask it: the Databricks Apps proxy answers that path itself, 200 with no body, whatever
   state the host is in. From outside, use `readiness`. It tells a signed-in person whether the
-  host can record the next call, and answers 503 when it cannot.
+  host can record the next call, and answers 503 when it cannot. With UMF tables it also answers 503,
+  with `tables` set to `changed`, when the installed tables are no longer the ones the host started
+  with, as after an [upgrade](#upgrade-umf-tables): restart the App then.
 - **Prepare** the deployment with `scripts/prepare_databricks_app.py --embedded`. It needs no
   renderer files. The stores binding must list `audit`, or the host refuses the deployment.
 - **Provision** with the standalone host's `--provision` command before you deploy. The embedded
@@ -379,13 +389,26 @@ application cannot turn the export on or off. If the collector fails, calls cont
 `audit.jsonl` gains a frame with `"type": "export"` that states the failure and the number of
 frames lost.
 
-**Operator-trusted destinations.** The collector address above and the Files API host that
-Databricks Volumes reach are set by the operator alone: no application and no end user can
-choose either destination. Neither connection passes through the resolved-address rule that
-capability egress applies; the always-on address policy of `batten.hosting.databricks._egress`
-covers application egress only. A deployer must therefore point the OTLP endpoint and the Files
-API host only at destinations they trust, because nothing on these two paths refuses an address
+**Operator-trusted destinations.** The operator alone sets the addresses below: no application
+and no end user can name or change one. These connections do not pass through the
+resolved-address rule that capability egress applies; the always-on address policy of
+`batten.hosting.databricks._egress` covers application egress only. A deployer must therefore
+point them only at destinations they trust, because nothing on these paths refuses an address
 that resolves to a private, loopback or link-local range.
+
+- **The OTLP collector** (`BATTEN_OTLP_ENDPOINT`). The headers are sent only over HTTPS with a
+  verified certificate, or over HTTP to a collector on loopback.
+- **The Files API host** that Databricks Volumes reach. The token is sent only over HTTPS with a
+  verified certificate, or over HTTP on loopback when the operator's code allows it.
+- **The model serving workspace** (`workspace` of `serving_alias`). The token is sent only over
+  HTTPS with a verified certificate. A workspace reached over a private link resolves to a
+  private address.
+- **The email relay** (`host` of an `smtp` notification channel). The user name and password are
+  sent only after STARTTLS or implicit TLS with a verified certificate. An internal relay on a
+  private address is the common case.
+
+If anyone but the operator can ever set one of these addresses, through a declaration, a request
+or a stored record, the address checks of application egress apply to it.
 
 A Databricks App can send the copy to Unity Catalog. Turn on the App's telemetry export and choose
 its tables; Databricks then runs a collector inside the App that speaks gRPC only. Set
@@ -766,7 +789,7 @@ Lakebase deployment includes `databricks-sdk` (`pip install novirhyza-batten-loc
 The App and the operator's commands check different locks ([ADR-025](../../02-design/adr/ADR-025-operator-commands-run-in-a-locked-operator-profile.md)).
 The App, an embedding application, `job` and `lakebase-probe` check `databricks-apps`.
 `tables-prepare`, `tables-migrate`, `stores-migrate`, `job-definitions`, `platform`,
-`receipts-prune`, `person-release` and `--provision` check `databricks-operator`: the App's set
+`receipts-prune`, `person-release`, `permissions approve-release` and `--provision` check `databricks-operator`: the App's set
 plus the `umf-migration-runtime` release wheel (the App's set already carries `umf-codegen` and
 `umf-weft`, which serving tables imports), on Linux x86_64, Linux aarch64 or
 macOS arm64 with Python 3.11. The App's lock covers Linux x86_64 and Linux aarch64, so `job` and the
@@ -1321,8 +1344,8 @@ local PostgreSQL 18 only.
 Name each operation that may run as a job function with `--job-operation` when you prepare the
 release. The manifest then holds `job: true` for it. A job or schedule with any other function is
 refused at load, by name. The function also needs a role that the jobs' service principal holds, as
-any caller does. A job's `function` may hold only lowercase letters, digits and hyphens, so name such
-an operation that way.
+any caller does. A job's `function` is the operation's id as declared, underscores included
+([SD-045](../../02-design/solution-designs/SD-045-a-job-function-is-a-declared-operation-id.md)).
 
 Start the run from [your own entry point](jobs.md), with the bindings the App gets, `execution`
 included. The function then runs as the application's batch actor, in the same code and with the same

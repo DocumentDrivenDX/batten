@@ -77,7 +77,8 @@ to the host.
      an embedding application (`embedded`), `job`, and `lakebase-probe`, which connects as
      the App does. Unchanged from ADR-024.
    - `databricks-operator`: `tables-prepare`, `tables-migrate`, `stores-migrate`,
-     `job-definitions`, `platform`, `receipts-prune`, `person-release` and `--provision`.
+     `job-definitions`, `platform`, `receipts-prune`, `person-release`, `permissions approve-release` and
+     `--provision`.
 
    No setting, variable or document selects a profile; each entry point names its own. The
    App's lock does not hold `umf-migration-runtime`, so an App
