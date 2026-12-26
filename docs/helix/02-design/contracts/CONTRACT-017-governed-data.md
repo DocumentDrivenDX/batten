@@ -16,6 +16,10 @@ ddx:
       kind: informed_by
     - id: CONTRACT-029
       kind: informed_by
+    - id: SD-047
+      kind: informed_by
+    - id: SD-048
+      kind: informed_by
   schemas:
     - id: batten.data.catalog.settings
       version: "0.2.0"
@@ -99,16 +103,41 @@ address or credential.
    - A read result that comes in several parts is returned whole, up to the limit, or not at all.
 12. Unity Catalog reporting waits for the Databricks slice. Until then `DatabricksSql` reports every source as `unknown`.
 
-### Delegated person credentials (database roles are designed, not built)
+### Delegated person credentials (database roles and session renewal keys are designed, not built)
 
-Rule 1 uses the signed-in person's own platform token. Two more uses need the person's identity: a token for another service, which is built, and a database login of the person's own, which is not.
+Rule 1 uses the signed-in person's own platform token. Additional uses need the person's identity:
+a token for another service, which is built, and a database login of the person's own and a session
+renewal key, which are not.
 
-**The hold.** The host holds a person's forwarded token for the request that brought it, for that person only, and drops it when the request ends. A streamed response can be long, so the hold lasts until the earliest of:
+**The hold.** On a host that receives a person's forwarded token on each request (such as
+Databricks Apps), the host holds that token for the request that brought it, for that person only,
+and drops it when the request ends. A streamed response can be long, so the hold lasts until the
+earliest of:
 - the last part of the response being handed over, or the host seeing that the client has left. A background task that runs after the response does not have the token;
 - 30 seconds before the token says it expires. The host reads the `exp` claim without verifying it, and only to shorten the hold;
 - the operator's ceiling: `BATTEN_PERSON_TOKEN_SECONDS`, 900 by default and 3600 at most.
 
 Work that outlives the request loses the token even when it started inside the request, with one exception. An **agent turn** (CONTRACT-033) runs after the request that starts, confirms or resumes it has been answered, so the turn gets a hold of its own on that request's token. It ends when the turn ends. Other work the request started still loses the token with the request. The token's expiry and the ceiling still count from the request, and at that moment the token is cleared. Only that turn, and work the turn starts, can read it: it stays in the turn's own context, never in the session or a table, and another request never lends to it. A batch actor never has one. The same hold serves governed data, files under the `person` authority, an ontology host and a `caller` model alias (CONTRACT-024).
+
+**Session renewal key (accepted design, not built).** On a host that signs people in itself (such as
+over OpenID Connect, where no platform proxy forwards a token on each request and identity or access
+tokens last about an hour), the rule above that no token is kept in the session or a table changes
+as accepted by the owner on 2026-12-25 (item 656: `"Yes, until they sign out or the session ends"`):
+- The host may keep the credential that renews the person's sign-in **encrypted in PostgreSQL**,
+  tied to that person's session, for as long as the session lasts.
+- The host **deletes** that encrypted renewal key when the person signs out or the session ends
+  (idle or absolute expiry, session replacement, eviction, or operator end of the person).
+- **The encryption key is not in the database.** It is supplied separately through the host's
+  configured secret source.
+- The renewal key and any renewed or exchanged token belong to the host only. They are never
+  exposed to the application, never logged or audited, and never shared across sessions or people.
+  A batch actor never has one.
+
+**Per-provider token isolation (accepted design, not built).** Each provider receives only a token
+made for its own audience, never a token issued for another platform or provider. In particular, a
+person's Databricks token is never passed to a non-Databricks governed-data provider (such as
+BigQuery or Snowflake). See [SD-047](../solution-designs/SD-047-a-host-without-databricks.md) and
+[SD-048](../solution-designs/SD-048-pluggable-providers.md).
 
 **Scopes.** A Databricks App gets a person's token only for the scopes it declares. The host tells the signed-in person which scope each use needs and whether their token has it: `granted`, `missing`, or `unknown` when the token does not say. Databricks does not document the claim, so the report changes nothing: the platform still decides each call. A refusal there is `permission_denied`.
 
