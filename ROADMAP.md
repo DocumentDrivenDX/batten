@@ -134,6 +134,7 @@ designed but not built. Nothing here is a claim about the current release.
   [SD-032](docs/helix/02-design/solution-designs/SD-032-managing-groups-and-members.md) (proposed) designs
   four UMF actions for the local host, which change the table that is its identity store. Not built.
   Changing groups in Entra ID is parked: no safe credential for it is known for a Databricks App.
+- **Row history an application's people read.** The audit record says what a call did, not which rows it changed. [SD-029](docs/helix/02-design/solution-designs/SD-029-row-history-an-applications-people-read.md) proposes a host-side capture of each row an action changes, and a `history` read over it for the records, roles and fields a release declares, limited to rows the person may see. Undo (SD-025) would use the same capture. Not built.
 - **More example apps.** Four examples exist: the approval desk, the
   declarative time tracker (`examples/time-tracker`), `examples/capability-lab`
   and `examples/permission-approval`. Twelve more were specified
