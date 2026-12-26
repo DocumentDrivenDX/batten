@@ -23,39 +23,46 @@ TASK_STATE_MESSAGE = "Workload failed, see run output for details"
 LAUNCHER_REFUSAL = "RuntimeError: job refused: permission_pending"
 ROLE_CREATED = "Role created successfully."
 
-SOURCE_ME_PLAN = (
-    "batten-local-stand-ins-plan.md: 'Plan: one local stand-in for the Databricks workspace, so a whole "
-    "installation runs and is checked on this machine' (section 1, rows 3 and 4)"
+PLAN = (
+    "Plan: one local stand-in for the Databricks workspace, so a whole installation runs "
+    "and is checked on this machine"
 )
-SOURCE_ME_DOCS = "https://docs.databricks.com/api/workspace/currentuser/me"
-SOURCE_M2M_DOCS = "https://docs.databricks.com/aws/en/dev-tools/auth/oauth-m2m"
-SOURCE_U2M_DOCS = "https://docs.databricks.com/aws/en/dev-tools/auth/oauth-u2m"
-SOURCE_LAKEBASE_AUTH = "https://docs.databricks.com/aws/en/oltp/projects/authentication"
-SOURCE_APP_LOGIN = (
-    "batten-app-login-build-plan.md: 'Build plan: the Databricks host signs in to Lakebase as the App "
-    "itself (no stored database password)' (the stand-in for the workspace's token endpoint)"
+APP_LOGIN = (
+    "Build plan: the Databricks host signs in to Lakebase as the App itself "
+    "(no stored database password)"
 )
-SOURCE_SECRETS_DOCS = "https://docs.databricks.com/api/workspace/secrets/getsecret"
-SOURCE_JOBS_DOCS = "https://docs.databricks.com/api/workspace/jobs"
-SOURCE_INDEPENDENT_RUN = (
-    "batten-embedded-job-independent-run.md: 'Independent run of pull request 330's embedded-job stage "
-    "(2026-12-25)'"
+INDEPENDENT_RUN = (
+    "Independent run of pull request 330's embedded-job stage (2026-12-25)"
 )
-SOURCE_WORKSPACE_RUN = (
-    "batten-embedded-job-workspace-run.md: 'Embedded application's declared job on the dev workspace "
-    "(2026-12-25)'"
+WORKSPACE_RUN = "Embedded application's declared job on the dev workspace (2026-12-25)"
+EXPERIMENT_2 = (
+    "Experiment 2: the launcher, sign-in and the App's principal (2026-12-25)"
 )
-SOURCE_EXPERIMENT_3 = (
-    "batten-job-venv-experiment-3.md: 'Batten embedded job: experiment 3 (final; the workspace stays "
-    "signed out)'"
+EXPERIMENT_3 = (
+    "Batten embedded job: experiment 3 (final; the workspace stays signed out)"
 )
-SOURCE_LAUNCHER_DESIGN = (
-    "batten-job-launcher-design.md: SD-044, the job launcher design"
+LAUNCHER_DESIGN = (
+    "SD-044: A declared job starts in the locked environment on serverless job compute"
 )
-SOURCE_APPROVER_PLAN = (
-    "batten-approver-identity-plan.md: 'Plan: the approver is the signed-in person, and every operator "
-    "command checks which installation it is talking to' (section 1.2)"
+APPROVER_PLAN = (
+    "Plan: the approver is the signed-in person, and every operator command checks "
+    "which installation it is talking to"
 )
+ME_DOCS = "https://docs.databricks.com/api/workspace/currentuser/me"
+M2M_DOCS = "https://docs.databricks.com/aws/en/dev-tools/auth/oauth-m2m"
+U2M_DOCS = "https://docs.databricks.com/aws/en/dev-tools/auth/oauth-u2m"
+SECRETS_DOCS = "https://docs.databricks.com/api/workspace/secrets/getsecret"
+JOBS_DOCS = "https://docs.databricks.com/api/workspace/jobs"
+LAKEBASE_AUTH_DOCS = "https://docs.databricks.com/aws/en/oltp/projects/authentication"
+SDK_PARSER = "databricks-sdk 0.173.0"
+
+
+def recorded_in(record: str, part: str) -> str:
+    return f"record titled '{record}': {part}"
+
+
+def unrecorded(basis: str) -> str:
+    return f"unrecorded: {basis}"
 
 
 @dataclass(frozen=True)
@@ -68,6 +75,8 @@ class Shape:
     request_headers: dict[str, str] = field(default_factory=dict)
     request_form: dict[str, str] | None = None
     body: dict[str, Any] | None = None
+    recorded: bool = False
+    recorded_part: str = ""
 
 
 @dataclass(frozen=True)
@@ -76,6 +85,8 @@ class Refusal:
     status: int
     body: dict[str, Any]
     text: str
+    recorded: bool = True
+    recorded_part: str = "the message text"
 
 
 GROUPS = [
@@ -94,7 +105,10 @@ GROUPS = [
 ]
 
 ME_PERSON = Shape(
-    source=f"{SOURCE_ME_PLAN}; {SOURCE_ME_DOCS}",
+    source=unrecorded(
+        f"the SDK User fields and public documentation {ME_DOCS}; the plan lists the call (record titled '{PLAN}') but holds no body"
+    ),
+    recorded=False,
     method="GET",
     path="/api/2.0/preview/scim/v2/Me",
     request_headers={"Authorization": f"Bearer {PERSON_TOKEN}"},
@@ -109,12 +123,14 @@ ME_PERSON = Shape(
         ],
         "groups": GROUPS,
         "entitlements": [{"value": "workspace-access"}],
-        "roles": [],
     },
 )
 
 ME_SERVICE_PRINCIPAL = Shape(
-    source=f"{SOURCE_ME_PLAN}; {SOURCE_ME_DOCS}",
+    source=unrecorded(
+        f"the SDK User fields and public documentation {ME_DOCS}; the plan lists the call (record titled '{PLAN}') but holds no body"
+    ),
+    recorded=False,
     method="GET",
     path="/api/2.0/preview/scim/v2/Me",
     request_headers={"Authorization": f"Bearer {APP_TOKEN}"},
@@ -126,22 +142,22 @@ ME_SERVICE_PRINCIPAL = Shape(
         "active": True,
         "groups": GROUPS[:1],
         "entitlements": [{"value": "workspace-access"}],
-        "roles": [],
     },
 )
 
 HOST_METADATA = Shape(
-    source=(
-        "databricks-sdk 0.173.0, databricks/sdk/oauth/__init__.py: HostMetadata and get_host_metadata. "
-        "No recorded workspace answer exists for this document; its fields are the ones the SDK parses"
-    ),
+    source=unrecorded(f"the fields the {SDK_PARSER} HostMetadata parser reads"),
+    recorded=False,
     method="GET",
     path="/.well-known/databricks-config",
     body={"oidc_endpoint": ISSUER, "workspace_id": "7000000000000001", "cloud": "aws"},
 )
 
 WELL_KNOWN = Shape(
-    source=f"{SOURCE_APP_LOGIN} (the OIDC well-known document); {SOURCE_M2M_DOCS}",
+    source=unrecorded(
+        f"RFC 8414 document and public documentation {M2M_DOCS}; the record titled '{APP_LOGIN}' names the document but holds no body"
+    ),
+    recorded=False,
     method="GET",
     path="/oidc/.well-known/oauth-authorization-server",
     body={
@@ -165,7 +181,8 @@ WELL_KNOWN = Shape(
 )
 
 TOKEN_CLIENT_CREDENTIALS = Shape(
-    source=f"{SOURCE_APP_LOGIN} (OAuth M2M); {SOURCE_M2M_DOCS}",
+    source=unrecorded(f"RFC 6749 token answer and public documentation {M2M_DOCS}"),
+    recorded=False,
     method="POST",
     path="/oidc/v1/token",
     request_form={"grant_type": "client_credentials", "scope": "all-apis"},
@@ -179,7 +196,10 @@ TOKEN_CLIENT_CREDENTIALS = Shape(
 )
 
 TOKEN_REFRESH = Shape(
-    source=f"{SOURCE_APPROVER_PLAN}; batten-local-stand-ins-plan.md section 8; {SOURCE_U2M_DOCS}",
+    source=unrecorded(
+        f"RFC 6749 refresh grant and public documentation {U2M_DOCS}; the plan (record titled '{PLAN}', section 8) names the grant but holds no body"
+    ),
+    recorded=False,
     method="POST",
     path="/oidc/v1/token",
     request_form={"grant_type": "refresh_token", "refresh_token": REFRESH_TOKEN},
@@ -193,7 +213,9 @@ TOKEN_REFRESH = Shape(
 )
 
 POSTGRES_CREDENTIALS = Shape(
-    source=f"{SOURCE_APP_LOGIN} (POST /api/2.0/postgres/credentials); {SOURCE_LAKEBASE_AUTH}",
+    source=recorded_in(APP_LOGIN, "the path and the field names token and expire_time"),
+    recorded=True,
+    recorded_part="the path and the field names token and expire_time",
     method="POST",
     path="/api/2.0/postgres/credentials",
     request={"endpoint": ENDPOINT},
@@ -201,7 +223,10 @@ POSTGRES_CREDENTIALS = Shape(
 )
 
 SECRETS_GET = Shape(
-    source=f"batten-local-stand-ins-plan.md section 1, row 10; {SOURCE_SECRETS_DOCS}",
+    source=unrecorded(
+        f"the {SDK_PARSER} GetSecretResponse and public documentation {SECRETS_DOCS}"
+    ),
+    recorded=False,
     method="GET",
     path="/api/2.0/secrets/get",
     request={"scope": "approval-desk", "key": "identity-key"},
@@ -209,186 +234,17 @@ SECRETS_GET = Shape(
 )
 SECRETS_GET_DECODED = b"secret-value-fabricated"
 
-JOB_SETTINGS: dict[str, Any] = {
-    "name": "approval-desk-stamp",
-    "run_as": {"service_principal_name": CLIENT_ID},
-    "max_concurrent_runs": 1,
-    "tasks": [
-        {
-            "task_key": "stamp",
-            "spark_python_task": {
-                "python_file": "/Workspace/Shared/approval-desk/job.py"
-            },
-            "environment_key": "default",
-            "max_retries": 0,
-            "disable_auto_optimization": True,
-        }
-    ],
-    "environments": [
-        {"environment_key": "default", "spec": {"environment_version": "2"}}
-    ],
-}
-
-JOBS_CREATE = Shape(
-    source=f"{SOURCE_INDEPENDENT_RUN} (max_retries 0 with disable_auto_optimization); {SOURCE_JOBS_DOCS}",
-    method="POST",
-    path="/api/2.2/jobs/create",
-    request=JOB_SETTINGS,
-    body={"job_id": 4001},
-)
-
-JOBS_GET = Shape(
-    source=f"{SOURCE_INDEPENDENT_RUN} (read-back of the retry fields); {SOURCE_JOBS_DOCS}",
-    method="GET",
-    path="/api/2.2/jobs/get",
-    request={"job_id": "4001"},
-    body={
-        "job_id": 4001,
-        "creator_user_name": "ada.example@example.test",
-        "run_as_user_name": CLIENT_ID,
-        "created_time": 1893456000000,
-        "settings": {
-            **JOB_SETTINGS,
-            "format": "MULTI_TASK",
-            "queue": {"enabled": True},
-            "performance_target": "PERFORMANCE_OPTIMIZED",
-            "tasks": [
-                {
-                    **JOB_SETTINGS["tasks"][0],
-                    "min_retry_interval_millis": 0,
-                    "retry_on_timeout": False,
-                }
-            ],
-        },
-    },
-)
-
-JOBS_RUN_NOW = Shape(
-    source=f"{SOURCE_EXPERIMENT_3} (an App starting a job, trigger ONE_TIME); {SOURCE_JOBS_DOCS}",
-    method="POST",
-    path="/api/2.2/jobs/run-now",
-    request={
-        "job_id": 4001,
-        "idempotency_token": "run-key-fabricated",
-        "job_parameters": {
-            "run_key": "run-key-fabricated",
-            "started_by": "ada.example@example.test",
-        },
-    },
-    body={"run_id": 5001, "number_in_job": 5001},
-)
-
-JOBS_RUNS_GET_FAILED = Shape(
-    source=f"{SOURCE_INDEPENDENT_RUN} (run 1: INTERNAL_ERROR / FAILED); {SOURCE_EXPERIMENT_3} (refusal reason)",
-    method="GET",
-    path="/api/2.2/jobs/runs/get",
-    request={"run_id": "5001"},
-    body={
-        "job_id": 4001,
-        "run_id": 5001,
-        "number_in_job": 5001,
-        "run_name": "approval-desk-stamp",
-        "creator_user_name": CLIENT_ID,
-        "run_as_user_name": CLIENT_ID,
-        "trigger": "ONE_TIME",
-        "attempt_number": 0,
-        "start_time": 1893456000000,
-        "end_time": 1893456060000,
-        "state": {
-            "life_cycle_state": "INTERNAL_ERROR",
-            "result_state": "FAILED",
-            "state_message": RUN_STATE_MESSAGE,
-            "user_cancelled_or_timedout": False,
-        },
-        "tasks": [
-            {
-                "run_id": 5002,
-                "task_key": "stamp",
-                "attempt_number": 0,
-                "state": {
-                    "life_cycle_state": "TERMINATED",
-                    "result_state": "FAILED",
-                    "state_message": TASK_STATE_MESSAGE,
-                    "user_cancelled_or_timedout": False,
-                },
-            }
-        ],
-    },
-)
-
-JOBS_RUNS_GET_SUCCEEDED = Shape(
-    source=f"{SOURCE_EXPERIMENT_3} (TERMINATED / SUCCESS, trigger ONE_TIME); {SOURCE_JOBS_DOCS}",
-    method="GET",
-    path="/api/2.2/jobs/runs/get",
-    request={"run_id": "5003"},
-    body={
-        "job_id": 4001,
-        "run_id": 5003,
-        "number_in_job": 5003,
-        "trigger": "ONE_TIME",
-        "state": {
-            "life_cycle_state": "TERMINATED",
-            "result_state": "SUCCESS",
-            "state_message": "",
-            "user_cancelled_or_timedout": False,
-        },
-        "tasks": [{"run_id": 5004, "task_key": "stamp", "attempt_number": 0}],
-    },
-)
-
-JOBS_RUNS_GET_OUTPUT = Shape(
-    source=(
-        f"{SOURCE_EXPERIMENT_3} (the reason is only in get-run-output.error); "
-        f"{SOURCE_INDEPENDENT_RUN} (error_trace, logs); {SOURCE_JOBS_DOCS}"
-    ),
-    method="GET",
-    path="/api/2.2/jobs/runs/get-output",
-    request={"run_id": "5002"},
-    body={
-        "error": LAUNCHER_REFUSAL,
-        "error_trace": "An exception has occurred, use %tb to see the full traceback.",
-        "logs": "job refused: permission_pending\n",
-        "logs_truncated": False,
-        "metadata": JOBS_RUNS_GET_FAILED.body,
-    },
-)
-
-REFUSAL_RUN_AS = Refusal(
-    source=f"{SOURCE_INDEPENDENT_RUN} (the refusal with run_as); {SOURCE_WORKSPACE_RUN} (assumption 1)",
-    status=400,
-    body={
-        "error_code": "INVALID_PARAMETER_VALUE",
-        "message": (
-            f"Cannot bind the service principal provided in 'run_as' field ({CLIENT_ID} approval-desk-app) "
-            "to the job. The user creating or updating the job must have 'servicePrincipal.user' role on "
-            "the service principal."
-        ),
-    },
-    text="Cannot bind the service principal provided in 'run_as' field",
-)
-
-REFUSAL_MANAGE_RUN = Refusal(
-    source=f"{SOURCE_EXPERIMENT_3} (job starting a job, and an App with no permission on the job)",
-    status=403,
-    body={
-        "error_code": "PERMISSION_DENIED",
-        "message": (
-            f"User {CLIENT_ID} does not have Manage Run or Owner or Admin permissions on job 4001."
-        ),
-    },
-    text="does not have Manage Run or Owner or Admin permissions on job",
-)
-
 METADATA_SERVICE_REQUEST_HEADERS = {
     "X-Databricks-Metadata-Version": "1",
     "X-Databricks-Host": HOST,
 }
 
 METADATA_SERVICE = Shape(
-    source=(
-        f"{SOURCE_EXPERIMENT_3} (what was observed before the token expired); "
-        f"{SOURCE_LAUNCHER_DESIGN} (MetadataServiceTokenSource)"
+    source=recorded_in(
+        EXPERIMENT_3, "the field names, an epoch expires_on and the two request headers"
     ),
+    recorded=True,
+    recorded_part="the field names, epoch expires_on and the request headers",
     method="GET",
     path="/",
     request_headers=METADATA_SERVICE_REQUEST_HEADERS,
@@ -398,28 +254,43 @@ METADATA_SERVICE = Shape(
 SIGN_IN_CONFLICT = (
     "more than one authorization method configured: metadata-service and oauth"
 )
-SIGN_IN_CONFLICT_SOURCE = (
-    f"{SOURCE_EXPERIMENT_3} (the SDK's refusal when DATABRICKS_CLIENT_ID is also set)"
+SIGN_IN_CONFLICT_SOURCE = recorded_in(
+    EXPERIMENT_3, "the SDK refusal when DATABRICKS_CLIENT_ID is also set"
 )
 
 CLI_AUTH_TOKEN = Shape(
-    source=f"{SOURCE_APPROVER_PLAN}; batten-local-stand-ins-plan.md section 8",
+    source=unrecorded(
+        f"the plan (record titled '{APPROVER_PLAN}') says the call prints these three keys; the expiry text is invented"
+    ),
+    recorded=False,
     method="EXEC",
     path="databricks auth token --profile example --output json",
     body={"access_token": PERSON_TOKEN, "token_type": "Bearer", "expiry": CLI_EXPIRY},
 )
 
-JOBS_RUNS_GET_OUTPUT_SYSTEM_EXIT = Shape(
-    source=(
-        "batten-job-venv-experiment-2.md: the job runtime reports SystemExit(0) as a failure; "
-        f"{SOURCE_INDEPENDENT_RUN} (error: SystemExit)"
+ROLE_CREATE_SQL = "SELECT databricks_create_role(%s, 'SERVICE_PRINCIPAL')"
+
+ROLE_CREATE = Shape(
+    source=recorded_in(
+        APP_LOGIN,
+        "stage 1 of the trial: the role has LOGIN and no other attribute, no memberships, "
+        "ADMIN for its creator, and the call answers 'Role created successfully.'",
     ),
-    method="GET",
-    path="/api/2.2/jobs/runs/get-output",
-    request={"run_id": "5002"},
+    recorded=True,
+    recorded_part="the answer text and the role's attributes",
+    method="SQL",
+    path=ROLE_CREATE_SQL,
+    request={"name": CLIENT_ID, "kind": "SERVICE_PRINCIPAL"},
     body={
-        "error": "SystemExit: 0",
-        "error_trace": "An exception has occurred, use %tb to see the full traceback.",
-        "metadata": JOBS_RUNS_GET_FAILED.body,
+        "answer": ROLE_CREATED,
+        "attributes": {
+            "rolcanlogin": True,
+            "rolsuper": False,
+            "rolbypassrls": False,
+            "rolcreaterole": False,
+            "rolcreatedb": False,
+            "rolreplication": False,
+        },
+        "memberships": [],
     },
 )
