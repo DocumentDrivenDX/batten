@@ -9,7 +9,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-from batten.asgi import OptionsAnswer
+from batten.asgi import OptionsAnswer, cors_from_environment
 from batten.capabilities import InvocationContext
 from batten.contracts import Actor, OperationCall, OperationOutcome
 from batten.postgres.audit import PostgresAudit
@@ -213,6 +213,7 @@ class EmbeddedHost:
         self._front = OptionsAnswer(
             app,
             log=lambda: None if self._started is None else self._started.log,
+            policy=cors_from_environment(),
             on_start=lambda: setattr(self, "_fronted", True),
         )
         return self._front

@@ -20,7 +20,7 @@ from batten.hosting.databricks._relational import (
 )
 from batten.hosting.databricks._signed import signed_person
 from batten.hosting.databricks.identity import DatabricksIdentities
-from batten.hosting.invited import Guest, Guests
+from batten.hosting.invited import FirstAdmissions, Guest, Guests
 from batten.umf_postgres.signing import encode
 from job_release import with_jobs
 from table_deployment import ANA, BEN, CAM, SUBJECTS, table_deployment
@@ -100,6 +100,7 @@ def test_a_person_is_signed_by_workspace_user_id_with_their_roles(
 ) -> None:
     deployment = table_deployment(tmp_path, SHARED, stores=STORES)[0]
     identities = DatabricksIdentities(deployment, None)
+    identities.first_admissions = cast(FirstAdmissions, object())
     identify = signed_person(identities)
     for who in (ANA, BEN, CAM):
         signed = identify(Actor(who, session=SUBJECTS[who]))
@@ -116,6 +117,7 @@ def test_a_person_is_signed_by_workspace_user_id_with_their_roles(
 def test_an_invited_person_is_signed_by_the_id_minted_for_them(tmp_path: Path) -> None:
     deployment = table_deployment(tmp_path, SHARED, stores=STORES)[0]
     identities = DatabricksIdentities(deployment, None)
+    identities.first_admissions = cast(FirstAdmissions, object())
     held = Guests(60.0, lambda: 0.0)
     key = "invited:" + "e" * 32
     guest = Actor("user:guest@example.org", session="77@456")

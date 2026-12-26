@@ -116,3 +116,24 @@ def test_the_registry_and_its_apps_answer_options_with_nothing() -> None:
         for path in ("/", "/apps/alpha/", "/apps/alpha/post", "/nowhere"):
             found = http.options(path)
             assert (found.status_code, found.content) == (204, b""), path
+
+
+def test_the_registry_answers_a_listed_preflight_itself(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    listed = "https://reader.example.test"
+    monkeypatch.setenv("BATTEN_CORS_ORIGINS", listed)
+    asked = {"origin": listed, "access-control-request-method": "GET"}
+    with client(registry()) as http:
+        for path in ("/", "/apps/alpha/", "/nowhere"):
+            found = http.options(path, headers=asked)
+            assert (found.status_code, found.content) == (204, b""), path
+            assert found.headers["access-control-allow-origin"] == listed
+
+
+def test_a_bad_cors_setting_stops_the_registry_at_start(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("BATTEN_CORS_ORIGINS", "http://reader.example.test")
+    with pytest.raises(ValueError, match="exact https origins"):
+        registry()

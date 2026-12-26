@@ -250,7 +250,7 @@ async def test_groups_outlive_the_check_by_one_window(tmp_path: Path) -> None:
     )
     person = found.resolve(_request())
     assert person is not None and found.groups(person) is None
-    assert await found.verified(person, TOKEN)
+    assert await found.refusal(person, TOKEN) is None
     now[0] = 119.0
     assert found.groups(person) == {"g-1"}
     now[0] = 120.0
