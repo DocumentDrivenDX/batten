@@ -52,7 +52,7 @@ class _Read:
     groups: Mapping[str, str] | None
 
 
-class DatabricksPersonIdentities:
+class DatabricksPersonIdentities:  # noqa: PLR0904 - the host's one identity service: gate, admission, groups and the permanent id
     provider = IDENTITY
 
     def __init__(
