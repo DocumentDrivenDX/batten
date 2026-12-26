@@ -32,7 +32,7 @@ ddx:
 
 # SD-039: Sign-in through operator-registered OIDC issuers
 
-**Status**: Accepted by the owner, 2026-12-25, with the merge on the verified email (section 9). One question on that
+**Status**: Proposed, with the merge on the verified email (section 9). One question on that
 merge is open to the owner (section 9). Nothing is built. The container host that this sign-in serves is
 SD-038, designed in parallel; one release on two hosts and one database is SD-040. Where the three meet, this record
 cites the other two rather than restating them. Batten is read at `24080727`.
@@ -860,7 +860,7 @@ identity provider; self-registration.
 **The owner's decision, 2026-12-25: merge automatically on the verified email.** The question put was SD-034's
 open question 5 in this host's form: a person whose verified email batten already holds arrives with a new `(issuer,
 subject)`, for example after recreating their account at the issuer or from a second issuer; is it the same
-person? The owner accepted this record with the answer that it is, consistent with their earlier answer to SD-034's
+person? This record is proposed with the answer that it is, consistent with their earlier answer to SD-034's
 question 4 ("We should merge. Any invited user should still be tied to a verified email so we should be able to
 treat Email as a merge key. We should never allow account creation without email validation"). The answer closes
 SD-034's question 5 as well; it is recorded here, and SD-034's question 5 points here. 3.10 says when a merge
@@ -908,7 +908,7 @@ lets those addresses redeem invitations; what differs is the reach: a wrongly is
 everything the earlier person had, not just one invited scope. Until the owner answers, the record holds the safe reading: no merge on an unstated email. The answer
 goes into 3.2, 3.10 and the tests (the `merge_unverified` row under `"issuer"`).
 
-**Decided in this record and accepted with it:**
+**Decided in this record and proposed with it:**
 
 - The session bounds are operator settings with defaults of 12 hours idle and 7 days in all. Where people are
   removed at the identity provider and not in batten, the operator sets the maximum to 1 day, and the runbook ends
