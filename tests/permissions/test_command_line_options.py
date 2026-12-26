@@ -34,11 +34,11 @@ DOCUMENTED = [
     ["prune", "--application", "a", "--as", "user:x@example.com", "--reason", "why"],
 ]
 SHORTENED = [
-    ["approve", "r1", "--a", "user:x@example.com"],
-    ["approve", "r1", "--as", "user:x@example.com", "--no", "n"],
-    ["reject", "r1", "--a", "user:x@example.com"],
-    ["revoke", "g1", "--a", "user:x@example.com", "--reason", "why"],
-    ["revoke", "g1", "--as", "user:x@example.com", "--rea", "why"],
+    ["approve", "b", "d", "r1", "--a", "user:x@example.com"],
+    ["approve", "b", "d", "r1", "--as", "user:x@example.com", "--no", "n"],
+    ["reject", "b", "d", "r1", "--a", "user:x@example.com"],
+    ["revoke", "b", "d", "g1", "--a", "user:x@example.com", "--reason", "why"],
+    ["revoke", "b", "d", "g1", "--as", "user:x@example.com", "--rea", "why"],
     ["approve-release", "b", "d", "--as", "user:x@example.com", "--exp", "e.json"],
     [
         "approve-release",
@@ -50,16 +50,18 @@ SHORTENED = [
         "e",
         "--dry",
     ],
-    ["list", "--appl", "a"],
-    ["list", "--unenf"],
-    ["--sch", "s", "list"],
-    ["--ledg", "l", "list"],
+    ["list", "b", "d", "--appl", "a"],
+    ["list", "b", "d", "--unenf"],
+    ["--sch", "s", "list", "b", "d"],
+    ["--ledg", "l", "list", "b", "d"],
 ]
 
 
 @pytest.mark.parametrize("argv", DOCUMENTED, ids=lambda argv: argv[0])
 def test_every_documented_option_is_accepted(argv: list[str]) -> None:
-    assert cli.parser().parse_args(argv).command == argv[0]
+    documents = [] if "d" in argv and "b.bab" in argv else ["b.bab", "d"]
+    given = [argv[0], *documents, *argv[1:]]
+    assert cli.parser().parse_args(given).command == argv[0]
 
 
 @pytest.mark.parametrize("argv", SHORTENED, ids=lambda argv: " ".join(argv))
@@ -70,7 +72,7 @@ def test_a_shortened_option_is_refused(argv: list[str]) -> None:
 
 
 def test_the_top_level_options_are_accepted_in_full() -> None:
-    args = cli.parser().parse_args(["--schema", "s", "--ledger", "l", "list"])
+    args = cli.parser().parse_args(["--schema", "s", "--ledger", "l", "list", "b", "d"])
     assert (args.schema, args.ledger) == ("s", "l")
 
 

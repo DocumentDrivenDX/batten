@@ -11,7 +11,9 @@ import psycopg
 import pytest
 from batten.hosting.databricks import _data_commands
 from batten.hosting.databricks._environment import admit
+from batten.umf_postgres.hosted import HostedConnection
 from batten.umf_postgres.local import tables
+from installation_double import marked
 from table_deployment import MEMBERSHIPS, PEOPLE, unseeded
 from test_tables_prepare import Operator
 
@@ -31,6 +33,12 @@ def install(
         yield None
 
     monkeypatch.setattr(_data_commands, "provisioning_dsn", lambda _data: "")
+    monkeypatch.setattr(
+        _data_commands,
+        "provisioning_connection",
+        lambda _data: HostedConnection("host=h sslmode=verify-full"),
+    )
+    marked(monkeypatch, _data_commands)
     monkeypatch.setattr(_data_commands, "connect_once", connect)
     return [
         str(operator.bundle),

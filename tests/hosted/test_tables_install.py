@@ -23,6 +23,8 @@ from batten.umf_postgres.hosted_tables import HostedTables, host_material
 from batten.umf_postgres.local.tables import apply_upgrade, install_tables, plan_upgrade
 from hosted_fixtures import lakebase_fake
 from lakebase_fake import APP, LakebaseFake
+from marked import documents as installed_documents
+from marked import mark, reach
 from table_deployment import (
     CONFIGURATION,
     MEMBERSHIPS,
@@ -158,7 +160,9 @@ def test_entitlements_need_the_operators_grant(
             asyncio.run(job.open())
 
         monkeypatch.setattr(_data_commands, "provisioning_dsn", lambda data: admin_dsn)
-        admitted: Any = SimpleNamespace(data=SimpleNamespace(tables=True))
+        admitted: Any = installed_documents(data=SimpleNamespace(tables=True))
+        reach(monkeypatch, admin_dsn)
+        mark(admin_dsn, admitted)
 
         def grant(login: str, *more: str) -> int:
             argv = ["bundle", "deployment", "--login", login, "--grant-batch", *more]

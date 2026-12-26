@@ -153,14 +153,19 @@ in that release. Two operator paths share the ledger the host uses
 ```sh
 export BATTEN_DATABASE_URL=...   # TLS, a role `stores-migrate` was given with --login
 export BATTEN_LEDGER_KEY=...
-batten-databricks permissions list --status pending
-batten-databricks permissions approve <request id or prefix> --as user:ana@example.com
-batten-databricks permissions reject  <request id> --as user:ana@example.com --note "why"
-batten-databricks permissions revoke  <grant or request id> --as user:ana@example.com --reason "why"
-batten-databricks permissions check --manifest permissions.json --application <id> --resource <r>
-batten-databricks permissions orphans --live-applications live.json   # a JSON list of application ids
-batten-databricks permissions prune --application <id> --as user:ana@example.com --reason "removed"
+export BATTEN_ENVIRONMENT_SHA256=... BATTEN_POSTGRES_RESOURCE=...   # as every operator command
+batten-databricks permissions list BUNDLE DEPLOYMENT --status pending
+batten-databricks permissions approve BUNDLE DEPLOYMENT <request id or prefix> --as user:ana@example.com
+batten-databricks permissions reject  BUNDLE DEPLOYMENT <request id> --as user:ana@example.com --note "why"
+batten-databricks permissions revoke  BUNDLE DEPLOYMENT <grant or request id> --as user:ana@example.com --reason "why"
+batten-databricks permissions check BUNDLE DEPLOYMENT --manifest permissions.json --application <id> --resource <r>
+batten-databricks permissions orphans BUNDLE DEPLOYMENT --live-applications live.json   # a JSON list of application ids
+batten-databricks permissions prune BUNDLE DEPLOYMENT --application <id> --as user:ana@example.com --reason "removed"
 ```
+
+Every subcommand takes the two deployment documents, and none runs against a database they do not
+name: see [the installation marker](hosting.md#the-installation-marker). A refusal names
+`installation_unmarked` or `installation_mismatch` and the field that differs.
 
 `--schema` and `--ledger` select the store schema and ledger name. `--as` names the person acting,
 who holds the `operator` role for the command, so the ledger's rules still hold: nobody approves a
@@ -213,13 +218,15 @@ python -P -m batten.hosting.databricks permissions approve-release BUNDLE DEPLOY
   decisions made by others between the dry run and the real run; and the ledger's refusal of an
   approval when an earlier approval carries a condition the request's key does not enforce. So a dry
   run that exits 0 does not promise that the real run will.
-- **The database.** Admission checks the deployment's `BATTEN_POSTGRES_RESOURCE`, but the command
-  writes to the ledger at `BATTEN_DATABASE_URL`, and nothing ties the two together. Point
-  `BATTEN_DATABASE_URL` at the deployment's own database. On another ledger the command finds
-  nothing of the release, or approves requests that the App does not read.
-  A connection string to another installation whose `BATTEN_LEDGER_KEY` differs is refused when the
-  ledger is read, because every row's integrity value is checked. Two installations that share a
-  ledger key are not protected this way.
+- **The database.** The command connects through the deployment's data binding (`BATTEN_DATABASE_URL`
+  for a DSN binding) and, before it reads or writes anything, compares the documents with the
+  database's installation marker: the resource, the database name, the store schema (`--schema`), the
+  ledger (`--ledger`) and the release. A connection string to another installation is refused with
+  `installation_mismatch` and the field, and a database that holds no marker with
+  `installation_unmarked` (see [the installation marker](hosting.md#the-installation-marker)).
+  `BATTEN_DATABASE_URL` still names the role that connects, so that role needs read access to the
+  marker: give it to `stores-migrate` as a `--login`. The ledger's integrity values are still
+  checked when it is read, so a ledger key that differs is refused as well.
 
 Option names are written in full: `--a` for `--as` is refused, on this command and on every other `batten`, `batten-databricks` and `batten-approval` command and in `scripts/prepare_databricks_app.py`.
 
@@ -232,8 +239,8 @@ ledger refuses it only when it is the requester or one of the release's `authors
 submit a new revision to have it reviewed again.
 
 ```sh
-batten-databricks permissions list --unenforced --application <id>
-batten-databricks permissions revoke <grant id> --as user:ana@example.com --reason "narrowing not enforced"
+batten-databricks permissions list BUNDLE DEPLOYMENT --unenforced --application <id>
+batten-databricks permissions revoke BUNDLE DEPLOYMENT <grant id> --as user:ana@example.com --reason "narrowing not enforced"
 ```
 
 A release that stages messages in an action's transaction asks for two routine permissions per

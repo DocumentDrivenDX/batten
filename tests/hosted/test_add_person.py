@@ -17,6 +17,7 @@ from batten.umf_postgres.local.tables import (
 )
 from hosted_fixtures import lakebase_fake
 from lakebase_fake import APP, LakebaseFake
+from marked import mark, reach
 from table_deployment import (
     ANA,
     BEN,
@@ -237,6 +238,9 @@ def command(
         "provisioning_dsn",
         lambda _data: place.fake.provisioning_dsn(place.database),
     )
+    dsn = place.fake.provisioning_dsn(place.database)
+    reach(monkeypatch, dsn)
+    mark(dsn, place.deployment)
     code = _data_commands.tables_command(
         ["bundle", "deployment", "--login", APP, *argv],
         lambda *_: place.deployment,

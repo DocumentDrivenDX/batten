@@ -29,6 +29,7 @@ from batten.umf_postgres.local.tables import (
 )
 from hosted_fixtures import lakebase_fake
 from lakebase_fake import APP, LakebaseFake
+from marked import documents, mark, reach
 from pgsupport import q
 from umf_access.lifecycle import prepared
 from umf_access.lifecycle.catalog import CatalogError
@@ -294,7 +295,9 @@ def test_a_prepared_upgrade_with_another_list_is_refused(
         argv += [option, str(path), pin, sha256(content).hexdigest()]
     dsn = desk.fake.provisioning_dsn(desk.database)
     monkeypatch.setattr(_data_commands, "provisioning_dsn", lambda _: dsn)
-    admitted: Any = SimpleNamespace(data=SimpleNamespace(tables=True))
+    admitted: Any = documents(data=SimpleNamespace(tables=True))
+    reach(monkeypatch, dsn)
+    mark(dsn, admitted)
     reason = {
         "the next bundle": "migration-artifact-refused",
         "every bundle": "differs from the installed head",

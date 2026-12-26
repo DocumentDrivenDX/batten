@@ -49,6 +49,8 @@ from batten.umf_postgres.hosted_tables import HostedTables
 from batten.umf_postgres.local.tables import install_tables
 from hosted_fixtures import lakebase_fake
 from lakebase_fake import APP, LakebaseFake
+from marked import documents as installed_documents
+from marked import mark, reach
 from psycopg.conninfo import make_conninfo
 from row_rule_library import (
     MEMBERSHIPS,
@@ -292,7 +294,9 @@ async def test_a_hosted_login_needs_the_operator_to_grant_the_batch_role(
                 await opened(wrong)
 
         monkeypatch.setattr(_data_commands, "provisioning_dsn", lambda data: admin_dsn)
-        admitted: Any = SimpleNamespace(data=SimpleNamespace(tables=True))
+        admitted: Any = installed_documents(data=SimpleNamespace(tables=True))
+        reach(monkeypatch, admin_dsn)
+        mark(admin_dsn, admitted)
 
         def grant(login: str) -> int:
             argv = ["bundle", "deployment", "--login", login, "--grant-batch"]

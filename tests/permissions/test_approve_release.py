@@ -7,7 +7,6 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
-from typing import cast
 
 import pytest
 from batten.hosting.databricks import _permissions_cli as cli
@@ -237,7 +236,14 @@ async def test_an_approved_request_replaced_by_a_refused_one_is_not_approved(
     await found.submit("desk", "r2", SHA, [WIDER], requested_by="databricks-host")
     if way == "operator reject":
         (wider,) = [i for i in await found.listing("desk") if i.status == "pending"]
-        reject = ["reject", wider.request.id, "--as", "user:second@example.com"]
+        reject = [
+            "reject",
+            "app.bab",
+            "deployment",
+            wider.request.id,
+            "--as",
+            "user:second@example.com",
+        ]
         await cli.apply(found, cli.parser().parse_args(reject))
     code, lines = await release(found, keys)
     assert code == 1
@@ -361,6 +367,8 @@ async def test_the_ledger_records_equal_approving_one_by_one(tmp_path: Path) -> 
     for item in await one_by_one.listing("desk"):
         args = cli.parser().parse_args([
             "approve",
+            "app.bab",
+            "deployment",
             item.request.id,
             *ME,
             "--note",
@@ -372,33 +380,48 @@ async def test_the_ledger_records_equal_approving_one_by_one(tmp_path: Path) -> 
     ]
 
 
+def _none(*_: object) -> Deployment:
+    raise AssertionError
+
+
 def test_the_command_takes_the_release_from_the_admitted_deployment(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     seen: list[object] = []
 
-    async def run(args: object, dsn: str, keys: object, release: object) -> int:
+    async def run(
+        args: object, dsn: str, keys: object, release: object, password: object
+    ) -> int:
         seen.append(release)
         return 0
 
     monkeypatch.setattr(cli, "run", run)
-    monkeypatch.setenv("BATTEN_DATABASE_URL", "postgresql://h/d?sslmode=verify-full")
     monkeypatch.setenv("BATTEN_LEDGER_KEY", "a" * 64)
     monkeypatch.setattr(cli, "ledger_key", lambda raw: b"k" * 32)
     artifact = SimpleNamespace(id="desk", digest="r2")
+    checked: list[object] = []
 
-    def admit(bundle: Path, deployment: Path) -> Deployment:
+    def session(
+        bundle: Path, deployment: Path, admit: object, connect: object, **kept: object
+    ) -> object:
         assert (bundle, deployment) == (Path("app.bab"), Path("deployment"))
-        return cast(Deployment, SimpleNamespace(artifact=artifact))
+        checked.append(kept)
+        return SimpleNamespace(
+            admitted=SimpleNamespace(artifact=artifact),
+            connection=SimpleNamespace(conninfo="host=h", async_password=None),
+        )
 
+    monkeypatch.setattr(cli, "operator_session", session)
     argv = ["approve-release", "app.bab", "deployment", *ME, "--expect", "e.json"]
-    assert cli.permissions_command(argv, admit) == 0
+    assert cli.permissions_command(argv, _none) == 0
     assert seen == [("desk", "r2")]
+    assert checked == [{"schema": "batten_store", "ledger": "default"}]
 
-    def refused(bundle: Path, deployment: Path) -> Deployment:
-        raise ValueError("deployment documents differ")
+    def refused(*_: object, **__: object) -> object:
+        raise ValueError("installation_mismatch: database")
 
-    assert cli.permissions_command(argv, refused) == 2
+    monkeypatch.setattr(cli, "operator_session", refused)
+    assert cli.permissions_command(argv, _none) == 2
     assert seen == [("desk", "r2")]
 
 
