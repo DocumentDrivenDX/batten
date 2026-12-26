@@ -6,7 +6,7 @@ from zipfile import ZipFile
 
 import pytest
 from batten.hosting.databricks import _deployment
-from prepare_databricks_app import prepare
+from batten.hosting.databricks._preparation import prepare
 
 POLICY = {"kind": "policy", "profile": "p", "resources": []}
 

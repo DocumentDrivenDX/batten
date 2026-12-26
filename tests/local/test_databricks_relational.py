@@ -7,6 +7,7 @@ from typing import cast
 import pytest
 from batten.hosting.databricks import _data_commands, _deployment
 from batten.hosting.databricks._deployment import load
+from batten.hosting.databricks._preparation import prepare
 from batten.hosting.databricks._relational import (
     HOSTED,
     PREPARED,
@@ -18,7 +19,6 @@ from batten.hosting.databricks._relational import (
     provisioning_connection,
 )
 from batten.lakebase import LakebaseCredentials, LakebasePin
-from prepare_databricks_app import prepare
 from psycopg.conninfo import conninfo_to_dict
 from table_deployment import table_deployment
 from test_databricks_jobs_deployment import build, identities
@@ -39,7 +39,7 @@ ENV = {
 def cohort(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_deployment, "installed", _deployment.locked)
     monkeypatch.setattr(
-        "prepare_databricks_app.compile_install_statements",
+        "batten.hosting.databricks._preparation.compile_install_statements",
         lambda _command: ["SELECT 1"],
     )
 

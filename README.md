@@ -79,6 +79,7 @@ trusted publishers without duplicating files (`.github/workflows/release.yml`).
 | `novirhyza-batten-local` | `batten.hosting.local`, `batten.hosting.databricks`, `batten.umf_postgres` | Local and Databricks hosts and the prepared PostgreSQL 18 provider (pgserver locally). Compiling needs the `authoring` extra; graph data on Truss needs the `truss` extra |
 | `novirhyza-batten-d1` | `batten.d1` | Prepared UMF execution on Cloudflare D1 (tested against local sqlite3 only; see [SERVICES.md](docs/SERVICES.md)) |
 | `novirhyza-batten-lintel` | `batten.lintel` | Optional Lintel GraphQL adapter (`[d1]` extra for D1); `novirhyza-batten-local[lintel]` selects it for PostgreSQL |
+| `novirhiza-batten-testing` | `batten.testing` | Test support for applications on the Databricks host: batten's own preparation, provisioning and approval, host entries over prepared documents, and a fake workspace served over HTTPS. Built with every release and attached to the GitHub release; not on the package index yet. Not for an App or job install |
 | `novirhyza-batten-approval-desk` | `approval_desk` | The example app (`batten-approval` command) |
 
 ## Development

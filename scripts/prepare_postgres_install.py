@@ -2,37 +2,13 @@
 
 import argparse
 import hashlib
-import json
 from pathlib import Path
-from typing import Any, cast
 
+from batten.hosting.databricks._preparation import compile_install_statements
 from batten.hosting.local._bundle import read_application
 from batten.hosting.local.artifacts import prepare_release
 from batten.umf_postgres.local.install_plan import write_install_plan
-from batten.umf_postgres.local.prepared import PreparedCommand, load_prepared
-
-
-def compile_install_statements(command: PreparedCommand) -> list[str]:
-    from umf_codegen import compile_table_deployment
-
-    physical = command.value.get("physical")
-    if not isinstance(physical, dict):
-        raise ValueError("prepared command has no physical PostgreSQL model")
-    compiled = compile_table_deployment(
-        json.dumps(physical),
-        configuration={
-            "module": physical["modules"][0]["id"],
-            "schema": "app_data",
-            "ownerRole": "batten_guard_owner",
-            "personRole": "batten_guard_runner",
-            "batchRole": "batten_guard_batch",
-            "groupRoles": {},
-        },
-    )
-    if compiled["status"] != "compiled":
-        raise ValueError("UMF physical deployment compilation refused")
-    bundle = cast(dict[str, Any], compiled["bundle"])
-    return [step["sql"] for step in bundle["steps"]]
+from batten.umf_postgres.local.prepared import load_prepared
 
 
 def main() -> None:

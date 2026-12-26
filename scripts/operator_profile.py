@@ -39,8 +39,8 @@ _deployment.check_installed(wheels, None, sys.argv[2])
 
 
 def wheels_and_deployment(root: Path) -> tuple[Path, Path, str, list[Path]]:
+    from batten.hosting.databricks._preparation import prepare
     from batten.hosting.databricks._relational import HOSTED, DataBinding
-    from prepare_databricks_app import prepare
     from table_deployment import AUTHORIZATION, RESOURCE, bundle, roster, unseeded
 
     wheels = root / "source" / "wheels"
@@ -70,7 +70,7 @@ def wheels_and_deployment(root: Path) -> tuple[Path, Path, str, list[Path]]:
 
 
 def operator_environment(root: Path, wheels: Path) -> Path:
-    from app_install import write_operator_install
+    from batten.hosting.databricks._preparation import write_operator_install
 
     runtime = root / "runtime"
     runtime.mkdir()

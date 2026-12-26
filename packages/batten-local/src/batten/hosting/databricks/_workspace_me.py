@@ -23,9 +23,6 @@ class _NoRedirect(HTTPRedirectHandler):
         return None
 
 
-_OPENER = build_opener(_NoRedirect)
-
-
 class WorkspaceMe:
     path = "/api/2.0/preview/scim/v2/Me"
 
@@ -48,7 +45,9 @@ class WorkspaceMe:
         stop = time.monotonic() + self._deadline
         body = b""
         try:
-            with _OPENER.open(request, timeout=self._timeout) as response:
+            with build_opener(_NoRedirect).open(
+                request, timeout=self._timeout
+            ) as response:
                 while len(body) <= self._limit and time.monotonic() < stop:
                     chunk = response.read1(4096)
                     if not chunk:

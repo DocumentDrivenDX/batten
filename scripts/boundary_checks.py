@@ -37,8 +37,10 @@ def edge(source: str, target: str, symbol: str) -> None:
         if current != "tools" and destination != current:
             if destination not in ROOTS[current]:
                 raise ValueError(f"{source}: forbidden import {target}")
-            if any(p.startswith("_") for p in target.split(".")) or symbol.startswith(
-                "_"
+            inside = current == "testing" and destination == "hosting.databricks"
+            if not inside and (
+                any(p.startswith("_") for p in target.split("."))
+                or symbol.startswith("_")
             ):
                 raise ValueError(f"{source}: private export {target}.{symbol}")
     elif current != "tools":
@@ -66,6 +68,11 @@ def edge(source: str, target: str, symbol: str) -> None:
                     "PackagePath",
                 ),
                 ("batten.hosting.databricks._lock", "importlib.util", "find_spec"),
+                (
+                    "batten.hosting.databricks._preparation",
+                    "importlib.metadata",
+                    "version",
+                ),
                 # The operator's `databricks` CLI for bundle deploys: an argument list, no
                 # shell, no application input in it (reviewed with the platform CLI).
                 ("batten.hosting.databricks._bundle", "subprocess", "run"),
@@ -186,6 +193,8 @@ WHOLE_ENVIRONMENT = {
     # own closed `NAMES` list from the task's parameters, once, before anything reads them.
     ("batten.hosting.databricks._job_settings", "os.environ"),
     ("skills.helix.scripts.check-comments", "os.environ"),
+    ("batten.testing._workspace", "os.environ"),
+    ("tests.local.test_batten_testing", "os.environ"),
     # ADR-023
     ("scripts.host_locks", "os.environ"),
     # ADR-024
@@ -194,6 +203,7 @@ WHOLE_ENVIRONMENT = {
     # ADR-023
     ("batten.hosting.databricks._lock", "sys.path"),
     ("tests.local.test_host_locks", "sys.path"),
+    ("tests.local.test_batten_testing", "sys.path"),
     # ADR-025
     ("scripts.operator_profile", "sys.path"),
     ("scripts.operator_profile", "os.environ"),

@@ -6,8 +6,8 @@ from pathlib import Path
 import pytest
 from batten.hosting.databricks import _deployment
 from batten.hosting.databricks._deployment import EMBEDDED, load
+from batten.hosting.databricks._preparation import prepare
 from batten.hosting.databricks._relational import HOSTED, DataBinding
-from prepare_databricks_app import prepare
 from table_deployment import AUTHORIZATION, RESOURCE, bundle, roster
 from test_databricks_jobs_deployment import JOBS, build, identities
 

@@ -8,11 +8,9 @@ from __future__ import annotations
 
 import email.parser
 import hashlib
-import importlib.metadata
 import io
 import json
 import re
-import urllib.error
 import urllib.request
 import zipfile
 from collections.abc import Callable, Iterable
@@ -95,27 +93,6 @@ def from_pypi(name: str, version: str, hashes: list[str]) -> list[str]:
     if unknown := sorted(set(hashes) - published):
         raise SystemExit(f"{name} {version}: locked hashes not on PyPI: {unknown}")
     return [read_record(urls[digest]) for digest in hashes if digest in urls]
-
-
-def published_wheels(names: Iterable[str]) -> list[str]:
-    """Batten's own wheels on PyPI at the version of the running `batten-local`."""
-    version = importlib.metadata.version("novirhyza-batten-local")
-    lines = []
-    for name in sorted(names):
-        try:
-            with urllib.request.urlopen(f"{INDEX}/{name}/{version}/json") as response:
-                files = json.load(response)["urls"]
-        except urllib.error.HTTPError as error:
-            raise SystemExit(
-                f"{name} {version} is not on PyPI; pass the wheels instead"
-            ) from error
-        [digest] = [
-            item["digests"]["sha256"]
-            for item in files
-            if item["filename"].endswith("-py3-none-any.whl")
-        ]
-        lines.append(f"{name}=={version} --hash=sha256:{digest}")
-    return lines
 
 
 def released_entry(
