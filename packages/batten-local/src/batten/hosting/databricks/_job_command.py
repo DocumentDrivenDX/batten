@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import argparse
 import asyncio
 import sys
 from collections.abc import Callable
@@ -8,7 +7,7 @@ from contextlib import AbstractContextManager
 from pathlib import Path
 
 from batten.contracts import Actor, Execution
-from batten.hosting.local.artifacts import LocalObservations
+from batten.hosting.local.artifacts import ArgumentParser, LocalObservations
 from batten.permissions import PermissionsError
 from batten.postgres.permissions import LedgerKeys
 from batten.umf_postgres.hosted import HostedConnection, connected
@@ -115,7 +114,7 @@ async def execute_job(
 def job_command(
     argv: list[str], bindings: Callable[[], DatabricksBindings] | None = None
 ) -> int:
-    parser = argparse.ArgumentParser(prog="batten-databricks job")
+    parser = ArgumentParser(prog="batten-databricks job")
     parser.add_argument("bundle", type=Path)
     parser.add_argument("deployment", type=Path)
     parser.add_argument("--function", required=True)

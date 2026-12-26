@@ -57,8 +57,6 @@ def main() -> int:
 
     client = WorkspaceClient()
     bearer = client.config.authenticate()["Authorization"].removeprefix("Bearer ")
-    bundle = Path("/etc/ssl/certs/ca-certificates.crt")
-    config |= {"sslrootcert": str(bundle)} if bundle.exists() else {}
     config |= {"workspace_url": client.config.host, "token": bearer}
     (work / "config.json").write_text(json.dumps(config))
     command = [

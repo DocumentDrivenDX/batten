@@ -48,8 +48,34 @@ and `egress/public/<connection>` (external), `secrets/send/<purpose>@<host>`, `e
 ## Rules
 
 - **No self-approval.** The requester and the listed authors cannot decide.
+  On the Databricks host the authors come from `BATTEN_MANIFEST_AUTHORS` (comma-separated
+  identities), also for an application that passes its own `DatabricksBindings`, on the App and on
+  a job. Set `DatabricksBindings.authors` instead if you prefer; when both are set they must be
+  equal, or the host refuses to start; they are compared as sets after stripping surrounding
+  space from each entry, so order, duplicates and letter case do not count; the host records each
+  author stripped, as written. **An author entry must be a well-formed principal**: `user:` in
+  lower case, then a name with no white space or control character, at most 128 characters in all.
+  On a Databricks host the name is the person's sign-in address as the workspace gives it. A bare
+  address, `User:`, a service principal or any other non-empty entry that is not of that form makes
+  the host refuse to start and name the entry, because such an author would match nobody and switch
+  the stop off. Empty entries (a trailing comma, a blank) are dropped, as they always were. An empty
+  list is allowed. The list is fixed when a
+  revision's requests are first submitted, so a deployment that submitted with an empty list must
+  publish a new release revision to record authors; setting the variable later changes nothing for
+  the revision already submitted, and the host logs a warning at start when the configured authors
+  are not the ones recorded for its revision.
+- **Permission principals are compared without letter case.** This holds for the permission
+  ledger, the approvers file or table, and the `permissions` commands: the stop above, the count of
+  different approvers and the match against the approvers table treat `user:Ana@x` and `user:ana@x`
+  as one person. Nothing stored is rewritten and the subject an application receives is unchanged.
+  Two things stay exact: the principals of the environment document (CONTRACT-014), and the
+  comparison of the forwarded email with the workspace login (SD-022). `permissions approve --as`
+  and the other commands take the same form as an author entry. An application can check and
+  compare its own lists with the same rule: `batten.permissions.principal_problem(text)` returns
+  `None` for a well-formed principal and otherwise says what is wrong, and
+  `batten.permissions.fold_principal(text)` returns the form to compare.
 - **Roles.** `operator` decides most; `owner:<key prefix>` decides data it owns; `credential`
-  needs two distinct approvers (`operator` and `secret-owner`).
+  needs two different approvers, each holding `operator` or `secret-owner` (two operators suffice).
 - **Exact and narrowing.** A decision covers the request's exact parameters and artifact digest.
   `conditions` can only reduce a request, and only where the host enforces them at use time:
   `columns` on a governed table and `methods` on an egress host; a condition on any other field
@@ -58,7 +84,8 @@ and `egress/public/<connection>` (external), `secrets/send/<purpose>@<host>`, `e
   is `approval_conflict`.
 - **Envelopes.** `add_envelope(id, pattern, "approve" | "deny", operator)`. `approve` never covers
   credentials; `deny` cannot be overridden.
-- **New revisions.** Identical grants carry forward only with `carry=True`; a widened ask is a new
+- **New revisions.** Identical grants carry forward only with `carry=True`, and not when a grant
+  narrows a field no check enforces; a widened ask is a new
   request and `pending` shows the previous grant. Expiry defaults to 90 days for external,
   credential and standing permissions.
 - **Revocation.** `revoke(grant_id, reason, approver)` ends a grant; every use-time check reads the
@@ -90,8 +117,9 @@ The local host turns it on from a profile layer (`load_profile`), using an absol
 {"permissions": {"mode": "default-allow", "ledger": "/home/me/.batten/ledger.sqlite3"}}
 ```
 
-`bind_permissions(profile, artifact, settings)` then runs `default_allow` for the artifact and
-returns the `PermissionBindingConfig` to pass as `LocalApplication.permissions`, logging one
+`bind_permissions(profile, artifact, settings, browser_hosts)` then runs `default_allow` for the
+artifact (`browser_hosts` maps each bound browser source to its hosts, and may be left out when no
+source is bound) and returns the `PermissionBindingConfig` to pass as `LocalApplication.permissions`, logging one
 warning that requests were approved without review. A profile without a `permissions` section
 binds no ledger, as before. `default-allow` is the only mode a profile accepts; a reviewed ledger
 is bound in code. The Databricks host does not read profiles.
@@ -109,6 +137,12 @@ the local supervisor asks the same question before each schedule firing, so a re
 the schedule. A graph's reads check `graph/resource/<graph>` and `graph:apply` checks
 `graph/write/<graph>`; ontology reads and invocations check their module or action; `services:use`
 checks the declared consumer. Each is a separate request, so revoking one leaves the others.
+
+At start, every host in a browser source's binding, with any path prefix, must be in the `hosts` of
+the approved `browser/source/<id>` grant; otherwise the host refuses with `permission_denied`. A
+grant may list more hosts than the binding. Submit the drafts with
+`permission_drafts(settings, browser_hosts)`. A host list that is changed and then changed back
+within one revision may need a new revision, because a terminal request is not reopened.
 
 ## Approving on a deployed host
 
@@ -135,6 +169,72 @@ needs two different people, and a decision names the version it saw. `orphans` l
 that hold pending requests or live grants but are not in the list you give; `prune` withdraws their
 pending requests and revokes their grants, by explicit command only, because one ledger can serve
 several applications and hosts.
+
+### Approving the requests of one release
+
+`approve-release` approves the pending requests of one release whose keys you expect, each through
+the same decision `approve` makes, so every ledger rule and every ledger event is the same as
+approving them one by one:
+
+```sh
+python -P -m batten.hosting.databricks permissions approve-release BUNDLE DEPLOYMENT \
+  --as user:ana@example.com --expect permissions.json [--resource R] [--note TEXT] [--dry-run]
+```
+
+- **The release** is the application id and revision of the deployment documents, admitted as the
+  other operator commands admit them (`BATTEN_ENVIRONMENT_SHA256`, `BATTEN_POSTGRES_RESOURCE`, the
+  `databricks-operator` profile). The caller cannot name another application or revision.
+- **`--expect`** is the list of keys you agreed to, in the format `check --manifest` reads
+  (`{"requests": [{"key": ...}]}`, with `<resource>` filled from `--resource`). Keys are exact. Only a
+  pending request of this release whose key is listed is approved.
+- **One JSON line per pending request of this release**, printed as it is decided: `approved`;
+  `left`, with the reason `not_expected`, `needs_second_approver` or `not_attempted` (after a
+  failure); or `failed`, with the refusal's code.
+- **`needs_second_approver`** means a credential whose ledger already holds an approval by this
+  `--as`, or one that needs another one: a second, different `--as` value must run it.
+- **Expected keys not pending.** An expected key whose request is denied, revoked, expired or
+  withdrawn has a line with that status and the reason `ended`. An expected key the release did not
+  request has a `not_requested` line, and the run exits 1: a release that asks for less than the list
+  you reviewed leaves the run incomplete. The pending, expected requests are still approved before the exit.
+- **The summary line** comes last. It counts the expected requests that were already approved, the expected keys
+  that were not requested (`not_requested`), and the pending requests of other applications and revisions (`other_pending`). Those requests are not
+  listed and never touched.
+- **It stops at the first failed approval.** What was approved before it stays approved and has
+  already been printed; the rest are `not_attempted`. An error inside the run, such as a ledger
+  that stops answering, is a `failed` line followed by the summary.
+- **Exit status** is 0 only when the release has requests and none of them is left pending, failed
+  or ended and every expected key was requested. Exit 1 when nothing is found, when a request is left,
+  failed or ended, or when an expected key was not requested. A refused
+  command exits 2: bad arguments, or documents that do not admit.
+- **`--dry-run`** decides nothing. Where the real run would refuse `--as` as the requester or an
+  author, it prints `failed` with `approval_self`. Where a credential would still need another
+  approver after this one, counted from the policy and the ledger's decisions, it prints `left` with
+  `needs_second_approver`. Everything else is `would_approve`. It does not check three things: deny envelopes;
+  decisions made by others between the dry run and the real run; and the ledger's refusal of an
+  approval when an earlier approval carries a condition the request's key does not enforce. So a dry
+  run that exits 0 does not promise that the real run will.
+- **The database.** Admission checks the deployment's `BATTEN_POSTGRES_RESOURCE`, but the command
+  writes to the ledger at `BATTEN_DATABASE_URL`, and nothing ties the two together. Point
+  `BATTEN_DATABASE_URL` at the deployment's own database. On another ledger the command finds
+  nothing of the release, or approves requests that the App does not read.
+  A connection string to another installation whose `BATTEN_LEDGER_KEY` differs is refused when the
+  ledger is read, because every row's integrity value is checked. Two installations that share a
+  ledger key are not protected this way.
+
+Option names are written in full: `--a` for `--as` is refused, on this command and on every other `batten`, `batten-databricks` and `batten-approval` command and in `scripts/prepare_databricks_app.py`.
+
+`--as` is taken as given, as for `approve`: nothing ties it to whoever runs the command, and the
+ledger refuses it only when it is the requester or one of the release's `authors`.
+
+`list --unenforced` prints only approved grants that narrow a field no check enforces, such as
+`timeout_ms` on an egress host recorded by an earlier version; each row names the fields in
+`unenforced`, as `GET /api/grants` does. Calls are not held to the narrowed value. Nothing changes these grants automatically: revoke one that should not stand, and
+submit a new revision to have it reviewed again.
+
+```sh
+batten-databricks permissions list --unenforced --application <id>
+batten-databricks permissions revoke <grant id> --as user:ana@example.com --reason "narrowing not enforced"
+```
 
 A release that stages messages in an action's transaction asks for two routine permissions per
 declared messaging resource: `messaging/resource/<resource>` and `messaging/stage/<resource>`

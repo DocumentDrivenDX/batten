@@ -27,12 +27,14 @@ from batten.umf_postgres.hosted import HostedConnection
 from batten.umf_postgres.local.tables import install_tables
 from hosted_fixtures import lakebase_fake
 from lakebase_fake import APP, ENDPOINT, LakebaseFake, free_port
+from lifespan_driver import lifespan_of
 from pgsupport import q
 from refusals import said_nothing_native
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Mount, Route
+from starlette.types import ASGIApp
 from table_deployment import (
     ANA,
     AUTHORIZATION,
@@ -106,7 +108,7 @@ class Place:
             max_concurrent=LIMIT,
         )
 
-    def app(self) -> Starlette:
+    def app(self) -> ASGIApp:
         settings: dict[str, Any] = {
             "audit": self.path / "audit",
             "verifier": self.verifier,
@@ -129,7 +131,7 @@ class Place:
             return db.execute(q(statement)).fetchall()
 
 
-def embedding(host: EmbeddedHost) -> Starlette:
+def embedding(host: EmbeddedHost) -> ASGIApp:
     async def mine(request: Request) -> Response:
         found = await host.invoke(request, "list_requests", {})
         rows = cast("list[dict[str, str]]", found.result["rows"])
@@ -145,14 +147,13 @@ def embedding(host: EmbeddedHost) -> Starlette:
         routes=[Route("/mine", mine), Mount("/api", app=host.api)],
     )
     app.add_middleware(host.gate)
-    return app
+    return host.front(app)
 
 
 @asynccontextmanager
-async def running(app: Starlette) -> AsyncGenerator[httpx.AsyncClient]:
-    app.middleware_stack = app.build_middleware_stack()
+async def running(app: ASGIApp) -> AsyncGenerator[httpx.AsyncClient]:
     async with (
-        app.router.lifespan_context(app),
+        lifespan_of(app),
         httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url=ORIGIN
         ) as client,
@@ -279,7 +280,7 @@ async def test_table_calls_stay_inside_the_connection_budget(place: Place) -> No
     assert 1 <= most <= LIMIT + 1
 
 
-async def refusal(app: Starlette) -> str:
+async def refusal(app: ASGIApp) -> str:
     with pytest.raises(ValueError) as refused:
         async with running(app):
             pytest.fail("the host started")

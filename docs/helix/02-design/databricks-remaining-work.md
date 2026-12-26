@@ -318,7 +318,7 @@ named.
 | A prepared release that starts to declare entitlements has a new digest and cannot be provisioned into the database of the old one | #143 |
 | A stop that takes longer than the platform's 15 seconds is killed; a turn that ignores cancellation can use 10 of them | #122 |
 | A job asking about a person knows the pinned roster only: not workspace groups, and not a person the workspace deactivated. Where a group admits people it gets `not_known` for everybody else | #144, R11 |
-| Lakebase is reached only from inside the workspace, so the operator's database steps run as a job there. On ARM machines they need `SSL_CERT_FILE` set to the system bundle | #165 |
+| Lakebase is reached only from inside the workspace, so the operator's database steps run as a job there. Their certificate check needs no setting: it uses the `certifi` bundle batten ships | #165, #318 |
 | The lintel extra cannot be installed from an index, because UMF's generated executor is not published | UMF |
 
 ### Decisions

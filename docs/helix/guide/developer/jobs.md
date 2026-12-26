@@ -17,8 +17,10 @@ The core is portable. Where runs are stored and who fires schedules depends on t
 
 ## Declare
 
-Declarations go in the capability settings. A `function` names an operation the host
-admits.
+Declarations go in the capability settings. A `function` is the id of an operation the
+application declares, as written there, underscores included. Both hosts refuse at load a
+function the application does not declare. An `id` is `[a-z][a-z0-9-]{0,62}`, because on
+Databricks it forms the job's name.
 
 ```python
 settings = {
@@ -156,7 +158,24 @@ def main() -> None:  # [project.scripts] my-job = "my_app.job:main"
 
 - Print the definitions with `batten-databricks job-definitions ... --entry-point my-app:my-job`
   (the wheel's name, then the script's). List your wheel in the task template's libraries or
-  environment.
+  environment. On serverless compute set `"max_retries": 0` and `"disable_auto_optimization": true`
+  on the task in the template, for example `{"environment_key": "default", "max_retries": 0,
+  "disable_auto_optimization": true}`. The platform's page *Configure and edit tasks* ("Set a retry
+  policy") says: "For most configurations, the default setting does not retry any tasks on task
+  failure. Serverless jobs auto-optimize retries by default." Its serverless page says
+  auto-optimization "automatically optimizes the compute used to run your jobs and retries failed
+  tasks" and can be turned off per task. The SDK describes `disable_auto_optimization` as "An
+  option to disable auto optimization in serverless". The locked install cannot run on a Linux
+  aarch64 machine, because the lock has no Linux aarch64 target, and the platform promises no
+  machine type. On the dev workspace on 2026-12-25 a saved job created with `max_retries: 0` alone
+  read back from `jobs get` with no retry setting, through `databricks jobs create` and through a
+  raw REST call, and its first attempt was on aarch64 in 3 of 3 runs; one-time runs submitted with
+  `max_retries: 0` alone ran first on x86-64 in 5 of 5 that day, and why the two differ is not
+  established. With both fields set (`max_retries: 0` and `disable_auto_optimization: true`) every
+  run had one attempt, on x86-64; with `max_retries: 2` and the option true the first attempt ran on
+  aarch64 in 2 of 2 runs and was repeated twice.
+  `job-definitions` does not print the job's `environments`; add the environment with the
+  `dependencies` of your install to the printed JSON before you create the job.
 - `bindings` takes nothing and is called after the `--setting` values are in the environment and the
   workspace has said that the process is the bound service principal. The same function can serve
   your App.
@@ -178,8 +197,10 @@ operations and marks the ones a job may run. See
 `job-definitions` writes the approved values into the task's parameters as
 `--setting NAME=VALUE`: the environment SHA-256, the PostgreSQL resource, the audit directory
 (`/tmp/batten-audit`) and, for a deployment pinned to a Lakebase endpoint, its connection with
-the service principal as the login. Add or replace one with `--setting` on `job-definitions`, for
-example `--setting BATTEN_LAKEBASE_CA_FILE=/etc/ssl/certs/ca-certificates.crt` on serverless.
+the service principal as the login. Add or replace one with `--setting` on `job-definitions`.
+Lakebase's certificate verifies against the `certifi` bundle batten ships, so serverless needs no
+setting for it; `--setting BATTEN_LAKEBASE_CA_FILE=PATH` is for an operator's own certificate
+authority.
 Anyone who can see a job can read its parameters, so a name that holds a secret is refused. A
 deployment that uses `BATTEN_DATABASE_URL` or the permission ledger's key therefore needs compute
 that sets those variables, not serverless, or an entry point of its own that reads them.
@@ -290,12 +311,22 @@ Only a Python hook can ask. TypeScript hooks are withdrawn (SD-037).
 
 ## Limits
 
-- **The Databricks entry point ran with a stand-in worker.** On 2026-12-15 a declared job and a
-  declared schedule ran on serverless compute as their service principal, and Databricks fired the
-  schedule itself. The service-principal identity carries an empty email; whether the generated
-  hosted worker accepts that is unverified.
+- **The Databricks entry point ran with a stand-in worker, before the start check of the whole
+  environment.** On 2026-12-15, before the start check compared every installed distribution with
+  the lock (2026-12-23), a declared job and a declared schedule ran on serverless compute as their
+  service principal, and Databricks fired the schedule itself. The service-principal identity
+  carries an empty email; whether the generated hosted worker accepts that is unverified. With the
+  start check as it is now, no job has passed it on serverless compute.
+- **The start check refuses serverless.** On 2026-12-25 a declared job of an embedded release
+  started from the application's own entry point on serverless environment version 2 (x86-64) and
+  stopped at the host's start check with `dependency_unapproved`. The platform pre-installs more
+  than 100 packages that the `databricks-apps` lock does not list (128 in one run), has its own pip,
+  installs some packages twice, puts its own paths on `sys.path` and does not start the process with
+  `python -P`. These runs were not as the application's service principal: the operator needs
+  `servicePrincipal.user` on it to create the job with `run_as`, and did not have it.
 - **Hooks on Databricks need operator bindings and the permission ledger** (see SD-002). A job with
-  hooks starts from the application's own entry point, which has not run on a workspace.
+  hooks starts from the application's own entry point, which has not run past the start check on a
+  workspace.
 - **Owner confirmation of a schedule** (`confirmation_required`) is not built.
 - **Databricks schedules do not recheck access at firing**; they run as the job's own
   `run_as` principal. Pause the schedule to stop it.

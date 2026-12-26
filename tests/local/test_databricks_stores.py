@@ -161,8 +161,12 @@ def test_the_ledger_comes_from_the_family_or_the_operator_never_both_or_neither(
 def test_a_release_with_no_hooks_starts_without_operator_code(tmp_path: Path) -> None:
     deployment = deploy(tmp_path, {"secrets": {"purposes": []}, "stores": STORES})
     assert deployment.composed and not deployment.hooks
-    made = effective_bindings(deployment, None, ("dana",))
-    assert made is not None and made.authors == ("dana",) and made.ledger is None
+    made = effective_bindings(deployment, None, ("user:dana@x.invalid",))
+    assert (
+        made is not None
+        and made.authors == ("user:dana@x.invalid",)
+        and made.ledger is None
+    )
     kept, _ = bindings(Api())
     assert effective_bindings(deployment, kept) is kept
     hooked_dir = tmp_path / "hooked"

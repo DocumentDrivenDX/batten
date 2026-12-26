@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import argparse
 import json
 import sys
 import threading
@@ -14,6 +13,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from batten.databricks.volumes import FilesBounds
+from batten.hosting.local.artifacts import ArgumentParser
 
 from ._files import HttpFilesApi
 
@@ -403,7 +403,7 @@ DEFAULT = [
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
         "--plan", action="store_true", help="print what a run creates and stop"
     )

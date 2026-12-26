@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Callable, Container, Mapping
+import logging
+from collections.abc import Callable, Container, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 
 from batten.asgi import Transfers
@@ -39,7 +40,14 @@ from batten.messaging import Limits as MessagingLimits
 from batten.messaging import PayloadCodec
 from batten.messaging import parse_requirements as parse_messaging
 from batten.network.egress.address import PUBLIC_ONLY
-from batten.permissions import LOCAL_POLICY, Ledger, Policy, Store
+from batten.permissions import (
+    LOCAL_POLICY,
+    Ledger,
+    Policy,
+    Store,
+    fold_principal,
+    principal_problem,
+)
 from batten.postgres import StoreFamily
 from batten.postgres.messaging import PostgresMessageStore
 from batten.postgres.model import PostgresSpend
@@ -65,6 +73,7 @@ from ._stage import batch_tables
 from ._stores_binding import check_stores, check_transfers
 
 REQUESTED_BY = "databricks-host"
+_LOG = logging.getLogger("batten.hosting.databricks")
 
 
 class NoCredentials:
@@ -108,11 +117,38 @@ class DatabricksBindings:
     execution: Callable[[TablePort, Mapping[str, str]], Execution] | None = None
 
 
+def normalised(authors: Iterable[str]) -> tuple[str, ...]:
+    return tuple(dict.fromkeys(a for a in (item.strip() for item in authors) if a))
+
+
+def checked_authors(authors: Iterable[str], source: str) -> tuple[str, ...]:
+    found: list[str] = []
+    for item in authors:
+        entry = item.strip()
+        if not entry:
+            continue
+        problem = principal_problem(entry)
+        if problem is not None:
+            raise ValueError(
+                f"{source}: the author entry {entry!r} {problem};"
+                " write each author as user:<address>"
+            )
+        found.append(entry)
+    return tuple(dict.fromkeys(found))
+
+
+def identities(authors: Iterable[str]) -> frozenset[str]:
+    return frozenset(normalised(authors))
+
+
 def effective_bindings(
     deployment: Deployment,
     bindings: DatabricksBindings | None,
     authors: tuple[str, ...] = (),
 ) -> DatabricksBindings | None:
+    given_authors = checked_authors(authors, "BATTEN_MANIFEST_AUTHORS")
+    if bindings is not None:
+        checked_authors(bindings.authors, "the authors in the bindings")
     plan = deployment.stores
     if (
         bindings is None
@@ -121,8 +157,24 @@ def effective_bindings(
         and plan is not None
         and "permissions" in plan.components
     ):
-        return DatabricksBindings(authors=authors)
-    return bindings
+        return DatabricksBindings(authors=given_authors)
+    if bindings is None:
+        return bindings
+    own, given = normalised(bindings.authors), given_authors
+    if not given:
+        return bindings
+    if own:
+        if {fold_principal(a) for a in own} == {fold_principal(a) for a in given}:
+            return bindings
+        raise ValueError(
+            f"BATTEN_MANIFEST_AUTHORS ({', '.join(given)}) differs from the"
+            f" authors in the bindings ({', '.join(own)});"
+            " set the authors in one place"
+        )
+    built = replace(bindings, authors=given)
+    object.__setattr__(built, "host_ledger", bindings.host_ledger)
+    object.__setattr__(built, "host_realtime", bindings.host_realtime)
+    return built
 
 
 def with_ledger(
@@ -165,7 +217,7 @@ def with_realtime(
     return built
 
 
-async def notifications(
+def notifications(
     deployment: Deployment, bindings: DatabricksBindings, family: StoreFamily | None
 ) -> NotifyBindingConfig | None:
     plan = deployment.stores
@@ -177,7 +229,7 @@ async def notifications(
         )
     if bindings.secrets is None or bindings.egress is None:
         raise ValueError("notification channels need the secrets and egress bindings")
-    return await notify_binding(
+    return notify_binding(
         plan.notify,
         ledger=PostgresSendLedger(family.source, family.scope),
         secrets=bindings.secrets.source,
@@ -257,8 +309,22 @@ async def compose_capabilities(
         hashlib.sha256(revision.encode()).hexdigest(),
         permission_drafts(settings, bound_hosts(bindings.browser)),
         requested_by=REQUESTED_BY,
-        authors=bindings.authors,
+        authors=normalised(bindings.authors),
     )
+    configured = {fold_principal(a) for a in normalised(bindings.authors)}
+    for listed in await ledger.listing(application):
+        recorded = {fold_principal(a) for a in listed.request.authors} - {
+            fold_principal(REQUESTED_BY)
+        }
+        if listed.request.revision == revision and recorded != configured:
+            _LOG.warning(
+                "the %d configured authors do not apply to this revision, whose"
+                " requests were recorded with %d; a new release revision is"
+                " needed for them to take effect",
+                len(configured),
+                len(recorded),
+            )
+            break
     grants = await ledger.grants(application, revision)
     return compose(
         gate,
@@ -270,7 +336,7 @@ async def compose_capabilities(
             ontology=bindings.ontology,
             model=model_binding(deployment, bindings, family),
             realtime=bindings.realtime,
-            notify=await notifications(deployment, bindings, family),
+            notify=notifications(deployment, bindings, family),
             governed=None
             if bindings.governed is None
             else GovernedBindingConfig(bindings.governed, credentials),
