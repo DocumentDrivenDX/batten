@@ -1,25 +1,43 @@
 from __future__ import annotations
 
+import argparse
+import os
 import secrets
+import shlex
+import shutil
+import signal
 import socket
 import ssl
 import subprocess
 import threading
-from collections.abc import Generator
+import time
+from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import psycopg
 import trustme
 from batten.lakebase import LakebaseCredentials
 from pgserver.postgres_server import POSTGRES_BIN_PATH
+from pgsupport import q
 from psycopg import sql
 
 APP = "batten_app_login"
 PROVISIONER = "batten_provisioner"
 PROVISIONER_PASSWORD = "provisioner-password-for-the-fake"
 ENDPOINT = "projects/fake/branches/main/endpoints/primary"
+SUPERUSER = "databricks_superuser"
+PLATFORM_OWNER = "databricks_platform_owner"
+PROJECT_OWNER = "batten_project_owner"
+EXTENSION_SOURCE = Path(__file__).parent / "databricks_auth"
+PLATFORM_ADMIN, PLATFORM_GATEWAY, PLATFORM_READER = (
+    "platform_admin",
+    "platform_gateway",
+    "platform_reader_16408",
+)
+DURABILITY = ("fsync=off", "full_page_writes=off", "synchronous_commit=on")
 
 
 def free_port() -> int:
@@ -122,16 +140,94 @@ class LakebaseFake:
             self.conninfo(database, PROVISIONER) + f" password={PROVISIONER_PASSWORD}"
         )
 
-    def mint(self, _endpoint: str, role: str = APP) -> str:
+    def mint(
+        self,
+        principal: str,
+        role: str | None = None,
+        lifetime: float | None = None,
+    ) -> str:
+        if role is None:
+            role = APP if principal.startswith("projects/") else principal
         self.mints += 1
         password = secrets.token_urlsafe(24)
+        until = (
+            "infinity"
+            if lifetime is None
+            else (datetime.now(UTC) + timedelta(seconds=lifetime)).isoformat()
+        )
         with psycopg.connect(self.admin, autocommit=True) as db:
             db.execute(
-                sql.SQL("ALTER ROLE {} PASSWORD {}").format(
-                    sql.Identifier(role), sql.Literal(password)
+                sql.SQL("ALTER ROLE {} PASSWORD {} VALID UNTIL {}").format(
+                    sql.Identifier(role), sql.Literal(password), sql.Literal(until)
                 )
             )
         return password
+
+    def attach_resource(
+        self, client_id: str, database: str = "postgres"
+    ) -> dict[str, str]:
+        with psycopg.connect(self.admin + " dbname=" + database, autocommit=True) as db:
+            exists = db.execute(
+                "SELECT 1 FROM pg_roles WHERE rolname = %s", (client_id,)
+            ).fetchone()
+            if exists is None:
+                db.execute(
+                    "SELECT databricks_create_role(%s, 'SERVICE_PRINCIPAL')",
+                    (client_id,),
+                )
+            db.execute(
+                sql.SQL("ALTER ROLE {} REPLICATION").format(sql.Identifier(client_id))
+            )
+        return {
+            "PGHOST": self.host,
+            "PGPORT": str(self.proxy.port),
+            "PGDATABASE": database,
+            "PGUSER": client_id,
+            "PGSSLMODE": "verify-full",
+            "PGSSLROOTCERT": str(self.ca),
+        }
+
+    def platform_connection(
+        self, database: str
+    ) -> psycopg.Connection[tuple[object, ...]]:
+        return psycopg.connect(
+            self.admin.replace("user=postgres", f"user={PLATFORM_OWNER}")
+            + f" dbname={database}",
+            autocommit=True,
+        )
+
+    def imitate_the_platform(
+        self, database: str, schema: str, functions: Sequence[str]
+    ) -> None:
+        grants = (
+            f"GRANT ALL ON ALL SEQUENCES IN SCHEMA %1$I TO {PLATFORM_ADMIN}",
+            f"GRANT SELECT ON ALL TABLES IN SCHEMA %1$I TO {PLATFORM_GATEWAY},"
+            f" {PLATFORM_READER}; GRANT ALL ON ALL TABLES IN SCHEMA %1$I TO"
+            f" {PLATFORM_ADMIN} WITH GRANT OPTION",
+            f"GRANT USAGE ON SCHEMA %1$I TO {PLATFORM_GATEWAY}, {PLATFORM_READER}",
+        )
+        with self.platform_connection(database) as db:
+            for role in (PLATFORM_ADMIN, PLATFORM_GATEWAY, PLATFORM_READER):
+                db.execute(
+                    f"DO $$ BEGIN CREATE ROLE {role} NOLOGIN;"
+                    " EXCEPTION WHEN duplicate_object THEN NULL; END $$"
+                )
+            for name, statements in zip(functions, grants, strict=True):
+                db.execute(
+                    q(
+                        f"CREATE OR REPLACE FUNCTION {name} RETURNS event_trigger"
+                        " LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN"
+                        f" IF tg_tag LIKE 'CREATE%' AND to_regnamespace('{schema}')"
+                        f" IS NOT NULL THEN EXECUTE format('{statements}', '{schema}');"
+                        " END IF; END $$"
+                    )
+                )
+            db.execute("CREATE EXTENSION IF NOT EXISTS vector")
+            db.execute(
+                sql.SQL("GRANT ALL ON SCHEMA public TO {}").format(
+                    sql.Identifier(PROVISIONER)
+                )
+            )
 
     def credentials(self) -> LakebaseCredentials:
         return LakebaseCredentials(ENDPOINT, generate=self.mint)
@@ -145,7 +241,7 @@ class LakebaseFake:
         finally:
             with psycopg.connect(self.admin, autocommit=True) as db:
                 db.execute(
-                    sql.SQL("ALTER ROLE {} PASSWORD {}").format(
+                    sql.SQL("ALTER ROLE {} PASSWORD {} VALID UNTIL 'infinity'").format(
                         sql.Identifier(PROVISIONER), sql.Literal(PROVISIONER_PASSWORD)
                     )
                 )
@@ -241,10 +337,20 @@ def start(root: Path) -> LakebaseFake:
     (data / "pg_hba.conf").write_text(
         "local all all trust\nhost all all 127.0.0.1/32 scram-sha-256\n"
     )
-    options = (
-        f"-p {port} -c listen_addresses=127.0.0.1 -c unix_socket_directories={sockets} "
-        "-c password_encryption=scram-sha-256 -c fsync=off -c full_page_writes=off"
-    )
+    extensions = root / "extensions"
+    shutil.copytree(EXTENSION_SOURCE, extensions / "extension")
+    settings = [
+        f"unix_socket_directories={sockets}",
+        f"extension_control_path={extensions}:$system",
+        "listen_addresses=127.0.0.1",
+        "password_encryption=scram-sha-256",
+        *DURABILITY,
+    ]
+    options = shlex.join([
+        "-p",
+        str(port),
+        *(part for item in settings for part in ("-c", item)),
+    ])
     subprocess.run(
         [
             str(bin_path / "pg_ctl"),
@@ -270,12 +376,100 @@ def start(root: Path) -> LakebaseFake:
             )
         )
         db.execute(
-            sql.SQL("CREATE ROLE {} LOGIN CREATEROLE PASSWORD {}").format(
+            sql.SQL("CREATE ROLE {} LOGIN CREATEROLE CREATEDB PASSWORD {}").format(
                 sql.Identifier(PROVISIONER), sql.Literal(PROVISIONER_PASSWORD)
             )
         )
+        db.execute(
+            sql.SQL("CREATE ROLE {} NOLOGIN CREATEROLE CREATEDB").format(
+                sql.Identifier(SUPERUSER)
+            )
+        )
+        db.execute(
+            sql.SQL("CREATE ROLE {} LOGIN SUPERUSER").format(
+                sql.Identifier(PLATFORM_OWNER)
+            )
+        )
+        db.execute(
+            sql.SQL(
+                "CREATE ROLE {} LOGIN PASSWORD {} IN ROLE {}, pg_read_all_data"
+            ).format(
+                sql.Identifier(PROJECT_OWNER),
+                sql.Literal(secrets.token_urlsafe(8)),
+                sql.Identifier(SUPERUSER),
+            )
+        )
+        db.execute("CREATE EXTENSION databricks_auth")
         fake.baseline = {r for (r,) in db.execute("SELECT rolname FROM pg_roles")}
     return fake
+
+
+def environment(fake: LakebaseFake, database: str) -> dict[str, str]:
+    return {
+        "PGHOST": fake.host,
+        "PGPORT": str(fake.proxy.port),
+        "PGDATABASE": database,
+        "ENDPOINT_NAME": ENDPOINT,
+        "BATTEN_LAKEBASE_CA_FILE": str(fake.ca),
+        "BATTEN_PROVISION_DATABASE_URL": fake.provisioning_dsn(database),
+    }
+
+
+def up(state: Path) -> int:
+    state.mkdir(parents=True, exist_ok=True)
+    root = state / "c"
+    root.mkdir()
+    stopping = threading.Event()
+    for name in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(name, lambda *_: stopping.set())
+    fake = start(root)
+    try:
+        with psycopg.connect(fake.admin, autocommit=True) as db:
+            db.execute(
+                sql.SQL("CREATE DATABASE app OWNER {}").format(
+                    sql.Identifier(PROVISIONER)
+                )
+            )
+        (state / "pid").write_text(str(os.getpid()))
+        lines = "".join(
+            f"{key}={shlex.quote(value)}\n"
+            for key, value in environment(fake, "app").items()
+        )
+        pending = state / "env.pending"
+        pending.write_text(lines)
+        pending.rename(state / "env")
+        stopping.wait()
+    finally:
+        fake.close()
+        (state / "env").unlink(missing_ok=True)
+        (state / "pid").unlink(missing_ok=True)
+        shutil.rmtree(root, ignore_errors=True)
+    return 0
+
+
+def down(state: Path) -> int:
+    pid_file = state / "pid"
+    if not pid_file.exists():
+        return 0
+    pid = int(pid_file.read_text())
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pid_file.unlink(missing_ok=True)
+        (state / "env").unlink(missing_ok=True)
+        return 0
+    deadline = time.monotonic() + 30
+    while pid_file.exists() and time.monotonic() < deadline:
+        time.sleep(0.1)
+    return 0 if not pid_file.exists() else 1
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="lakebase_fake")
+    parser.add_argument("command", choices=("up", "down"))
+    parser.add_argument("--state", type=Path, required=True)
+    arguments = parser.parse_args(argv)
+    return (up if arguments.command == "up" else down)(arguments.state)
 
 
 @contextmanager
@@ -288,3 +482,7 @@ def cluster() -> Generator[LakebaseFake, None, None]:
             yield fake
         finally:
             fake.close()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

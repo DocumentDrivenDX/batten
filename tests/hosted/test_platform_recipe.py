@@ -14,36 +14,22 @@ from batten.hosting.databricks import _data_commands
 from batten.hosting.databricks._relational import HOSTED, DataBinding
 from batten.hosting.databricks._stores_binding import StoresPlan
 from hosted_fixtures import lakebase_fake
-from lakebase_fake import APP
+from lakebase_fake import (
+    APP,
+    PLATFORM_ADMIN,
+    PLATFORM_GATEWAY,
+    PLATFORM_READER,
+)
 from test_tolerated_change import model
 from test_tolerated_functions import NAMES, Desk, desk, migration_runtime
 
 pytestmark = pytest.mark.integration
-ADMIN, GATEWAY, READER = "platform_admin", "platform_gateway", "platform_reader_16408"
-GRANTS = {
-    NAMES[0]: f"GRANT ALL ON ALL SEQUENCES IN SCHEMA %1$I TO {ADMIN}",
-    NAMES[1]: f"GRANT SELECT ON ALL TABLES IN SCHEMA %1$I TO {GATEWAY}, {READER};"
-    f" GRANT ALL ON ALL TABLES IN SCHEMA %1$I TO {ADMIN} WITH GRANT OPTION",
-    NAMES[2]: f"GRANT USAGE ON SCHEMA %1$I TO {GATEWAY}, {READER}",
-}
+ADMIN, GATEWAY, READER = PLATFORM_ADMIN, PLATFORM_GATEWAY, PLATFORM_READER
 
 
 def imitate_the_platform(desk: Desk) -> None:
-    for role in (ADMIN, GATEWAY, READER):
-        desk.platform(
-            f"DO $$ BEGIN CREATE ROLE {role} NOLOGIN;"
-            " EXCEPTION WHEN duplicate_object THEN NULL; END $$"
-        )
     schema = desk.configuration(None)["schema"]
-    for name, statements in GRANTS.items():
-        desk.platform(
-            f"CREATE OR REPLACE FUNCTION {name} RETURNS event_trigger LANGUAGE plpgsql"
-            " SECURITY DEFINER AS $$ BEGIN"
-            f" IF tg_tag LIKE 'CREATE%' AND to_regnamespace('{schema}') IS NOT NULL THEN"
-            f" EXECUTE format('{statements}', '{schema}'); END IF; END $$"
-        )
-    desk.platform("CREATE EXTENSION vector")
-    desk.platform("GRANT ALL ON SCHEMA public TO batten_provisioner")
+    desk.fake.imitate_the_platform(desk.database, schema, NAMES)
 
 
 async def used(desk: Desk, model: Path) -> list[str]:
