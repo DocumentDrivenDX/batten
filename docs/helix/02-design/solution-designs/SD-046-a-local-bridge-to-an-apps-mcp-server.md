@@ -18,229 +18,397 @@ ddx:
       kind: informed_by
     - id: SD-022
       kind: informed_by
+    - id: SD-038
+      kind: informed_by
 ---
 
 # SD-046: A local bridge from a person's own tools to a deployed App's MCP server
 
-**Status**: Proposed. Nothing is built. The owner decided on 2026-12-25 that Batten builds the bridge for
-every Batten application, not one application for itself. This record says what it is, how it is
-checked without a workspace, and in what order it is built. Batten is read at `f7f2ad86`, with pull
-request [#302](https://github.com/DocumentDrivenDX/batten/pull/302) at `2952eee1` and draft
-[#309](https://github.com/DocumentDrivenDX/batten/pull/309) (ADR-027) at `0c07b674`.
+**Status**: Proposed. Nothing is built, and none of the owner questions in section 8 is decided. On
+2026-12-25 the owner decided that Batten builds the bridge for every Batten application, rather than one
+application building its own. This record says what the bridge is, what it trusts, how it is checked
+without a workspace, and the order it is built in. It reads Batten at `337602eb`, with pull request
+[#302](https://github.com/DocumentDrivenDX/batten/pull/302) at `2952eee1`, draft
+[#309](https://github.com/DocumentDrivenDX/batten/pull/309) (ADR-027) at `0c07b674`, and the local
+stand-ins plan for the Databricks workspace (`batten.testing`).
 
 ## 1. The question
 
-A person works with a coding assistant or another MCP client on their own laptop. The application they
-author is deployed as a Databricks App that serves its declared operations as MCP tools
-([CONTRACT-039](../contracts/CONTRACT-039-mcp-server.md)). The client must reach that server as the
-person, never as a shared identity, and no application may carry sign-in or token code of its own.
+A person works with a coding assistant, or another MCP client, on their own laptop. The application they
+work in is deployed as a Databricks App that serves its declared operations as MCP tools
+([CONTRACT-039](../contracts/CONTRACT-039-mcp-server.md)). The client must reach that server as that
+person, never under a shared identity, and no application may carry sign-in or token code of its own.
 
-CONTRACT-039 already names the answer and leaves it out of scope: "Sign-in belongs to the host; a
-client that cannot sign in uses a local bridge that holds the person's token." This record designs that
-bridge. The first application that needs it is an authoring application, in its slice on Databricks.
-Nothing waits for it today.
+CONTRACT-039 names the answer and leaves it out of its scope: "Sign-in belongs to the host; a client that
+cannot sign in uses a local bridge that holds the person's token." This record designs that bridge.
+
+The first application to need it is an authoring application, in its Databricks slice. Its first tools
+are five read tools, and its requests and results reach 12 MiB, because some tools carry files. Until the
+route exists, its authors work over stdio on the local host. It does not need the Databricks `/mcp` route
+any sooner than the order of section 7 gives.
 
 ## 2. What exists
 
 | Piece | State | What the bridge needs from it |
 | --- | --- | --- |
-| `batten.mcp` (wheel `novirhyza-batten-mcp`, CONTRACT-039 slice 1) | On main. Catalog, call path, `serve_stdio`, `McpHttp` (stateless streamable HTTP, JSON only, revision 2026-07-28), on the official SDK `mcp` 2.4.0 | The protocol on both sides of the relay, from the same SDK |
-| #302: `batten run BUNDLE --mcp-catalog FILE` | Open, ready for review, merge conflict with main. Its checks passed on its last run. Adds the `mcp` extra of `novirhyza-batten-local` (`novirhyza-batten-mcp==0.1.0a5`), in no host lock | The `mcp` extra, which the bridge ships in (4). The local host needs no bridge: its stdio server is already the client's command |
-| #309: ADR-027, the `databricks-apps-mcp` profile | Draft, merge conflict with main, to merge after #302 | An App that serves MCP is prepared under that profile. The bridge adds nothing to it |
-| The `/mcp` route of the Databricks host | Not built and not yet designed in a record. CONTRACT-039 "Not built" and ADR-027 decision 6 name it as the next slice | The App end of the relay (6, prerequisite P3) |
-| The Databricks gate (`hosting/databricks/_gate.py`, `identity.py`, SD-022) | On main. The Apps proxy signs the person in and forwards `X-Forwarded-Email`, `X-Forwarded-User`, `X-Forwarded-Host` and, with user authorization, `X-Forwarded-Access-Token`. The gate checks the host name, the `Origin` on every method but `GET` and `HEAD`, and resolves the person from the headers; in `token` mode `WorkspaceMe` reads SCIM `Me` with the person's own token | Unchanged. It is the only verifier the bridge relies on |
-| `databricks auth token --profile P --output json` | Used by `platform` (`rest_over_cli` in `_platform_cli.py`). The approver-identity plan lifts it into one helper, `hosting/databricks/_signin.py`, for the deciding operator commands | The person's token. The bridge uses the same helper |
-| The container host (SD-038, draft #304) with registered issuers (SD-039, accepted, draft #305; slice 2 draft #312) | Designed, not built. Sign-in is the authorization-code flow with PKCE and a host session cookie, `HttpOnly`, `SameSite=Lax` | A way for a non-browser to present a session. It has none; see 3.3 |
+| `batten.mcp`, wheel `novirhyza-batten-mcp` (CONTRACT-039 slice 1) | On main: the catalog, the call path, `serve_stdio`, and `McpHttp` (stateless streamable HTTP, JSON only, revision 2026-07-28), on the official SDK `mcp` 2.4.0 | Both ends of the relay, from the same SDK |
+| #302, `batten run BUNDLE --mcp-catalog FILE` | Open and ready for review. It conflicts with main. Its checks passed on its last run. It adds the `mcp` extra of `novirhyza-batten-local`, which no host lock holds | The extra the command ships behind (3.5). The local host needs no bridge: its stdio server is already the command the client runs |
+| #309, ADR-027 and the `databricks-apps-mcp` profile | Draft, after #302 | An App that serves MCP is prepared under that profile. The bridge adds nothing to it |
+| The `/mcp` route of the Databricks host | Not built, and no record designs it yet (CONTRACT-039, "Not built"; ADR-027 decision 6) | The App end of the relay. Section 6 lists what its record must decide |
+| The Databricks gate (`hosting/databricks/_gate.py`, `identity.py`, SD-022) | On main. The Apps proxy signs the person in and forwards `X-Forwarded-Email`, `-User`, `-Host`, and, with user authorization, `-Access-Token`. The gate checks the host name, and the `Origin` on every method but `GET` and `HEAD`. It resolves the person from the headers and in `token` mode reads SCIM `Me` (`WorkspaceMe`) with the person's own token. It drops `X-Forwarded-Access-Token` before the application sees the request (`kept` in `_gate.py`), and refuses with `403 {"status": "denied", "code": "denied"}` | Nothing changes. It is the only verifier the bridge relies on |
+| `databricks auth token --profile P --output json` | `platform` calls it (`rest_over_cli` in `_platform_cli.py`). The approver-identity plan lifts it into one helper, `hosting/databricks/_signin.py` | The person's token, through that one helper |
+| `batten.testing.FakeWorkspace` and `batten.testing.apps` (local stand-ins plan) | Planned. One HTTPS stand-in for the workspace, one Apps proxy, and a `databricks` shim that answers `auth token` only | The bridge's local tests (section 4) |
+| The container host (SD-038, merged) with registered issuers (SD-039, accepted, draft #305) | SD-038 designs the host, and SD-039 a sign-in through a host session cookie (`HttpOnly`, `SameSite=Lax`). Neither is built | Nothing yet (3.4) |
 
 ## 3. The design
 
 ### 3.1 What the bridge is
 
-**A stdio-to-HTTP relay that adds the person's own workspace sign-in to each request.** It is one
+**A relay from stdio to HTTP that adds the person's own workspace sign-in to each request.** It is one
 subcommand:
 
 ```text
 batten-databricks mcp-bridge --profile <cli-profile> --app <app-name>
 ```
 
-The person's MCP client starts it as a local stdio server, exactly as it starts `batten run ...
---mcp-catalog` against the local host. The client sees one shape on every host: a command on stdio.
+The person's MCP client starts it as a local stdio server, the same way it starts `batten run ...
+--mcp-catalog` against the local host. So the client sees one shape on every host: a command on stdio.
+A non-interactive program, such as a script that submits work, may start it as its stdio child in the
+same way. The bridge never prompts and never opens a browser. If the sign-in is missing, it answers with
+an error and exits.
 
-- **Client side: stdio.** The SDK's stdio server transport on the process's stdin and stdout. Nothing
-  else writes to stdout; diagnostics go to stderr.
+- **Client side: stdio.** The SDK's stdio server transport, on the process's stdin and stdout. Nothing
+  else writes to stdout. Messages for the person go to stderr.
 - **App side: streamable HTTP, stateless, JSON only.** The SDK's streamable HTTP client transport, one
-  `POST` per message to `https://<app-url>/mcp`, revision 2026-07-28 only, as `McpHttp` serves it. No
-  `GET`, no stream, no session id.
-- **It relays messages; it is not a server.** It does not hold the catalog, list tools, check
-  permissions, choose idempotency keys or rewrite results. The client's `clientInfo`, `_meta` and
-  `batten/idempotency-key` go through unchanged, so the App's audit names the person's own client and
-  CONTRACT-039's key rules hold as they do for a direct HTTP client.
-- **Where it runs.** On the person's own laptop, started by the person, for the client they chose. One
-  person per process, like `serve_stdio`.
+  `POST` per message to `https://<app-origin>/mcp`, revision 2026-07-28, as `McpHttp` serves it. There is
+  no `GET`, no stream and no session id.
+- **It moves raw messages between the two transports.** It builds no `ClientSession` and no `Server`,
+  which would initialize again and rewrite what they carry. So the client's `clientInfo`, its `_meta` and
+  its `batten/idempotency-key` reach the App unchanged. The App's audit names the person's own client,
+  and CONTRACT-039's key rules hold as they do for a client that speaks HTTP directly. The bridge does not
+  hold the catalog, list tools, check permissions, choose keys or rewrite results.
+- **It sets no limit below the server's.** It applies no body size limit and no read timeout of its own;
+  the route's body limit, result limit and call timeout govern (section 6). Only connecting has a timeout,
+  30 seconds.
+- **Where it runs.** On the person's own laptop, started by the person or by a program the person runs,
+  for the client they chose. One person per process, like `serve_stdio`.
 
-What it adds to each `POST`, and nothing else:
+**Its own HTTP client.** `relay_stdio` gives the SDK transport an HTTP client it builds itself:
 
-| Header | Value |
-| --- | --- |
-| `Authorization` | `Bearer <token>` from `databricks auth token --profile <cli-profile> --output json` |
-| `Origin` | the App's own origin, `https://<app-url>` |
+- Redirects are off. The SDK 2.4.0 transport ignores the client's redirect setting and follows only a
+  307 or 308 that stays on the endpoint's origin. The retry rule below handles every redirect before the
+  transport sees it, so neither follows one.
+- An authentication flow adds these headers to each request as it is sent, not once at start:
 
-**The App's URL comes from the workspace, not from the command line.** At start the bridge asks
-`databricks apps get <app-name> --profile <cli-profile> --output json` for the App's `url`, through the
-same helper. The person's token is therefore only ever sent to an App of the workspace that issued it.
-A URL that is not `https` is refused.
+  | Header | Value |
+  | --- | --- |
+  | `Authorization` | `Bearer <token>` |
+  | `Origin` | the App's origin, as resolved at start |
+  | `User-Agent` | `batten-mcp-bridge/<version>`, so the gate's ingress refusals and the App's logs can tell the bridge from a browser |
 
-**Why `Origin`.** The gate refuses every `POST` whose `Origin` is not exactly the App's origin, and MCP
-clients send none (CONTRACT-039, trust). The check stops a page in a browser from driving the App with
-the person's cookies; a program outside a browser can already set any header, so the bridge sending the
-App's origin opens nothing the check guards. The alternative, letting the gate pass a `POST` without
-`Origin` on `/mcp`, would add a second rule to the gate; this record does not.
+- Proxy variables and `.netrc` are not used. Certificates are checked with Python's default context,
+  which reads `SSL_CERT_FILE` as `WorkspaceMe` does. A laptop that can reach the workspace only through an
+  HTTP proxy is not supported by the first slice.
+
+**One retry rule.** If the proxy answers `401`, or any `3xx`, the flow fetches the token again, once, and
+sends the same request once more. This is safe because the proxy answered, so the App never saw the
+request. If the second answer is again `401` or `3xx`, the bridge answers the client's request with
+`sign-in needed: databricks auth login --profile <cli-profile> (App <app-name>)`, and follows nothing.
+Before each request, the flow also fetches a new token if the one it holds expires within 60 seconds,
+going by the `expiry` the CLI reported.
+
+**Every other answer that is not a success** becomes a JSON-RPC error with the request's id. A JSON-RPC
+error body from the server passes through as it is. Anything else (the gate's `403` with its
+`{status, code}`, a proxy error page, a `413` or a `5xx`) is turned into a JSON-RPC error that carries the
+HTTP status and, when the body has one, the gate's `code`. A wrapper around the client's transport does
+this, so the SDK passes the error on under the request's id instead of its generic "Server returned an
+error response".
+
+**The App's origin comes from the workspace, once.** At start the bridge asks the workspace for the App:
+`databricks apps get <app-name> --profile <cli-profile> --output json`, through the same helper. It
+reduces the `url` it gets back to an origin: `https`, a host, and an optional port under the same grammar
+as the workspace host (the stand-ins plan's slice T1: a port from 1 to 65535). Userinfo, a path, a query or
+a fragment are refused. It resolves the origin once and never again while it runs. A `404` from the App
+later, or an origin that no longer answers, is an error telling the person to restart the bridge.
+
+**The CLI child sees only the profile.** Both CLI calls (`auth token` and `apps get`) run through
+`_signin.py`, which removes every `DATABRICKS_*` variable from the child's environment. A stray
+`DATABRICKS_HOST`, `DATABRICKS_TOKEN` or `DATABRICKS_CONFIG_FILE` in the person's shell, or in the MCP
+client's `env` block, therefore cannot make the two calls resolve different workspaces. The profile is the
+only source. The helper takes the profile as a parameter: the bridge passes `--profile`, and the approver
+plan's commands pass whatever they read. That is one helper with one way in, and the operator commands get
+the same guarantee from it. The bridge does not read `DATABRICKS_TOKEN` or the SDK's ambient credentials
+itself: a job's or a notebook's credential is its run-as identity, not the person (the approver plan's
+rule).
 
 **What it stores on the laptop: nothing.** The sign-in stays where the workspace CLI keeps it, in the
-CLI's own token cache, refreshed by the CLI. The bridge keeps the access token in memory and asks the
-CLI again when the token is within 60 seconds of the `expiry` the CLI reports, or after the App answers
-`401`. No file, no keychain entry, no environment variable is written. `DATABRICKS_TOKEN` and the SDK's
-ambient credentials are not read: a job's or a notebook's credential is its run-as identity, not the
-person (the approver-identity plan's rule).
+CLI's own token cache, refreshed by the CLI. The bridge keeps the access token in memory only. It writes
+no file, no keychain entry and no environment variable. The token never appears on stderr, in a JSON-RPC
+error, in an argument list or in a child's environment.
 
-**What it refuses, with a message on stderr and a JSON-RPC error to the client:**
+**Why `Origin`.** The gate refuses a `POST` unless its `Origin` is exactly the App's own origin, and MCP
+clients send none (CONTRACT-039, trust). The check proves that a request comes from the App's own page,
+which stops another page in a browser from driving the App with the person's cookies. A program outside a
+browser that names its own target's origin claims nothing false, and opens nothing the check guards. The
+bridge never sends `OPTIONS`, and any list of allowed origins contains the App's own, so SD-041 does not
+change this.
 
-- the CLI is missing, or the profile is signed out or its refresh fails: `sign-in needed: databricks
-  auth login --profile <cli-profile>`;
-- the App is unknown to the workspace, or has no URL;
-- an answer that is a redirect (the Apps proxy's sign-in page): redirects are never followed, so the
-  token never leaves the App's origin;
-- an answer that is not `application/json`.
+### 3.2 The identity, and what the bridge trusts
 
-### 3.2 The identity: the App's own gate, and nothing else
+On the Databricks App, the person is whoever the Apps proxy signed in from the bearer token. The gate
+resolves them as it resolves a browser request: the forwarded headers, the host name check, the `Origin`
+check, and in `token` mode `WorkspaceMe` with the forwarded token. Then come admission (roster, groups,
+invitations; SD-022 and SD-034), roles, and the host's permission check on each call.
 
-On the Databricks App the person is whoever the Apps proxy signed in from the bearer token, and the
-gate resolves them as it resolves a browser request: forwarded headers, the host name check, the
-`Origin` check, and in `token` mode `WorkspaceMe` with the person's forwarded token, then admission
-(roster, groups, invitations, SD-022 and SD-034), roles and the host's permission check on each call.
+- **No second verifier.** The bridge verifies nothing, and the App adds nothing for it.
+- **No second token path inside Batten.** The application sees the person only through the forwarded
+  headers, as today. The gate already drops `X-Forwarded-Access-Token` (`_gate.py`), and the route drops
+  `Authorization` beside it (section 6).
+- **No way in that the gate does not check.** The bridge listens on no port and sends no forwarded header.
+  The proxy overwrites forwarded headers in any case.
+- **The audit is unchanged.** Each frame says `via: mcp`, the client's own name, and the person.
 
-- **No second verifier.** The bridge verifies nothing and the App adds nothing for it. `WorkspaceMe` is
-  the one check, on the App, as for every other request.
-- **No second token path.** The token goes to the Apps proxy, which is the only thing that reads the
-  `Authorization` header. The application sees the person through the forwarded headers, as today.
-  The gate already removes `X-Forwarded-Access-Token` before the application sees the request (SD-038
-  3.2); the `/mcp` route removes `Authorization` the same way, in case the proxy passes it on.
-- **No way in the gate does not check.** The bridge listens on no port and sends no forwarded header.
-  A caller who could forge forwarded headers could do so without it; the proxy overwrites them.
-- **The audit is unchanged.** Frames say `via: mcp`, the client's own name, and the person.
+**What the person trusts, stated plainly.** The bridge sends the person's full workspace token to the Apps
+proxy of the App they name. That token is the CLI's sign-in, with the person's whole workspace identity.
+It is not the narrower `X-Forwarded-Access-Token` the proxy makes for one App. `--app` accepts any App in
+the workspace, including Apps that are not Batten's and Apps that other people own. If the proxy passes
+`Authorization` on to the App's code, that App holds the person's workspace identity for the token's
+lifetime. The `/mcp` route's stripping protects only Batten Apps. Whether the proxy passes the header on
+is not known until a workspace run shows it (section 4), and the design does not depend on that answer.
+So the guide says: name only an App you would trust with your workspace identity. The `sign-in needed`
+message and the start line on stderr name the App. Whether to accept this is owner question A.
 
-### 3.3 The container host: a later slice
+### 3.3 Alternatives rejected
+
+| Alternative | Why not |
+| --- | --- |
+| The client speaks streamable HTTP to the App itself, with a fixed bearer header | The token expires in about an hour, the client would have to send the App's `Origin`, and each client would hold the token in its own settings file |
+| A general-purpose stdio-to-HTTP proxy from a third party, with a command that supplies the header | It may follow redirects and log headers, and it is a dependency outside every lock and every review |
+| A listener on loopback HTTP | Pages in the person's browser and other users of the same machine can reach a port. Stdio has no listener |
+| MCP's own authorization (OAuth protected-resource metadata) on the App | CONTRACT-039 excludes it: sign-in belongs to the host |
+| Letting the gate pass a `POST` without `Origin` on `/mcp` | A second rule in the gate, for a check the bridge can already satisfy honestly |
+
+### 3.4 The container host: a later record
 
 SD-039 signs people in with a host session cookie, `HttpOnly` and `SameSite=Lax`, after an
-authorization-code exchange that the host makes with its own client secret. A program outside a browser
-has no way to hold that session, and the host trusts no ID token whose audience is not its own client.
-Reaching it needs a new door: for example, the bridge opens the host's own sign-in in the person's
-browser with a loopback return (RFC 8252), the host creates an ordinary session row and hands its
-handle to the loopback address once, and the sign-in source accepts that handle as
-`Authorization: Bearer` where it accepts the cookie, so `identify` and `still_signed_in` read the same
-row. That is one verifier, but it is a change to SD-039's source, its CSRF reasoning and its tests,
-which is more than a paragraph. **It is a later record, after SD-038 and SD-039 are built.** The bridge
-of this record is shaped for it: the relay takes the headers it adds from a sign-in part, and the
-container host would add a second sign-in part beside the Databricks one, not a second relay.
+authorization-code exchange the host makes with its own client secret. A program outside a browser has no
+way to hold that session, and the host trusts no ID token whose audience is not its own client. Reaching
+it needs a new door. For example, the bridge could open the host's own sign-in in the person's browser
+with a loopback return address (RFC 8252). The host would create an ordinary session row and hand its
+handle to that address once, and the sign-in source would accept the handle as `Authorization: Bearer`
+where it accepts the cookie. `identify` and `still_signed_in` would then read the same row. That keeps one
+verifier, but it changes SD-039's source, its CSRF reasoning and its tests, which is more than a paragraph.
+**It belongs in a later record, written after SD-038 and SD-039 are built.** The authoring application's
+first release does not need it. The relay is shaped for it: the headers it adds come from a sign-in part,
+and the container host would add a second sign-in part beside the Databricks one, not a second relay.
+Whether this waits for a later record is owner question D.
 
-### 3.4 Where it ships
+### 3.5 Where it ships, and which profile it runs under
 
-- **The relay** is portable: `relay_stdio(url, headers)` in `batten.mcp`, where `headers()` returns the
-  headers to add to the next request. It imports only the SDK, as `batten.mcp` does today. If the SDK's
-  client transport needs its HTTP client imported to set per-request headers, that module joins
-  `batten.mcp`'s third-party allowance in `scripts/boundary_model.py`; it is already installed with
-  `mcp`. `relay_stdio` joins `scripts/public-api.json`.
-- **The Databricks sign-in part** is `hosting/databricks/_signin.py` in `novirhyza-batten-local`, the
-  helper the approver-identity plan creates for `databricks auth token`; the bridge adds `apps get` to
-  it. One helper for every command that needs the person's own workspace token.
+- **The relay** is portable: `relay_stdio(url, headers, refresh)` in `batten.mcp`. `headers()` returns
+  the headers for the next request, and `refresh()` fetches a token again under the retry rule. It stays
+  public and joins `scripts/public-api.json`, because the boundary check refuses an import of a private
+  module from another package, and its caller is in `novirhyza-batten-local`. Its HTTP client is the
+  SDK's own (`httpx2`, installed with `mcp`), so `httpx2` joins `batten.mcp`'s vendor list in
+  `scripts/boundary_model.py`. The relay does not depend on #302.
+- **The Databricks sign-in part** is `hosting/databricks/_signin.py` in `novirhyza-batten-local`: the
+  approver plan's helper, given the profile as a parameter and the cleaned environment, with `apps get`
+  added. One helper serves every command that needs the person's own workspace token.
 - **The command** is `mcp-bridge` in the `batten-databricks` script of `novirhyza-batten-local`, behind
-  the `mcp` extra that #302 adds. Without the extra it says which extra to install, as `batten run
-  --mcp-catalog` does.
-- **No lock moves.** The bridge runs on a laptop, under no profile. The `mcp` extra is in no host lock;
-  `databricks-apps`, `databricks-apps-mcp`, `databricks-operator` and `local`, their install files and
-  digests are unchanged. No dependency is added: the SDK is already in the extra, and the `databricks`
-  CLI is an executable outside the Python environment, as for `platform`. **Nothing widens a lock, so
-  there is no lock decision for the owner.**
+  the `mcp` extra that #302 adds. It ships in that extra rather than in a wheel of its own: a person who
+  authors locally has already installed the extra for `batten run --mcp-catalog`, and a separate wheel
+  would be a second package for one command. Without the extra, the command says which extra to install,
+  as `batten run --mcp-catalog` does.
 
-### 3.5 What an application declares
+**It is a person's tool, outside both locked profiles.** ADR-025 decision 4 assigns every entry point of
+`batten.hosting.databricks` that it lists to `databricks-apps` or `databricks-operator`, and says that
+each entry point names its own profile. `mcp-bridge` is a third kind of entry point:
 
-Nothing for the bridge. An application that serves MCP on a Databricks App does what #302, #309 and
-the `/mcp` route define: it declares its `batten.mcp` catalog, and its deployment is prepared under
-`databricks-apps-mcp`. A person can then reach it from their own tools once the operator has admitted
-them, through the same roster, groups or invitations as for the browser. The App's user authorization
-scopes are what `token` mode already needs; the bridge asks for none of its own.
+- it names no profile, admits no documents, reaches no database and decides nothing;
+- it acts only through the App's gate, as the person, so nothing it does is an operator's decision;
+- it runs in the person's own environment, which no lock checks, with `novirhyza-batten-local[mcp]` and
+  the `databricks` CLI on `PATH`, like `batten run --mcp-catalog`;
+- decision 5 keeps the `batten-databricks` script "for the local and development environments, where no
+  lock is checked".
+
+Inside an App or operator environment, `python -P -m batten.hosting.databricks mcp-bridge` finds no `mcp`
+extra and refuses with the install hint.
+
+ADR-025's text does not settle this. Its sentence "each entry point names its own" reads as covering every
+entry point of the module, and `mcp-bridge` would be the first that names none. This record does not edit
+ADR-025. Whether the bridge may run outside both profiles is owner question B. If the owner agrees, one
+sentence in decision 4 says so, written as an edit to ADR-025 that the owner approves.
+
+**No lock moves.** The `databricks-apps`, `databricks-apps-mcp`, `databricks-operator` and `local` locks,
+their install files and their digests stay the same. No dependency is added: the SDK and its HTTP client
+are already in the extra, and the `databricks` CLI is an executable outside the Python environment, as it
+is for `platform`.
+
+### 3.6 What an application declares
+
+Nothing for the bridge. An application that serves MCP on a Databricks App does what #302, #309 and the
+`/mcp` route define. It declares its `batten.mcp` catalog, and its deployment is prepared under
+`databricks-apps-mcp`. An application that builds its own app around `EmbeddedHost` mounts the route with
+its own body and result limits (section 6). A person can reach the App from their own tools once the
+operator has admitted them, through the same roster, groups or invitations as in the browser. The bridge
+asks for no user authorization scopes of its own.
+
+A client that speaks HTTP itself, sends a session header, asks for an event stream and sends no `Origin`
+is refused by a stateless, JSON-only route behind the gate. Such a client reaches the App through the
+bridge instead.
 
 ## 4. How it is checked on this machine
 
-The owner's rule: test locally, with stubs and local processes behind identical interfaces, self
-served. Every stand-in below speaks the real interface; none is a branch in product code.
+The owner's rule: test locally with stubs and local processes behind identical interfaces, and serve
+yourself. No slice of this record needs a workspace sign-in to be verified. The bridge uses the one
+stand-in of the local stand-ins plan and adds to it. It does not build a second one.
 
-| Stand-in | Interface it keeps | Where |
+| Stand-in | What the bridge uses or adds | Stand-ins plan slice |
 | --- | --- | --- |
-| A fake `databricks` executable, first on `PATH` | `auth token --profile P --output json` (`access_token`, `expiry`) and `apps get NAME --output json` (`url`), with faults: signed out (exit non-zero), refresh failing, expired token, unknown App | The fake workspace the approver-identity plan builds (its `auth token` and `Me` stand-ins); this adds `apps get` |
-| An Apps proxy stand-in: a loopback ASGI process | Refuses a request without a known bearer with a redirect to a sign-in page; maps a known token to `X-Forwarded-Email`, `-User`, `-Host` and `-Access-Token`; overwrites any forwarded header the caller sent; removes `Authorization`; forwards to the App | New, beside the fake workspace, for every Databricks gate test that wants a real hop |
-| SCIM `Me` | The same fake workspace, over plain HTTP; `WorkspaceMe` already takes `scheme` | Approver-identity plan |
-| The App | The real Databricks host with the `/mcp` route, on PostgreSQL from pgserver | Integration, nightly |
-| The client | The official SDK's `mcp.Client` over stdio to a `batten-databricks mcp-bridge` child process | Integration, nightly |
+| `batten.testing.FakeWorkspace`, the HTTPS server, with its `trustme` CA and `ws.env()` | Users with tokens and expiries on the fake's clock, `Me` over HTTPS for `token` mode, and a `GET /api/2.0/apps/{name}` answer (`apps.py` route module) giving the App's `url` as `https://127.0.0.1:<port>` | S1; the `apps` route, added by this record's slice 1a |
+| The `databricks` shim (`batten/testing/_cli.py`) | `auth token` as planned: a `refresh_token` grant to the fake, printing `access_token` and `expiry`. **A second call, `apps get NAME --profile P --output json`, answered by calling the fake's real apps route over TLS.** The shim also records its own arguments and environment to the fake's state, so tests can inspect them | P2; the second call needs owner question C, because the plan limits the shim to one call on purpose |
+| `batten.testing.apps`, the one Apps proxy | **A bearer path added to the planned proxy:** a token the fake issued becomes `x-forwarded-email`, `-user`, `-host` and `-access-token`; any other or expired token gets a `401`, or a redirect to a sign-in page (the test chooses which); `Authorization` is removed; forwarded headers sent by the caller are overwritten, as planned. The proxy wraps any ASGI app | P4 |
+| The App | In slice 1a, an `McpHttp` with a fabricated catalog, whose `person` reads the forwarded email the proxy set. In slice 1b, the real Databricks host with its `/mcp` route, on PostgreSQL from pgserver | 1b: P4's in-process mode around `batten.testing.embedded_host` |
+| The client | The official SDK's `mcp.Client` over stdio, to a `batten-databricks mcp-bridge` child process with `ws.env()` | none |
+
+`WorkspaceMe` reaches the fake over HTTPS through `DATABRICKS_HOST` and `SSL_CERT_FILE`, as the stand-ins
+plan gives it. Nothing here uses the `scheme=` parameter its slice P7 removes. The bridge's origin check
+accepts the stand-in's `127.0.0.1:<port>` under the T1 grammar.
 
 What the tests show:
 
-1. A person lists and calls tools through the bridge, and each frame names that person, `via: mcp` and
-   the client's own name; a second token is a second person.
-2. A change with a client key is applied once across a retry through the bridge.
-3. Signed out, refresh failing, an unknown App, a redirect and a non-JSON answer each end in the
-   stated error; the redirect is not followed.
-4. An expired token is fetched again, once, and the call succeeds.
-5. A forwarded header sent by the client side never reaches the App as sent.
-6. The bridge writes nothing under a temporary `HOME` and reads no `DATABRICKS_TOKEN`.
-7. On every change, without PostgreSQL: `relay_stdio` against an in-process `McpHttp`, with the fake
-   executable for the sign-in part.
+1. A person lists tools and calls one through the bridge, and each frame names that person, `via: mcp` and
+   the client's own name. A second token is a second person. (1b)
+2. A change with a client key is applied once, even when the client retries through the bridge. (1b)
+3. Each refusal ends in its stated error: signed out, a failed refresh, an unknown App, an origin with a
+   path or userinfo, a later `404` from the App, the gate's `403` (carrying its status and code), a `413`,
+   and an answer that is not JSON. (1a; the gate's `403` in 1b)
+4. An expired token is fetched again, once, and the call succeeds. This holds whether the proxy answers
+   the expired token with `401` or with a redirect. A second failure ends in `sign-in needed`, and no
+   redirect is followed. (1a)
+5. A forwarded header sent from the client side never reaches the App as sent, and `Authorization` never
+   reaches the application. (1b, through the gate)
+6. The bridge writes nothing under a temporary `HOME`. The shim's record shows that no `DATABRICKS_*`
+   variable reached either CLI call. The token never appears on stderr, in any JSON-RPC error, in any
+   argument list or in any child's environment. (1a)
+7. A 12 MiB request and a 12 MiB result pass through the relay unchanged. (1a, against `McpHttp` with
+   limits set above that)
+8. On every change, without PostgreSQL: `relay_stdio` against `McpHttp` in process, behind the proxy,
+   with the shim. (1a)
 
-**What only a real workspace can show**, recorded as not shown until a run on the development
-workspace, which nothing here waits for:
+**What only a real workspace can show.** These points stay recorded as not shown. A later run on the
+development workspace confirms them when a sign-in exists. That run gates nothing, and nothing waits for
+it:
 
-- that the Apps proxy accepts the CLI's U2M token as `Authorization: Bearer` on a `POST` to an App;
+- that the Apps proxy accepts the CLI's token as `Authorization: Bearer` on a `POST` to an App;
 - what `X-Forwarded-Access-Token` holds for such a request, and that `WorkspaceMe` accepts it;
-- whether the proxy passes `Authorization` to the App;
+- whether the proxy passes `Authorization` on to the App (until this is shown, the guide gives the
+  warning of 3.2);
 - that a `POST` carrying the App's own `Origin` passes the proxy;
-- what the proxy answers for a missing or expired token (`401` or a redirect);
-- the `url` field of `apps get`, and the token's lifetime from the CLI.
+- whether the proxy answers a missing or expired token with `401` or a redirect (the bridge handles
+  both);
+- the `Host` value the App receives behind the proxy;
+- the `url` field of `apps get`, and the lifetime of the CLI's token.
 
 ## 5. Risks
 
-- **The token on the laptop.** It is the person's own, held by the CLI as for every CLI command; the
-  bridge adds an in-memory copy for the life of the process. Anyone who can write to the bridge's stdin
-  acts as the person, as with `serve_stdio`; the person starts it for the client they chose.
-- **Prompt injection through results** is CONTRACT-039's risk and unchanged: the bridge relays what the
+- **The token on the laptop.** It is the person's own, kept by the CLI as it is for every CLI command. The
+  bridge holds a copy in memory for as long as it runs. Anyone who can write to the bridge's stdin acts as
+  the person, as with `serve_stdio`, so the person or their own program starts it.
+- **The token at the App.** This is the trust of 3.2, and owner question A.
+- **Prompt injection through results.** This is CONTRACT-039's risk, unchanged: the bridge relays what the
   App answers.
-- **A token sent to the wrong place.** The URL comes from the workspace that issued the token, only
-  `https`, and redirects are not followed.
+- **A token sent somewhere else.** The origin comes from the workspace the profile names, once. It must be
+  `https`, with no path or userinfo, and nothing follows a redirect.
 
-## 6. Slices
+## 6. What the `/mcp` route's record must decide
 
-Prerequisites, merged first:
+Without the route, the bridge reaches nothing. So SD-046 designs the relay completely, but not yet the
+whole feature. The route's record (the next CONTRACT-039 slice) is to be written with the bridge in view,
+and must decide:
+
+1. **How it is mounted.** `McpHttp` behind `RequestGate`, from the release's declaration (CONTRACT-039
+   open question 1, the host serving it). `person` is `request.state.actor`, and `invoke` comes from the
+   host.
+2. **How an embedding application gets it.** An application that builds its own app around
+   `EmbeddedHost` mounts or receives `/mcp` with its own `max_body_bytes` and `max_result_bytes`. The
+   authoring application needs 12 MiB for each.
+3. **`hosts`.** It must be the `Host` value the App actually receives behind the proxy, which may be an
+   internal address rather than the public name. Only a workspace shows which, so the record says how the
+   value is configured, not guessed.
+4. **One `Origin` rule.** The `Origin` check is the gate's alone. `McpHttp`'s `origins` repeats it and must
+   not become a second rule.
+5. **`Authorization` is dropped beside `X-Forwarded-Access-Token`,** in the gate's `kept`.
+6. **A gate refusal reaches an MCP client as an error it can read.** The bridge maps the gate's `403`
+   either way (3.1). The route's record says whether the gate answers JSON-RPC on `/mcp` itself.
+7. **`GET /mcp` answers `405`.**
+8. **The body limit, the result limit and the call timeout,** with their defaults and how a deployment
+   raises them.
+9. **The `databricks-apps-mcp` lock of #309 holds `mcp`,** so an App prepared under it starts.
+
+## 7. Slices
+
+What must merge first:
 
 | | Item | State |
 | --- | --- | --- |
-| P1 | #302, local MCP over stdio and the `mcp` extra | Open, needs a rebase |
-| P2 | #309, ADR-027 and the `databricks-apps-mcp` profile | Draft, after #302 |
-| P3 | The `/mcp` route of the Databricks host: `McpHttp` mounted behind the gate from the release's declaration (CONTRACT-039 open question 1), `hosts` naming the App's host name, `Authorization` removed with the forwarded token | Not designed in a record; the next CONTRACT-039 slice. Medium |
-| P4 | `hosting/databricks/_signin.py` and the fake workspace's `auth token` and `Me` stand-ins | Slice 1 of the approver-identity plan. If the bridge is built first, it creates both and that plan uses them |
+| R1 | #302: local MCP over stdio, and the `mcp` extra | Open, needs a rebase |
+| R2 | #309: ADR-027 and the `databricks-apps-mcp` profile | Draft, after R1 |
+| R3 | The `/mcp` route: its record (section 6) and its build | Not designed. Medium. After R2 |
+| R4 | `_signin.py`, lifted from `rest_over_cli` (approver plan slice 2, which can start today) | Not started |
+| R5 | The stand-ins plan's S1 (the HTTPS `FakeWorkspace`), P2 (the shim) and P4 (the proxy) | Planned |
+
+Only the `mcp` extra, #309 and the route depend on #302. `relay_stdio` in `batten.mcp` does not.
 
 This record's slices:
 
 | Slice | Content | Size | Needs |
 | --- | --- | --- | --- |
-| 1 | `relay_stdio` in `batten.mcp`; `apps get` in `_signin.py`; `batten-databricks mcp-bridge`; the Apps proxy stand-in and the fake executable's `apps get`; tests 1 to 7; CONTRACT-039 "Not built" and ROADMAP lines; a guide section on configuring a client | Medium: about 250 lines of code and 350 of tests, two days | P1 to P4 |
-| 2 | One run on the development workspace when it is signed in: the six points of section 4, and the record and guide corrected to what it showed | Small | 1, a signed-in workspace |
-| 3 | The container host: the loopback session handoff of 3.3 and a second sign-in part for the bridge, in its own record | Medium to large, not estimated here | SD-038 and SD-039 built |
+| 1a | `relay_stdio` and its HTTP client in `batten.mcp`; `apps get`, the cleaned environment and the profile parameter in `_signin.py`; `batten-databricks mcp-bridge`; the fake's `apps` route, the shim's second call and its record, and the proxy's bearer path; tests 3, 4, 6, 7 and 8 against `McpHttp` in process behind the proxy | Medium: about 300 lines of code and 400 of tests, two to three days | R1 (for the extra), R4, R5 |
+| 1b | Tests 1, 2, 3 (the gate's `403`) and 5 against the host's `/mcp` route behind the proxy, on pgserver; CONTRACT-039 "Not built" and ROADMAP lines; a guide section on setting up a client, with the warning of 3.2 | Small: about one day | 1a, R3 |
+| Later | The container host's bridge (3.4), in its own record | Not estimated | SD-038 and SD-039 built |
 
-## 7. What needs the owner
+A run on the development workspace, when a sign-in exists, confirms the points listed in section 4 and
+corrects the record and the guide to match what it showed. It is not a slice, and nothing waits for it.
 
-1. **Is the container host a later record (3.3)?** Recommendation: yes. The first need is on
-   Databricks; the container host's sign-in is not built, and reaching it needs a change to SD-039's
-   source that deserves its own review.
-2. **Does the bridge ship in `novirhyza-batten-local`'s `mcp` extra, rather than a wheel of its own?**
-   Recommendation: the extra. A person who authors locally has already installed it for `batten run
-   --mcp-catalog`, and a separate wheel would be a second package for one command. No lock widens
-   either way.
+## 8. Questions for the owner
+
+None of these is decided.
+
+**A. The token the App receives.** The bridge sends your full workspace sign-in token, not a token scoped
+to one App, to the Apps proxy of whichever App you name. Do you accept that, with a plain warning in the
+guide, until a workspace run shows that the proxy does not pass the token on to the App's code?
+- If yes: nothing more is needed now. The guide tells people to name only an App they would trust with
+  their workspace identity.
+- If no: the bridge would need a token scoped to one App, which the CLI cannot make today, so the bridge
+  waits until it can.
+- Recommendation: yes. The person chooses the App, the warning is plain, and the route drops the header
+  for every Batten App.
+
+**B. Running outside both locked profiles.** ADR-025 decision 4 says that each entry point of
+`python -m batten.hosting.databricks` names its own profile, and `mcp-bridge` would name none. May
+`batten-databricks mcp-bridge` run outside both locked profiles, in a person's own environment, because it
+decides nothing and acts only through the App's gate?
+- If yes: one sentence is added to ADR-025 decision 4, as an edit you approve, saying that a person's tool
+  which admits no documents, reaches no database and decides nothing names no profile. No lock changes.
+- If no: the bridge needs a third locked profile for a person's tool, which is a new lock to resolve and
+  approve, or it moves out of `batten.hosting.databricks`.
+- Recommendation: yes. Decision 5 already keeps the script for environments where no lock is checked.
+
+**C. A second call in the test shim.** The stand-ins plan limits the `databricks` shim in `batten.testing`
+to one call, `auth token`, on purpose, so that it cannot grow into a fake of the CLI. May it answer a
+second call, `apps get`, by calling the fake workspace's real apps route?
+- If yes: a few lines in the shim. The stand-ins plan's one-call rule becomes a two-call rule, changed in
+  the same pull request, and the bridge's tests use the same path as the bridge.
+- If no: the bridge reads the App over REST with the person's token. It then needs the workspace host from
+  a third CLI call (`auth env`) or from a second reader of `~/.databrickscfg`, which is more code in the
+  product rather than in the test stand-in.
+- Recommendation: yes.
+
+**D. The container host.** Is the bridge for the container host a later record, written once SD-038 and
+SD-039 are built?
+- If yes: nothing more now. This record covers the Databricks App only, and the authoring application's
+  first release needs nothing more.
+- If no: this record grows a new door in SD-039's sign-in source (3.4), designed before that sign-in
+  exists.
+- Recommendation: yes.
