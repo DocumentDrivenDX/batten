@@ -7,6 +7,7 @@ from typing import Any
 
 MARKERS = {
     "linux-x86_64": "sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "linux-aarch64": "sys_platform == 'linux' and platform_machine == 'aarch64'",
     "darwin-arm64": "sys_platform == 'darwin' and platform_machine == 'arm64'",
 }
 
