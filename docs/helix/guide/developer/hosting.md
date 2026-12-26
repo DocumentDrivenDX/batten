@@ -737,6 +737,30 @@ Lakebase deployment includes `databricks-sdk` (`pip install novirhyza-batten-loc
   elsewhere, with exact attributes, instead of creating them. The runtime role may `SET ROLE`
   to `batten_guard_runner` but inherits nothing from it. The same holds for `batten_guard_batch`
   when the release declares entitlements, and only then.
+- **Agent sessions.** `"agent": {"schema": "batten_agent"}` in the stores binding's settings keeps
+  Tether's session store (CONTRACT-033) in a schema of its own in the same database. It needs the
+  `tether` extra. The host opens it at start, refuses one that is missing or at another revision,
+  and never migrates it.
+- **Tables (`HostedTables`).** `tables-prepare` builds a migration and its matching table binding;
+  [Install UMF tables](#install-umf-tables) and [Upgrade UMF tables](#upgrade-umf-tables) have the
+  whole sequences.
+  Run it in the [operator environment](#the-operator-environment). Pass `--prepared-migration FILE --artifact-sha256 A --binding FILE
+  --binding-sha256 B --approve-digest D` to `tables-migrate BUNDLE DEPLOYMENT --login ROLE`.
+  For initial installation, add `--install --config FILE --config-sha256 C`. The config
+  contains `people` and `memberships`, and the runtime login already exists. For upgrades,
+  add `--expected-head H`. A model with seed rows is refused, and the refusal names the seed set:
+  prepare the migration from a model without seed sets and add the rows through the application's
+  operations. Use independently reviewed hashes for the files and plan.
+  Both paths commit the installation reference in the database transaction. A retry
+  after losing the response requires the known committed head in `--expected-replay-head`.
+  On Lakebase the configuration must also name what the platform owns (below).
+  The host material (cursor and outcome secrets, 64 bytes) comes from
+  `BATTEN_HOST_MATERIAL`, base64url. Serving them is described below.
+- **One Lakebase branch per Batten application.** The guard role names are fixed and roles are
+  shared by every database of a branch.
+- **No permission key.** Nothing here can be requested by an application; minting a credential
+  is host plumbing and the endpoint is approved by pinning the host document.
+
 ### The installation marker
 
 A database says which installation it is. `batten_installation.marker` holds one row: an
@@ -767,30 +791,6 @@ runs against it.
 
 Two empty databases installed from the same documents each get a marker with the same resource name:
 the marker tells a database from another installation's, not two installations of one set of documents.
-
-- **Agent sessions.** `"agent": {"schema": "batten_agent"}` in the stores binding's settings keeps
-  Tether's session store (CONTRACT-033) in a schema of its own in the same database. It needs the
-  `tether` extra. The host opens it at start, refuses one that is missing or at another revision,
-  and never migrates it.
-- **Tables (`HostedTables`).** `tables-prepare` builds a migration and its matching table binding;
-  [Install UMF tables](#install-umf-tables) and [Upgrade UMF tables](#upgrade-umf-tables) have the
-  whole sequences.
-  Run it in the [operator environment](#the-operator-environment). Pass `--prepared-migration FILE --artifact-sha256 A --binding FILE
-  --binding-sha256 B --approve-digest D` to `tables-migrate BUNDLE DEPLOYMENT --login ROLE`.
-  For initial installation, add `--install --config FILE --config-sha256 C`. The config
-  contains `people` and `memberships`, and the runtime login already exists. For upgrades,
-  add `--expected-head H`. A model with seed rows is refused, and the refusal names the seed set:
-  prepare the migration from a model without seed sets and add the rows through the application's
-  operations. Use independently reviewed hashes for the files and plan.
-  Both paths commit the installation reference in the database transaction. A retry
-  after losing the response requires the known committed head in `--expected-replay-head`.
-  On Lakebase the configuration must also name what the platform owns (below).
-  The host material (cursor and outcome secrets, 64 bytes) comes from
-  `BATTEN_HOST_MATERIAL`, base64url. Serving them is described below.
-- **One Lakebase branch per Batten application.** The guard role names are fixed and roles are
-  shared by every database of a branch.
-- **No permission key.** Nothing here can be requested by an application; minting a credential
-  is host plumbing and the endpoint is approved by pinning the host document.
 
 ### The operator environment
 

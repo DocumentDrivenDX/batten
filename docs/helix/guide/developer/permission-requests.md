@@ -218,13 +218,15 @@ python -P -m batten.hosting.databricks permissions approve-release BUNDLE DEPLOY
   decisions made by others between the dry run and the real run; and the ledger's refusal of an
   approval when an earlier approval carries a condition the request's key does not enforce. So a dry
   run that exits 0 does not promise that the real run will.
-- **The database.** Admission checks the deployment's `BATTEN_POSTGRES_RESOURCE`, but the command
-  writes to the ledger at `BATTEN_DATABASE_URL`, and nothing ties the two together. Point
-  `BATTEN_DATABASE_URL` at the deployment's own database. On another ledger the command finds
-  nothing of the release, or approves requests that the App does not read.
-  A connection string to another installation whose `BATTEN_LEDGER_KEY` differs is refused when the
-  ledger is read, because every row's integrity value is checked. Two installations that share a
-  ledger key are not protected this way.
+- **The database.** The command connects through the deployment's data binding (`BATTEN_DATABASE_URL`
+  for a DSN binding) and, before it reads or writes anything, compares the documents with the
+  database's installation marker: the resource, the database name, the store schema (`--schema`), the
+  ledger (`--ledger`) and the release. A connection string to another installation is refused with
+  `installation_mismatch` and the field, and a database that holds no marker with
+  `installation_unmarked` (see [the installation marker](hosting.md#the-installation-marker)).
+  `BATTEN_DATABASE_URL` still names the role that connects, so that role needs read access to the
+  marker: give it to `stores-migrate` as a `--login`. The ledger's integrity values are still
+  checked when it is read, so a ledger key that differs is refused as well.
 
 Option names are written in full: `--a` for `--as` is refused, on this command and on every other `batten`, `batten-databricks` and `batten-approval` command and in `scripts/prepare_databricks_app.py`.
 
