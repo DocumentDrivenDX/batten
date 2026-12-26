@@ -255,7 +255,8 @@
     "create_approval_app",
     "forwarded_identify",
     "load_approvers",
-    "main"
+    "main",
+    "verified_approver"
   ],
   "batten.hosting.databricks.embedded": [
     "AgentOperator",

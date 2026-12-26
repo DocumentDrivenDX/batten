@@ -28,9 +28,10 @@ from batten.postgres import ConnectionSource, SourceSettings, StoreFamily
 from batten.postgres.platform import COMPONENT
 from batten.umf_postgres.local.hosted_worker import require_tls_dsn
 
-from ._bundle import Rest, WorkspaceApi, run_cli
+from ._bundle import Rest, WorkspaceApi
 from ._deployment import Deployment
 from ._platform import PlatformOperator, service_for
+from ._signin import cli_token
 
 Admit = Callable[[Path, Path], Deployment]
 
@@ -98,13 +99,6 @@ def rest_over_cli(host: str, profile: str) -> Rest:
     if not host.startswith("https://"):
         raise ValueError("DATABRICKS_HOST must be an https URL")
 
-    def token() -> str:
-        out = run_cli(
-            ["databricks", "auth", "token", "--profile", profile, "--output", "json"],
-            Path.cwd(),
-        )
-        return str(json.loads(out)["access_token"])
-
     def call(
         method: str, path: str, data: Mapping[str, Any] | None
     ) -> Mapping[str, Any]:
@@ -114,7 +108,7 @@ def rest_over_cli(host: str, profile: str) -> Rest:
         elif data:
             body = json.dumps(data).encode()
         request = urllib.request.Request(url, data=body, method=method)
-        request.add_header("Authorization", "Bearer " + token())
+        request.add_header("Authorization", "Bearer " + cli_token(profile))
         request.add_header("Content-Type", "application/json")
         try:
             with _OPENER.open(request, timeout=60) as reply:
