@@ -521,7 +521,7 @@ who have never signed in are unmapped.
 | 4 | The re-key command (section 7), only if a lasting installation exists when slice 1 lands | 0.5 |
 | 5 | Records, reference, guide and changelog (below) | 0.5 |
 
-**Total:** about 4 to 5.5 days, slices 3 and 4 included. Slices 1, 2, 4 and 5 build on main as it is
+**Total:** about 5 to 6 days, slices 3 and 4 included. Slices 1, 2, 4 and 5 build on main as it is
 and come after #319, which itself needs nothing from #315; nothing in SD-042 needs #315's identity
 source seam. Slice 3 waits for SD-039.
 The Databricks directory provider is not in it.
@@ -577,7 +577,7 @@ The Databricks directory provider is not in it.
 - **SD-039 3.10, if accepted:** already says that `person-link` moves the grant record's rows in its transaction
   and counts them in `identity:linked`; it gains the allow and deny counts apart. SD-039 3.8 already
   says that `person-end` deletes the person's allow rows and keeps their exclusions.
-- **CONTRACT-001:** what `execution(tables, people)` receives, that the map is read at start, the local host's read of it after `open`, its new public type `InstalledPerson` in
+- **CONTRACT-001:** what `execution(tables, people)` receives, that the map is read at start, the local host's read of it after `open`, its new public type `InstalledPerson` and its new public method `LocalRuntime.person_id` in
   `scripts/public-api.json`, and what `person_id` means (section 3),
   with #319's notes on `PersonIdentity` and `OperationCall` in `scripts/api_notes.json`, the regenerated
   API reference and #319's changelog line.
