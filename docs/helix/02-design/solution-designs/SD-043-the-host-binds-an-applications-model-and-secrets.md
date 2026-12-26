@@ -87,9 +87,9 @@ runs `_job_command.py:job_command` in this order:
 3. The run request, the audit directory, and `check_entry`.
 4. `_job_principal.check_principal`. The workspace must say that the process is the service
    principal in the host document's jobs binding (`runAs`).
-5. `bindings()`, the application's factory, called with no arguments. It must set `jobs_api` and
-   `jobs_task`.
-6. After the factory returns, the call to `execute_job` (`_job_command.py`) evaluates
+5. If supplied, the application's factory is called without arguments; if it returns bindings,
+   `jobs_api` and `jobs_task` must both be set.
+6. After that, the call to `execute_job` (`_job_command.py`) evaluates
    `connection_for` and reads four values from the environment. With a Lakebase pin,
    `connection_for` calls `LakebaseEndpoint.from_environment` (`lakebase/_endpoint.py`). That
    compares `PGHOST`, `PGDATABASE` and `ENDPOINT_NAME` with the approved pin, refuses
@@ -110,8 +110,9 @@ runs `_job_command.py:job_command` in this order:
 **The App.**
 - It takes a built `DatabricksBindings`, not a factory:
   `EmbeddedHost.from_environment(bundle, deployment, bindings=...)`.
-- The stock standalone entry passes no bindings. `effective_bindings` then supplies only the
-  authors.
+- The stock standalone entry passes no bindings. `effective_bindings` supplies authors-only
+  bindings when the deployment is composed, has no hooks and its stores plan lists
+  `permissions`; otherwise it leaves bindings absent.
 - The App runs no principal check. It reads the workspace host from `DATABRICKS_HOST`
   (`_environment.py:verifier_from_environment`).
 
@@ -133,8 +134,9 @@ runs `_job_command.py:job_command` in this order:
 - **The spend counter.** When the stores binding lists `model`, `model_binding` replaces the spend
   counter with `PostgresSpend`, so every instance and every job share one count.
 - **Identity.** An agent needs its alias bound with identity `caller` (`_agents.py`), which sends
-  the signed-in person's token. `complete` refuses a `caller` alias at call time
-  (`model/_client.py`). Both refusals fail closed.
+  the signed-in person's token. `Serving.__init__` checks the agent identity at App construction.
+  `complete` refuses a `caller` alias at call time (`model/_client.py`), including in jobs. Both
+  refusals fail closed.
 - **A second home for the same numbers.** An agent's model calls are limited by a second
   `ModelExecutionLimits`, `AgentBindingConfig.model_limits` (`batten/tether/_runtime.py`). It is
   one value for every agent alias, because Tether's client takes one.
@@ -145,7 +147,7 @@ runs `_job_command.py:job_command` in this order:
   - `output_tokens`, which repeats the alias's `max_output_tokens`;
   - a safety margin.
 
-  An application today uses the endpoint name as `profile_id`.
+  Decision 7 proposes using the bound endpoint as `profile_id`.
 - **How Tether uses the profile id.** A stored summary records the profile id and revision it was
   made under. When they differ from the current ones, Tether skips that summary and builds new
   ones (`engine/context/catalog.py:compatible`). It refuses only a plan that names an incompatible
@@ -196,8 +198,8 @@ runs `_job_command.py:job_command` in this order:
 - **The environment's author list.** `BATTEN_MANIFEST_AUTHORS` is read at start in the App, the
   job and the standalone App (`_environment.py:authors_from_environment`), and
   `_capabilities.py:effective_bindings` applies it:
-  - with no bindings, it is the authors when the deployment composes permissions, has no hooks,
-    and a stores plan lists `permissions`;
+  - with no bindings, it supplies authors-only bindings when the deployment is composed, has
+    no hooks, and a stores plan lists `permissions`; otherwise it leaves bindings absent;
   - with bindings that set no authors, it fills them;
   - with bindings that set authors too, the two lists must name the same principals, compared
     without letter case, or the start is refused;
@@ -1123,9 +1125,8 @@ Sizes are rough, including tests.
    - The variable also leaves `scripts/boundary_checks.py` and `scripts/workspace_host_build.py`.
      The runtime reads are exactly the three entries: the embedded App, the job and the standalone
      App.
-   - It also leaves the no-self-approval rule in `permission-requests.md`, and
-     `examples/time-tracker` (`databricks/README.md` and `databricks/permissions.json`), which
-     tell the operator to set `BATTEN_MANIFEST_AUTHORS`.
+   - It also leaves the no-self-approval rule in `permission-requests.md` and the references
+     in `examples/time-tracker/databricks/README.md` and `permissions.json`.
    - The `EmbeddedHost` constructor becomes private, because its `authors` argument is a route
      around this slice.
    - This slice creates `novirhiza-batten-testing` (decision 2):
@@ -1203,6 +1204,8 @@ Sizes are rough, including tests.
    *An application can then delete:* its secret scope value and reader, the `os.environ` loop, and
    the App's secret resources for batten's keys and the stored address (after the `READ` grant).
 4. **Jobs client.**
+   - Today `workspace_user` constructs a client solely for `current_user.me()` and returns
+     only the username; the job does not retain that client for later calls.
    - Batten builds the jobs API and a task factory that refuses definitions.
    - `jobs_api` and `jobs_task` removed.
    - The jobs part of `batten.testing.FakeWorkspace`.
