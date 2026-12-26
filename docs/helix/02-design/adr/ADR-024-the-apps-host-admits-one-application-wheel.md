@@ -189,6 +189,8 @@ no file outside a `RECORD`, and `-P` held. But uv wrote no hash into `direct_url
 The `databricks-apps` digest is the one that adds `umf-codegen` 0.10.24 and `umf-weft` 0.4.59, which
 the owner accepted on 2026-12-24 (ADR-025).
 
+The `databricks-apps` digest above is the one that adds the Linux aarch64 (glibc 2.34 or later) CPython 3.11 wheels of every locked distribution, for serverless jobs that run on either Linux machine type; the App itself still runs on the Apps environment, Linux x86_64; the owner accepted this on 2026-12-25.
+
 ## Consequences
 
 - Every App installs Tether and its closure, whether or not it runs agents, as it already

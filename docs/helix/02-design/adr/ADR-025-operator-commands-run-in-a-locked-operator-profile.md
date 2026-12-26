@@ -127,6 +127,8 @@ Not checked by the operator profile:
 |---|---|
 | `databricks-operator` | `sha256:a1da7a0ecdd10bc50080d58248c2aca69c5235c955d1e558322e3b13fc9f2478` |
 
+The `databricks-operator` digest above adds a third target, Linux aarch64 (glibc 2.34 or later) with CPython 3.11, where serverless jobs also run, and both profiles' start checks admit it; the owner accepted this on 2026-12-25.
+
 The `databricks-apps` and `local` digests are approved by ADR-024. All three locks carry `psycopg` and `psycopg-binary` 3.3.10, which `umf-truss` 0.3.0 requires.
 
 The `databricks-apps` lock
