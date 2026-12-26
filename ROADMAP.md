@@ -125,6 +125,8 @@ designed but not built. Nothing here is a claim about the current release.
   [SD-038](docs/helix/02-design/solution-designs/SD-038-a-host-on-a-container-platform.md) (proposed) and not
   built. Its image guarantee holds only if CI alone builds the image from the generated `Containerfile`,
   only CI can push to the registry and the platform runs the image by digest; Batten does not enforce that.
+  Its sign-in through operator-registered OpenID Connect issuers is designed in
+  [SD-039](docs/helix/02-design/solution-designs/SD-039-sign-in-through-registered-oidc-issuers.md) (proposed, not built).
 - **An identity directory, remaining work.** `batten.directory` ships a read-only port for the current
   person, other people and groups, an in-memory provider that the local host fills from its own people
   and groups, and a conformance suite for every provider (CONTRACT-036, slices 1 and 2 of
