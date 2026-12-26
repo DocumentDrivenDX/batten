@@ -5,6 +5,8 @@ separate GitHub prereleases (`runtime-v*`, `storage-v*`).
 
 ## Unreleased
 
+- Fixed: an invitation's address and the signed-in address are compared by one rule. An address of ASCII characters only is compared after folding A to Z; an address with any other character is compared exactly, never folded; an address with a control character or over 254 characters matches nothing, and creating an invitation for one is refused as `malformed`. Before, both sides went through Python `lower()`, under which the Kelvin sign U+212A matched ASCII `k`, so a person signed in as `\u212aim@example.test` could redeem the invitation for `kim@example.test`. Operators: invitations already issued whose stored address has a non-ASCII letter, or that differ from the signed-in address in the case of a non-ASCII letter (`José@x` against `josé@x`), no longer match and answer `email_mismatch`; re-issue those invitations. Nothing else that matched before stops matching, and nothing new matches.
+
 ## 0.1.0a6 - 2026-12-25
 
 - The `databricks-apps` and `databricks-operator` host locks also list the Linux aarch64 (glibc 2.34 or later) CPython 3.11 wheels of every locked distribution, at the same versions, because serverless jobs run on Linux aarch64 or x86_64 as the platform chooses (ADR-024, ADR-025). No package and no version changes. The two new lock digests are approved by the owner, and ADR-024 and ADR-025 each gain one sentence saying so. What a consumer does:

@@ -151,7 +151,7 @@ MAX_ADDRESS = 254
 
 
 def _address(email: str) -> str | None:
-    """The form in which two addresses are compared (SD-039 3.6); `None` is no address.
+    """The form in which two addresses are compared; `None` is no address.
 
     An address with a control character, or longer than 254 characters, is no address: it matches
     nothing. An address of ASCII characters only is compared after folding A to Z. An address with
