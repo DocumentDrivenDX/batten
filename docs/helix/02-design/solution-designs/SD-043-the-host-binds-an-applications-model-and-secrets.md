@@ -87,9 +87,9 @@ runs `_job_command.py:job_command` in this order:
 3. The run request, the audit directory, and `check_entry`.
 4. `_job_principal.check_principal`. The workspace must say that the process is the service
    principal in the host document's jobs binding (`runAs`).
-5. `bindings()`, the application's factory, called with no arguments. It must set `jobs_api` and
-   `jobs_task`.
-6. After the factory returns, the call to `execute_job` (`_job_command.py`) evaluates
+5. If supplied, the application's factory is called without arguments; if it returns bindings,
+   `jobs_api` and `jobs_task` must both be set.
+6. After that, the call to `execute_job` (`_job_command.py`) evaluates
    `connection_for` and reads four values from the environment. With a Lakebase pin,
    `connection_for` calls `LakebaseEndpoint.from_environment` (`lakebase/_endpoint.py`). That
    compares `PGHOST`, `PGDATABASE` and `ENDPOINT_NAME` with the approved pin, refuses
@@ -110,8 +110,9 @@ runs `_job_command.py:job_command` in this order:
 **The App.**
 - It takes a built `DatabricksBindings`, not a factory:
   `EmbeddedHost.from_environment(bundle, deployment, bindings=...)`.
-- The stock standalone entry passes no bindings. `effective_bindings` then supplies only the
-  authors.
+- The stock standalone entry passes no bindings. `effective_bindings` supplies authors-only
+  bindings when the deployment is composed, has no hooks and its stores plan lists
+  `permissions`; otherwise it leaves bindings absent.
 - The App runs no principal check. It reads the workspace host from `DATABRICKS_HOST`
   (`_environment.py:verifier_from_environment`).
 
@@ -133,8 +134,9 @@ runs `_job_command.py:job_command` in this order:
 - **The spend counter.** When the stores binding lists `model`, `model_binding` replaces the spend
   counter with `PostgresSpend`, so every instance and every job share one count.
 - **Identity.** An agent needs its alias bound with identity `caller` (`_agents.py`), which sends
-  the signed-in person's token. `complete` refuses a `caller` alias at call time
-  (`model/_client.py`). Both refusals fail closed.
+  the signed-in person's token. `Serving.__init__` checks the agent identity at App construction.
+  `complete` refuses a `caller` alias at call time (`model/_client.py`), including in jobs. Both
+  refusals fail closed.
 - **A second home for the same numbers.** An agent's model calls are limited by a second
   `ModelExecutionLimits`, `AgentBindingConfig.model_limits` (`batten/tether/_runtime.py`). It is
   one value for every agent alias, because Tether's client takes one.
@@ -145,7 +147,7 @@ runs `_job_command.py:job_command` in this order:
   - `output_tokens`, which repeats the alias's `max_output_tokens`;
   - a safety margin.
 
-  An application today uses the endpoint name as `profile_id`.
+  Decision 7 proposes using the bound endpoint as `profile_id`.
 - **How Tether uses the profile id.** A stored summary records the profile id and revision it was
   made under. When they differ from the current ones, Tether skips that summary and builds new
   ones (`engine/context/catalog.py:compatible`). It refuses only a plan that names an incompatible
@@ -196,8 +198,8 @@ runs `_job_command.py:job_command` in this order:
 - **The environment's author list.** `BATTEN_MANIFEST_AUTHORS` is read at start in the App, the
   job and the standalone App (`_environment.py:authors_from_environment`), and
   `_capabilities.py:effective_bindings` applies it:
-  - with no bindings, it is the authors when the deployment composes permissions, has no hooks,
-    and a stores plan lists `permissions`;
+  - with no bindings, it supplies authors-only bindings when the deployment is composed, has
+    no hooks, and a stores plan lists `permissions`; otherwise it leaves bindings absent;
   - with bindings that set no authors, it fills them;
   - with bindings that set authors too, the two lists must name the same principals, compared
     without letter case, or the start is refused;
@@ -950,19 +952,21 @@ release builder's binding inputs, its App's build split, and its tests.
 
 These are requests to each owner. This record edits none of them.
 
-**SD-038 is accepted** (owner, 2026-12-25), as are SD-039 and SD-040 the same day. Pull request 304
-carries the accepted status; it is a draft and not yet on `main`. SD-038 and draft 315 are amended
-by their owners now that this record is accepted (2026-12-25).
+**SD-038 is proposed, not accepted.** Pull request 304 is merged, so the record is on `main`.
+Nothing in it is built. SD-039 and SD-040 are proposed too. Draft pull request 315 stays a draft,
+and nothing else of SD-038 is started until the owner has decided on the design for hosts outside
+Databricks. If the owner accepts SD-038, its owner and draft 315's owner amend them now that this
+record is accepted (2026-12-25).
 
 | Pull request | Bearing | Request |
 |---|---|---|
 | 317 (merged, `d950cd27`): operator credential reads through the secrets resolver, recorded | Slice 3 builds on it (`provider_secrets`, recorded host reads, notify credentials read per send) | None. Slice 3 starts from it |
 | 315 (draft, SD-038 slice 1) | Adds `batten.lakebase.read_secret` (`NAME` or `NAME_FILE`) for the same three keys and for the workspace client's secret. Adds a required `platform` field to the host document. Changes the `EmbeddedHost` constructor that slice 1 makes private, and touches the same files as slices 2 and 3 | Return the three key reads to `main`'s plain reads, so that slice 3 moves them into the binding. Keep the reader private, for the bootstrap workspace credential only, and out of `public-api.json` |
-| 304 (draft, SD-038, accepted, not yet merged) | The design behind 315 | Amend the record as section 10 says |
-| 303 (draft, SD-040, accepted; one release on two hosts) | A second host for the same release needs the same model and secrets shapes | Please take the shapes of decisions 3 and 4 for the second host's document, rather than define new ones |
+| 304 (merged, SD-038, proposed) | The design behind 315 | Amend the record as section 10 says |
+| 303 (draft, SD-040, proposed; one release on two hosts) | A second host for the same release needs the same model and secrets shapes | Please take the shapes of decisions 3 and 4 for the second host's document, rather than define new ones |
 | 327 (merged, approve a release's expected requests) | Authors decide who may approve | No change needed. After slice 1, which goes first, the authors it checks against come from an approved document |
 
-**Order:**
+**Order** (what this list says about draft 315, and item 5, applies if the owner accepts SD-038):
 1. SD-043 slice 1 (authors and policy), at once. It is independent of PR 317. It and draft 315
    both change the `EmbeddedHost` constructor: this slice makes it private, and 315 adds
    `platform=` to it and makes `from_environment` require the launcher. Whichever lands second
@@ -976,20 +980,24 @@ by their owners now that this record is accepted (2026-12-25).
    the Databricks host refuses `directory:` by name.
 5. SD-038 slices 2 and 3, with slice 3 using the binding.
 
-Without the `platform` field there is only one platform, so nothing has to be asked. When 315
-lands, it connects the refusal of `directory:` to the field. The strict workspace client of 315
-is useful without a container host. If slice 3 needs it to be sure that the App reads the scope
-as its service principal, cut it out of 315 as a small pull request of its own and land it
+Without the `platform` field there is only one platform, so nothing has to be asked.
+
+If the owner accepts SD-038, the next two paragraphs apply.
+
+When 315 lands, it connects the refusal of `directory:` to the field. The strict workspace client
+of 315 is useful without a container host. If slice 3 needs it to be sure that the App reads the
+scope as its service principal, cut it out of 315 as a small pull request of its own and land it
 first. If it does not need it, leave it where it is.
 
 PR 315's `platform` field and this record's bindings both force a new preparation and a new
 digest. They should ship in one batten release, so that each application prepares and is approved
 once. If 315 is not on main when the release is cut, the release does not wait, and applications
-prepare once more when the platform field comes. Guide and example changes in these slices use
-the launcher's start line.
+prepare once more when the platform field comes.
 
-**The cost to the container host design** (SD-038, on the first-release path of at least one
-application), from its designer's note:
+Guide and example changes in these slices use the launcher's start line.
+
+**The cost to the container host design** (SD-038, if the owner accepts it, on the first-release
+path of at least one application), from its designer's note:
 - under 60 lines in draft 315;
 - about half a day of text in SD-038;
 - its estimate unchanged within half a day.
@@ -1069,7 +1077,7 @@ Each change is made in the pull request of its slice, with these sentences or cl
 > application treats the person as not confirmed. In a job, `not_known` is the answer for a person
 > admitted only by workspace group or only by invitation.
 
-**SD-038 (draft 304).** By its owner, after acceptance, from the SD-038 designer's own note:
+**SD-038 (merged 304, proposed).** By its owner, if the owner accepts the design, from the SD-038 designer's own note:
 - **3.6:** "batten's own keys and SD-039's client secret are read through the secrets binding's
   source (SD-043); on the container host that source is a mounted directory (`directory:`)."
 - **3.6, the bootstrap credential:** "the only secret read outside the binding is the workspace
@@ -1121,9 +1129,8 @@ Sizes are rough, including tests.
    - The variable also leaves `scripts/boundary_checks.py` and `scripts/workspace_host_build.py`.
      The runtime reads are exactly the three entries: the embedded App, the job and the standalone
      App.
-   - It also leaves the no-self-approval rule in `permission-requests.md`, and
-     `examples/time-tracker` (`databricks/README.md` and `databricks/permissions.json`), which
-     tell the operator to set `BATTEN_MANIFEST_AUTHORS`.
+   - It also leaves the no-self-approval rule in `permission-requests.md` and the references
+     in `examples/time-tracker/databricks/README.md` and `permissions.json`.
    - The `EmbeddedHost` constructor becomes private, because its `authors` argument is a route
      around this slice.
    - This slice creates `novirhiza-batten-testing` (decision 2):
@@ -1201,6 +1208,8 @@ Sizes are rough, including tests.
    *An application can then delete:* its secret scope value and reader, the `os.environ` loop, and
    the App's secret resources for batten's keys and the stored address (after the `READ` grant).
 4. **Jobs client.**
+   - Today `workspace_user` constructs a client solely for `current_user.me()` and returns
+     only the username; the job does not retain that client for later calls.
    - Batten builds the jobs API and a task factory that refuses definitions.
    - `jobs_api` and `jobs_task` removed.
    - The jobs part of `batten.testing.FakeWorkspace`.
