@@ -12,8 +12,8 @@ overwrites a file of `fastapi`, and two published wheels repacked and taken with
 `opentelemetry-api` and adds `opentelemetry/six.py`; then a `sniffio` whose
 `.data/scripts/python3` replaces the interpreter's name, and a sourceless `sniffio/evil.pyc`
 placed as install-time code would. It is also refused with an install file other than the
-declared one, and with none declared. Runs only on the lock's target, Linux x86_64 with
-Python 3.11.
+declared one, and with none declared. Runs only on the lock's targets, Linux x86_64 or
+aarch64 with Python 3.11.
 """
 
 from __future__ import annotations
@@ -285,12 +285,12 @@ def declarations(env: Environment, root: Path, own: list[Path], app: Path) -> No
 
 
 def main() -> None:
-    if (sys.platform, platform.machine(), sys.version_info[:2]) != (
-        "linux",
-        "x86_64",
-        (3, 11),
+    if (
+        sys.platform != "linux"
+        or platform.machine() not in {"x86_64", "aarch64"}
+        or sys.version_info[:2] != (3, 11)
     ):
-        sys.exit("apps_profile: runs only on Linux x86_64 with Python 3.11")
+        sys.exit("apps_profile: runs only on Linux x86_64 or aarch64 with Python 3.11")
     lock = json.loads((LOCKS / "databricks-apps.json").read_bytes())
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)

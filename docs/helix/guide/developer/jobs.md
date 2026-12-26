@@ -158,22 +158,23 @@ def main() -> None:  # [project.scripts] my-job = "my_app.job:main"
 
 - Print the definitions with `batten-databricks job-definitions ... --entry-point my-app:my-job`
   (the wheel's name, then the script's). List your wheel in the task template's libraries or
-  environment. On serverless compute set `"max_retries": 0` and `"disable_auto_optimization": true`
-  on the task in the template, for example `{"environment_key": "default", "max_retries": 0,
-  "disable_auto_optimization": true}`. The platform's page *Configure and edit tasks* ("Set a retry
+  environment. Serverless compute promises no machine type: the platform's page *Configure the
+  serverless environment* says a job "can run on either aarch64 or x86_64, and the architecture can
+  change between runs". Both Databricks locks list the Linux aarch64 and Linux x86_64 wheels of
+  every locked distribution ([ADR-024](../../02-design/adr/ADR-024-the-apps-host-admits-one-application-wheel.md),
+  [ADR-025](../../02-design/adr/ADR-025-operator-commands-run-in-a-locked-operator-profile.md)), so
+  the locked install and the start check accept either. That was shown in linux/arm64 and
+  linux/amd64 Python 3.11 containers on 2026-12-25; no workspace job has yet installed the lock on
+  an aarch64 attempt. No retry setting is needed to choose the machine type.
+  Choose retries for the job itself. The platform's page *Configure and edit tasks* ("Set a retry
   policy") says: "For most configurations, the default setting does not retry any tasks on task
-  failure. Serverless jobs auto-optimize retries by default." Its serverless page says
-  auto-optimization "automatically optimizes the compute used to run your jobs and retries failed
-  tasks" and can be turned off per task. The SDK describes `disable_auto_optimization` as "An
-  option to disable auto optimization in serverless". The locked install cannot run on a Linux
-  aarch64 machine, because the lock has no Linux aarch64 target, and the platform promises no
-  machine type. On the dev workspace on 2026-12-25 a saved job created with `max_retries: 0` alone
-  read back from `jobs get` with no retry setting, through `databricks jobs create` and through a
-  raw REST call, and its first attempt was on aarch64 in 3 of 3 runs; one-time runs submitted with
-  `max_retries: 0` alone ran first on x86-64 in 5 of 5 that day, and why the two differ is not
-  established. With both fields set (`max_retries: 0` and `disable_auto_optimization: true`) every
-  run had one attempt, on x86-64; with `max_retries: 2` and the option true the first attempt ran on
-  aarch64 in 2 of 2 runs and was repeated twice.
+  failure. Serverless jobs auto-optimize retries by default." Auto-optimization "automatically
+  optimizes the compute used to run your jobs and retries failed tasks" and can be turned off per
+  task with `"disable_auto_optimization": true`; `"max_retries": 0` sets no retries of your own. A
+  job whose hook is not safe to run twice sets both. On the dev workspace on 2026-12-25 the
+  machine type followed these settings: with the defaults, a first attempt ran on aarch64 and the
+  platform's own repeat on x86-64; with both fields set every run had one attempt, on x86-64. A
+  saved job created with `max_retries: 0` alone read back with no retry setting from `jobs get`.
   `job-definitions` does not print the job's `environments`; add the environment with the
   `dependencies` of your install to the printed JSON before you create the job.
 - `bindings` takes nothing and is called after the `--setting` values are in the environment and the
