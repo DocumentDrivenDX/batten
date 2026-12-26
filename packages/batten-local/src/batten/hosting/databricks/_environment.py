@@ -20,7 +20,19 @@ def verification_from(mode: str, host: str) -> TokenVerifier | None:
     return WorkspaceMe(host.removeprefix("https://").rstrip("/"))
 
 
+def refuse_removed() -> None:
+    try:
+        os.environ["BATTEN_MANIFEST_AUTHORS"]
+    except KeyError:
+        return
+    raise ValueError(
+        "BATTEN_MANIFEST_AUTHORS is no longer read: the authors are in the environment document"
+    )
+
+
 def admit(bundle: Path, deployment: Path, profile: str = LOCK) -> Deployment:
+    if profile == LOCK:
+        refuse_removed()
     admitted = load(deployment, bundle, os.environ["BATTEN_ENVIRONMENT_SHA256"])
     if os.environ["BATTEN_POSTGRES_RESOURCE"] != admitted.resource:
         raise ValueError("selected PostgreSQL resource differs from deployment")
@@ -59,14 +71,6 @@ def identity_key_from_environment(deployment: Deployment) -> str | None:
         raise ValueError("BATTEN_IDENTITY_KEY required for a shared table installation")
     decode(raw)
     return raw
-
-
-def authors_from_environment() -> tuple[str, ...]:
-    try:
-        raw = os.environ["BATTEN_MANIFEST_AUTHORS"]
-    except KeyError:
-        return ()
-    return tuple(item.strip() for item in raw.split(",") if item.strip())
 
 
 def verifier_from_environment() -> TokenVerifier | None:

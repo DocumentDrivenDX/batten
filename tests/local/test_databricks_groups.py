@@ -66,7 +66,7 @@ class Workspace:
 
 
 async def enter(identity: DatabricksIdentities) -> bool:
-    return await identity.verified(PERSON, TOKEN)
+    return await identity.refusal(PERSON, TOKEN) is None
 
 
 def test_the_environment_names_groups_by_id_and_only_declared_roles(
@@ -153,7 +153,7 @@ async def test_a_failed_group_read_refuses_and_drops_the_grant(
     assert await enter(identity) and await identity.check(PERSON, "run")
     workspace.groups = None
     now[0] = 30.0
-    assert not await identity.verified(PERSON, "a-different-uncached-token")
+    assert await identity.refusal(PERSON, "a-different-uncached-token") is not None
     assert not await identity.check(PERSON, "run")
     now[0] = 61.0
     assert not await enter(identity)
@@ -167,7 +167,7 @@ async def test_another_persons_token_never_carries_groups_to_this_person(
         return "555", "other@example.org", frozenset({GROUP})
 
     identity = DatabricksIdentities(deployment, other)
-    assert not await identity.verified(PERSON, "tok-other")
+    assert await identity.refusal(PERSON, "tok-other") is not None
     assert not await identity.check(PERSON, "run")
 
 

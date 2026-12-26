@@ -243,7 +243,7 @@ class Operation:
 
 ### `OperationCall`
 
-*frozen dataclass.* One request to run an operation: `operation`, `inputs`, `actor`, an optional idempotency `key`, a `phase` (default `invoke`), an optional `scope` and an optional `confirmation`. `snapshot()` returns a copy whose inputs are owned, bounded JSON transport data and raises on anything else.
+*frozen dataclass.* One request to run an operation: `operation`, `inputs`, `actor`, an optional idempotency `key`, a `phase` (default `invoke`), an optional `scope`, an optional `confirmation` and `person_id`, the caller's permanent person id on a shared installation (`None` for a batch or service actor, and on an installation with a database role per person until SD-042 slice 1). The host sets `person_id` for every call and replaces any value passed in. `snapshot()` returns a copy whose inputs are owned, bounded JSON transport data and raises on anything else.
 
 ```python
 class OperationCall:
@@ -257,6 +257,7 @@ class OperationCall:
     issued_at: str | None = None
     cursor: str | None = None
     presence: Mapping[str, object] | None = field(default=None, repr=False)
+    person_id: str | None = field(default=None, repr=False)
     def snapshot(self) -> OperationCall
 ```
 
@@ -289,6 +290,16 @@ def outcome_of(error: BaseException | None) -> str
 
 ```python
 def outgoing_traceparent() -> str | None
+```
+
+
+### `PersonIdentity`
+
+*protocol, runtime checkable.* An `Identity` that can also return a person's permanent id (`permanent_id(actor)`, or `None`), the string the host signs for the person's table work. It is `None` on an installation with a database role per person until SD-042 slice 1. The host fills `OperationCall.person_id` from it. The Databricks and local hosts' identity services have it; code compares the id by equality and never parses it.
+
+```python
+class PersonIdentity(Identity, Protocol):
+    def permanent_id(self, actor: Actor) -> str | None
 ```
 
 

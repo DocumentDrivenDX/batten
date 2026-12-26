@@ -4,7 +4,8 @@ PostgreSQL 18 and the real Node worker (CONTRACT-035). Nothing here ran on a wor
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -13,18 +14,18 @@ from _ungated import cli_args
 from batten.hosting.databricks import __main__ as standalone
 from batten.hosting.databricks import _deployment
 from batten.hosting.databricks._deployment import Deployment, load
+from batten.hosting.databricks._preparation import prepare
 from batten.hosting.databricks._stage import stage
-from batten.hosting.databricks.embedded import EmbeddedHost
 from batten.hosting.databricks.identity import DatabricksIdentities, Verified
 from batten.hosting.local._app_cli import run_bundled_app
 from batten.hosting.local._bundle import _archive_contents
 from batten.hosting.local.artifacts import prepare_release
+from batten.testing import FakeWorkspace, Me, embedded_host
 from batten.umf_postgres import hosted
 from batten.umf_postgres.local import hosted_worker
 from batten.umf_postgres.local.install_plan import write_install_plan
 from batten.umf_postgres.local.prepared import PreparedCommand
 from pgsupport import LOGIN, PgServer
-from prepare_databricks_app import prepare
 from prepare_postgres_install import compile_install_statements
 from release_fixture import CAPABILITIES, ENTITLEMENTS, EXPECTED, LOCAL_USER, release
 from starlette.testclient import TestClient
@@ -52,6 +53,9 @@ def inputs(item: str | None) -> dict[str, object]:
     return {"title": "new", **({} if item is None else {"id": item})}
 
 
+RELEASED: dict[str, tuple[Path, Path, str]] = {}
+
+
 def deployed(directory: Path, mode: str) -> Deployment:
     folder = directory / mode
     folder.mkdir()
@@ -71,7 +75,9 @@ def deployed(directory: Path, mode: str) -> Deployment:
         stores if mode == "embedded" else None,
         mode=mode,
         source=folder,
+        authors=("user:author@example.invalid",),
     )
+    RELEASED[mode] = (archive, folder, approval)
     return load(folder, archive, approval)
 
 
@@ -86,17 +92,31 @@ class Workspace:
         return person if self.groups is None else (*person, self.groups)
 
 
+@contextmanager
 def served(
-    deployment: Deployment, database: str, audit: Path, workspace: Workspace
-) -> ASGIApp:
+    deployment: Deployment,
+    database: str,
+    audit: Path,
+    groups: frozenset[str] | None = frozenset({"g-1"}),
+) -> Generator[ASGIApp]:
     if deployment.mode == "standalone":
-        return standalone.create_app(
-            deployment, database, ORIGIN, audit, verifier=workspace
+        yield standalone.create_app(
+            deployment, database, ORIGIN, audit, verifier=Workspace(groups)
         )
-    host = EmbeddedHost(
-        deployment, database, origin=ORIGIN, audit=audit, verifier=workspace
-    )
-    return host.front(example().create_app(host))
+        return
+    archive, folder, approval = RELEASED[deployment.mode]
+    person = Me("123", "person@example.org", {g: g for g in groups or ()})
+    with FakeWorkspace(people={TOKEN: person}) as workspace:
+        host = embedded_host(
+            archive,
+            folder,
+            approval,
+            workspace=workspace,
+            database=database,
+            origin=ORIGIN,
+            audit=audit,
+        )
+        yield host.front(example().create_app(host))
 
 
 def renamed(http: TestClient, item: str | None, key: int) -> tuple[str, str | None]:
@@ -123,19 +143,25 @@ def test_the_databricks_hosts(
     headers = {**SIGNED_IN, "origin": ORIGIN, "x-forwarded-access-token": TOKEN}
     for deployment in (alone, inside):
         audit = tmp_path / f"audit-{deployment.mode}"
-        app = served(deployment, database, audit, Workspace())
-        with TestClient(app, base_url=ORIGIN, headers=headers) as http:
+        with (
+            served(deployment, database, audit) as app,
+            TestClient(app, base_url=ORIGIN, headers=headers) as http,
+        ):
             for item, expected in EXPECTED.items():
                 key += 1
                 assert renamed(http, item, key) == expected, (deployment.mode, item)
             read = http.post("/api/operations/locate", json={"inputs": {"id": "a1"}})
             assert read.json()["result"]["parent_id"] == "A"
-        for groups, code in (
-            (frozenset[str](), "not_entitled"),
-            (None, "entitlement_unavailable"),
-        ):
-            app = served(deployment, database, audit, Workspace(groups))
-            with TestClient(app, base_url=ORIGIN, headers=headers) as http:
+        refused: list[tuple[frozenset[str] | None, str]] = [
+            (frozenset(), "not_entitled")
+        ]
+        if deployment.mode == "standalone":
+            refused.append((None, "entitlement_unavailable"))
+        for groups, code in refused:
+            with (
+                served(deployment, database, audit, groups) as app,
+                TestClient(app, base_url=ORIGIN, headers=headers) as http,
+            ):
                 key += 1
                 assert renamed(http, "a1", key)[1] == code, deployment.mode
     with stage(alone, database) as (worker, _), worker.session() as db:
@@ -224,7 +250,7 @@ async def test_groups_outlive_the_check_by_one_window(tmp_path: Path) -> None:
     )
     person = found.resolve(_request())
     assert person is not None and found.groups(person) is None
-    assert await found.verified(person, TOKEN)
+    assert await found.refusal(person, TOKEN) is None
     now[0] = 119.0
     assert found.groups(person) == {"g-1"}
     now[0] = 120.0

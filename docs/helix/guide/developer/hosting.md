@@ -229,8 +229,12 @@ batten.serve(app)
   in front of the whole application. If you run the server yourself, give it `batten.front(app)`
   and not `app`: the host does not open when its lifespan did not pass through the front layer.
   Answers are counted in one audit row a minute (`ingress:options`, with `answered`), never one
-  row per request. There is no cross-origin policy: a browser on another origin cannot call the
-  host with a preflight.
+  row per request. The default is no cross-origin policy. The operator may let a
+  browser on another origin read: set `BATTEN_CORS_ORIGINS` (in the App's `app.yaml` environment) to a comma-separated list of exact `https` origins, for example
+  `https://reader.example.org`; a wildcard, `http`, `null` or a path stops the host at start. The
+  host then answers that origin's preflight for `GET` or `HEAD` itself, still without calling your
+  code. It never allows cookies or other credentials, so the call arrives without a signed-in
+  person. It has not been run on a workspace.
 - **Your own routes** call an operation with
   `await batten.invoke(request, "submit", {...}, key=<a UUID>)`. An action that changes data needs the
   key; the same key again returns the first result. They use a declared capability with `async with batten.capabilities(request) as context:`. Both act as
@@ -245,7 +249,8 @@ batten.serve(app)
   host can record the next call, and answers 503 when it cannot. With UMF tables it also answers 503,
   with `tables` set to `changed`, when the installed tables are no longer the ones the host started
   with, as after an [upgrade](#upgrade-umf-tables): restart the App then.
-- **Prepare** the deployment with `scripts/prepare_databricks_app.py --embedded`. It needs no
+- **Prepare** the deployment with `scripts/prepare_databricks_app.py --embedded`, and name the
+  release's authors with `--authors` (or `--no-authors`). It needs no
   renderer files. The stores binding must list `audit`, or the host refuses the deployment.
 - **Provision** with the standalone host's `--provision` command before you deploy. The embedded
   host reads the same environment variables and never migrates.
@@ -789,10 +794,12 @@ Lakebase deployment includes `databricks-sdk` (`pip install novirhyza-batten-loc
 The App and the operator's commands check different locks ([ADR-025](../../02-design/adr/ADR-025-operator-commands-run-in-a-locked-operator-profile.md)).
 The App, an embedding application, `job` and `lakebase-probe` check `databricks-apps`.
 `tables-prepare`, `tables-migrate`, `stores-migrate`, `job-definitions`, `platform`,
-`receipts-prune`, `person-release` and `--provision` check `databricks-operator`: the App's set
+`receipts-prune`, `person-release`, `permissions approve-release` and `--provision` check `databricks-operator`: the App's set
 plus the `umf-migration-runtime` release wheel (the App's set already carries `umf-codegen` and
-`umf-weft`, which serving tables imports), on Linux x86_64 or
-macOS arm64 with Python 3.11. Neither environment passes the other's check, and the application's
+`umf-weft`, which serving tables imports), on Linux x86_64, Linux aarch64 or
+macOS arm64 with Python 3.11. The App's lock covers Linux x86_64 and Linux aarch64, so `job` and the
+operator's commands install and pass their check on either machine type that serverless compute
+picks. Neither environment passes the other's check, and the application's
 own wheel is refused in the operator's.
 
 1. Give the preparation `--operator-install FILE`, a path outside the App source directory. It
@@ -817,7 +824,9 @@ own wheel is refused in the operator's.
 both from the admitted release. It reaches no database and reads no credential, so it can run on
 another machine than the install.
 
-1. Prepare the deployment with `scripts/prepare_databricks_app.py`. Every `batten-databricks` command
+1. Prepare the deployment with `scripts/prepare_databricks_app.py`, naming the release's authors
+   with `--authors user:<address>` (`--no-authors` for none: the stop on an author approving their
+   own release is then off). Every `batten-databricks` command
    that takes `BUNDLE DEPLOYMENT` admits the release again, and needs the same two variables as the
    App. Without one, it is refused and names the variable.
 
@@ -1281,7 +1290,7 @@ host takes, in an installed module, and the roles file says who may call each:
 uv run python scripts/prepare_databricks_app.py app.bab deployment identities.json \
   postgres:example/app --embedded --data-binding data.json --capabilities capabilities.json \
   --operations approval_desk.operations:DECLARED --operation-roles roles.json \
-  --entitlements approval_desk.operations:ENTITLEMENTS
+  --entitlements approval_desk.operations:ENTITLEMENTS --authors user:author@example.com
 ```
 
 ```json

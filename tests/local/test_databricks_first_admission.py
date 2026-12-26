@@ -6,6 +6,7 @@ from typing import Any, cast
 
 from batten.contracts import Actor, Observations
 from batten.hosting.databricks._admission import FirstAdmissions, enter, permanent
+from batten.hosting.databricks._signed import signed_person
 from test_databricks_admission import ADMITS, ANA, Place, cohort, deploy
 from test_databricks_identity import PERSON, TOKEN
 
@@ -50,6 +51,21 @@ async def test_each_door_records_a_permanent_id_once(tmp_path: Path) -> None:
     assert firsts(place) == [ANA.subject, PERSON.subject]
     assert permanent(place.identity, ANA) == ("workspace-user:11", "group")
     assert permanent(place.identity, Actor("user:nobody@example.org")) is None
+
+    assert place.identity.permanent_id(ANA) == "workspace-user:11"
+    assert place.identity.permanent_id(Actor("user:nobody@example.org")) is None
+    statement = signed_person(place.identity)(ANA)
+    assert statement is not None and statement.subject == "workspace-user:11"
+
+
+async def test_without_a_shared_installation_there_is_no_permanent_id(
+    tmp_path: Path,
+) -> None:
+    place = Place(deploy(tmp_path, [ADMITS]))
+    assert await place.get() == 200
+    assert permanent(place.identity, ANA) == ("workspace-user:11", "group")
+    assert place.identity.permanent_id(ANA) is None
+    assert signed_person(place.identity)(ANA) is None
 
 
 async def test_a_failed_record_refuses_the_call_until_it_is_written(

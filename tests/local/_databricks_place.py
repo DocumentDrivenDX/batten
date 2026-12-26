@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 from collections.abc import AsyncGenerator, Callable, Generator
 from contextlib import asynccontextmanager, contextmanager
@@ -21,13 +22,14 @@ from batten.hosting.databricks._agent_store import provision_agent_schema
 from batten.hosting.databricks._capabilities import DatabricksBindings
 from batten.hosting.databricks._credentials import ForwardedCredentials
 from batten.hosting.databricks._deployment import Deployment, load
+from batten.hosting.databricks._environment import verification_from
 from batten.hosting.databricks._model_serving import serving_alias
 from batten.hosting.databricks.embedded import EmbeddedHost
-from batten.hosting.databricks.identity import TokenVerifier
 from batten.model import Budget
 from batten.permissions import PermissionsError
 from batten.postgres import ConnectionSource, SourceSettings
 from batten.postgres.permissions import LedgerKeys, PostgresEventStore
+from batten.testing import FakeWorkspace, embedded_host
 from batten.umf_postgres.hosted import HostedConnection
 from pgsupport import LOGIN, PgServer
 from starlette.applications import Starlette
@@ -173,13 +175,15 @@ class Place:
         path: Path,
         server: PgServer,
         database: str,
-        settings: dict[str, object] = SETTINGS,
+        settings: dict[str, object],
+        workspace: FakeWorkspace,
     ) -> None:
         self.path, self.server, self.database = path, server, database
+        self.workspace = workspace
         self.settings = settings
         self.worker, self.endpoint = Worker(), Endpoint()
         self.hosts: list[EmbeddedHost] = []
-        self.verifier: TokenVerifier | None = None
+        self.signed_in = False
 
     def deployment(self, mode: str = "embedded") -> Deployment:
         return load(*self.release(mode))
@@ -225,17 +229,23 @@ class Place:
         return self.server.conninfo(LOGIN, self.database)
 
     def embedded(
-        self, audit: Path, bindings: DatabricksBindings | None = None, **more: Any
+        self,
+        audit: Path,
+        bindings: DatabricksBindings | None = None,
+        limits: _serving.Limits | None = None,
     ) -> EmbeddedHost:
-        return EmbeddedHost(
-            self.deployment(),
-            self.conninfo,
+        directory, archive, pin = self.release("embedded")
+        return embedded_host(
+            archive,
+            directory,
+            pin,
+            workspace=self.workspace,
+            database=self.conninfo,
             origin=ORIGIN,
             audit=audit,
-            verifier=self.verifier,
-            ledger_key=KEY,
             bindings=bindings or self.bindings(),
-            **more,
+            identity="token" if self.signed_in else "headers",
+            limits=limits,
         )
 
     def standalone(self, audit: Path) -> Starlette:
@@ -250,9 +260,11 @@ class Place:
 
     @asynccontextmanager
     async def instance(
-        self, bindings: DatabricksBindings | None = None, **more: Any
+        self,
+        bindings: DatabricksBindings | None = None,
+        limits: _serving.Limits | None = None,
     ) -> AsyncGenerator[str]:
-        host = self.embedded(Path(mkdtemp(dir=self.path)), bindings, **more)
+        host = self.embedded(Path(mkdtemp(dir=self.path)), bindings, limits)
         self.hosts.append(host)
         port = free_port()
         async with serving(embedding(host), port):
@@ -268,10 +280,14 @@ class Place:
             deployment,
             self.conninfo,
             self.path / "first",
-            _serving.DatabricksIdentities(deployment, self.verifier),
+            _serving.DatabricksIdentities(
+                deployment,
+                verification_from(
+                    "token" if self.signed_in else "headers", self.workspace.url
+                ),
+            ),
             self.bindings() if agents else None,
             KEY,
-            (),
             _serving.Limits(),
         )
         with pytest.raises(PermissionsError, match="permission_pending"):
@@ -292,17 +308,19 @@ async def place(
     monkeypatch: pytest.MonkeyPatch,
     pg_server: PgServer,
     new_database: Callable[[bool], str],
-) -> Place:
+) -> AsyncGenerator[Place]:
     settings = getattr(request, "param", SETTINGS)
-    found = Place(tmp_path, pg_server, new_database(True), settings)
+    monkeypatch.setenv("BATTEN_LEDGER_KEY", base64.urlsafe_b64encode(KEY).decode())
+    with FakeWorkspace() as workspace:
+        found = Place(tmp_path, pg_server, new_database(True), settings, workspace)
 
-    @contextmanager
-    def stage(*_: object) -> Generator[tuple[Worker, Path]]:
-        yield found.worker, Path(mkdtemp(dir=tmp_path))
+        @contextmanager
+        def stage(*_: object) -> Generator[tuple[Worker, Path]]:
+            yield found.worker, Path(mkdtemp(dir=tmp_path))
 
-    monkeypatch.setattr(_serving, "stage", stage)
-    await found.prepare()
-    return found
+        monkeypatch.setattr(_serving, "stage", stage)
+        await found.prepare()
+        yield found
 
 
 class Person:

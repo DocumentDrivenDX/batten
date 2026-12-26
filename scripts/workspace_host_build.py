@@ -16,7 +16,7 @@ from host_locks import OWN
 from workspace_host_names import COMPONENTS, SCHEMA, HostNames, app_info, workspace
 from workspace_stores import ROOT, databricks
 
-LOCAL_VERSION = "0.1.0a5"
+LOCAL_VERSION = "0.1.0a6"
 
 CHANNELS = {
     "realtime": {
@@ -246,8 +246,8 @@ def prepared_release(
 ) -> str:
     """The fabricated release prepared against Batten's wheels in `folder / "wheels"`, with
     nothing read from a workspace."""
+    from batten.hosting.databricks._preparation import prepare
     from batten.hosting.databricks._relational import data_binding
-    from prepare_databricks_app import prepare
 
     release(folder)
     (folder / "identities.json").write_text(
@@ -278,6 +278,7 @@ def prepared_release(
         folder / "capabilities.json",
         data_binding("batten.lakebase.prepared-worker", settings),
         wheels=folder / "wheels",
+        authors=["user:author@example.invalid"],
     )
 
 
@@ -335,7 +336,6 @@ def app_folder(
             "BATTEN_SECRET_SCOPE": ("value", names.scope),
             "BATTEN_ENVIRONMENT_SHA256": ("value", digest),
             "BATTEN_POSTGRES_RESOURCE": ("value", f"postgres:{names.project}/ledger"),
-            "BATTEN_MANIFEST_AUTHORS": ("value", "user:author@example.invalid"),
         }
         command = ["python", "-P", "app.py", "app.bab", "deployment"]
         shutil.copy(template / "app.py.template", target / "app.py")

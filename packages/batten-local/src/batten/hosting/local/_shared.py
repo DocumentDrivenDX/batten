@@ -20,7 +20,7 @@ LOGIN = "batten_shared_login"
 
 def signed(people: LocalPeople) -> Callable[[Actor], Any]:
     def identify(actor: Actor) -> Any:
-        found = people.permanent(actor)
+        found = people.permanent_id(actor)
         entry = people.entry(actor.subject)
         if found is None or entry is None:
             return None
@@ -28,7 +28,7 @@ def signed(people: LocalPeople) -> Callable[[Actor], Any]:
         if not isinstance(roles, list):
             return None
         try:
-            return local_person(found[0], [str(role) for role in roles])
+            return local_person(found, [str(role) for role in roles])
         except ValueError:
             return None
 

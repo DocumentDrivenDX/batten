@@ -20,7 +20,7 @@ from batten.hosting.databricks._relational import (
 )
 from batten.hosting.databricks._signed import signed_person
 from batten.hosting.databricks.identity import DatabricksIdentities
-from batten.hosting.invited import Guest, Guests
+from batten.hosting.invited import FirstAdmissions, Guest, Guests
 from batten.umf_postgres.signing import encode
 from job_release import with_jobs
 from table_deployment import ANA, BEN, CAM, SUBJECTS, table_deployment
@@ -100,6 +100,7 @@ def test_a_person_is_signed_by_workspace_user_id_with_their_roles(
 ) -> None:
     deployment = table_deployment(tmp_path, SHARED, stores=STORES)[0]
     identities = DatabricksIdentities(deployment, None)
+    identities.first_admissions = cast(FirstAdmissions, object())
     identify = signed_person(identities)
     for who in (ANA, BEN, CAM):
         signed = identify(Actor(who, session=SUBJECTS[who]))
@@ -116,6 +117,7 @@ def test_a_person_is_signed_by_workspace_user_id_with_their_roles(
 def test_an_invited_person_is_signed_by_the_id_minted_for_them(tmp_path: Path) -> None:
     deployment = table_deployment(tmp_path, SHARED, stores=STORES)[0]
     identities = DatabricksIdentities(deployment, None)
+    identities.first_admissions = cast(FirstAdmissions, object())
     held = Guests(60.0, lambda: 0.0)
     key = "invited:" + "e" * 32
     guest = Actor("user:guest@example.org", session="77@456")
@@ -221,12 +223,10 @@ def test_an_embedded_host_reads_the_key_from_the_environment(
     stubbed(embedded, monkeypatch, SHARED_JOBS)
     given: list[object] = []
 
-    def construct(
-        _host: object, *_: object, identity_key: str | None, **__: object
-    ) -> None:
-        given.append(identity_key)
+    def construct(_host: object, *arguments: object) -> None:
+        given.append(arguments[-1])
 
-    monkeypatch.setattr(embedded.EmbeddedHost, "__init__", construct)
+    monkeypatch.setattr(embedded.EmbeddedHost, "_setup", construct)
     monkeypatch.delenv("BATTEN_IDENTITY_KEY", raising=False)
     with pytest.raises(ValueError, match="BATTEN_IDENTITY_KEY required"):
         embedded.EmbeddedHost.from_environment(Path("bundle"), Path("deployment"))

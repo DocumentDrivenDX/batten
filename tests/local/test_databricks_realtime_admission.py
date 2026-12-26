@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Callable, Generator
 from contextlib import asynccontextmanager
 from functools import partial
 from pathlib import Path
@@ -17,10 +17,10 @@ from batten.hosting.databricks import _serving, embedded
 from batten.hosting.databricks._capabilities import DatabricksBindings, with_realtime
 from batten.hosting.databricks._deployment import Deployment, load
 from batten.hosting.databricks._realtime import realtime_route
-from batten.hosting.databricks.embedded import EmbeddedHost
 from batten.hosting.databricks.identity import DatabricksIdentities
 from batten.realtime import Broker
 from batten.realtime import parse_channels as parse_realtime
+from batten.testing import FakeWorkspace, embedded_host
 from pgsupport import LOGIN, PgServer
 from starlette.applications import Starlette
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
@@ -61,7 +61,11 @@ class Anyone:
 
 
 def application(
-    host: Host, kind: str, bindings: DatabricksBindings, deployment: Deployment
+    host: Host,
+    kind: str,
+    bindings: DatabricksBindings,
+    deployment: Deployment,
+    release: tuple[Path, Path, str],
 ) -> ASGIApp:
     if kind != EMBEDDED:
         return standalone.create_app(
@@ -73,12 +77,16 @@ def application(
             KEEPALIVE,
             host.verify,
         )
-    batten = EmbeddedHost(
-        deployment,
-        host.server.conninfo(LOGIN, host.database),
+    assert host.workspace is not None
+    archive, directory, approval = release
+    batten = embedded_host(
+        archive,
+        directory,
+        approval,
+        workspace=host.workspace,
+        database=host.server.conninfo(LOGIN, host.database),
         origin=f"https://{HOST}",
         audit=host.path / "audit",
-        verifier=host.verify,
         bindings=bindings,
         realtime_keepalive=KEEPALIVE,
     )
@@ -122,7 +130,7 @@ async def served(
     assert asking is not None
     monkeypatch.setattr(_serving, "stage", staged(host.path))
     await ask_and_approve(deployment, asking, store)
-    app = application(host, kind, bindings, deployment)
+    app = application(host, kind, bindings, deployment, (archive, directory, approval))
     port = free_port()
     async with (
         serving(app, port),
@@ -139,15 +147,16 @@ def host(
     monkeypatch: pytest.MonkeyPatch,
     pg_server: PgServer,
     new_database: Callable[[bool], str],
-) -> Host:
-    found = Host(tmp_path, pg_server, new_database(True))
-    for module in (standalone, embedded):
-        monkeypatch.setattr(
-            module,
-            "DatabricksIdentities",
-            partial(DatabricksIdentities, clock=lambda: found.now),
-        )
-    return found
+) -> Generator[Host]:
+    with FakeWorkspace() as workspace:
+        found = Host(tmp_path, pg_server, new_database(True), workspace)
+        for module in (standalone, embedded):
+            monkeypatch.setattr(
+                module,
+                "DatabricksIdentities",
+                partial(DatabricksIdentities, clock=lambda: found.now),
+            )
+        yield found
 
 
 async def keepalives(reader: Reader, count: int) -> None:

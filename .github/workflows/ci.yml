@@ -88,6 +88,22 @@ jobs:
           uv run python scripts/check_versions.py
           uv run python scripts/check_tree_size.py
 
+  # ADR-024, ADR-025: serverless jobs also run on Linux aarch64.
+  locks-aarch64:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --frozen --all-packages --python 3.11
+      - name: Install the databricks-apps profile on Linux aarch64 and run the start check
+        run: uv run --no-sync python scripts/apps_profile.py
+      - name: Install the databricks-operator profile on Linux aarch64 and install tables from it
+        run: uv run --no-sync python scripts/operator_profile.py
+
   # Native PostgreSQL (pgserver), browser scenarios and the README quickstart,
   # split into parallel shards that each set up what they need. The two pytest
   # shards hold the slow directories (tests/local and tests/hosted, about ten

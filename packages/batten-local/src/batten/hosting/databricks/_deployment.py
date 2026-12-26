@@ -15,6 +15,7 @@ from batten.umf_postgres.local.prepared import PreparedCommand
 
 from . import _declared, _lock, _stores_binding
 from ._admission import check_admission
+from ._authors import check_authors
 from ._channels import PROFILE as PROFILE
 from ._channels import declared_settings
 from ._documents import (
@@ -199,6 +200,7 @@ class Deployment:
     invitations: InvitationsPlan | None = None
     wheels: tuple[_declared.Wheel, ...] = ()
     install: _declared.Install | None = None
+    authors: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         for function in sorted(self.jobs.functions if self.jobs else ()):
@@ -319,7 +321,7 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
         raise ValueError("environment approval digest differs")
     object_fields(
         env,
-        "kind id version application release host access publish roles data identityBindings"
+        "kind id version application release host access publish roles data identityBindings authors"
         + (" groupRoles" if "groupRoles" in env else "")
         + (" groupNames" if "groupNames" in env else ""),
         "environment",
@@ -433,6 +435,7 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
         invited,
         _declared.declared_wheels(app.get("wheels")),
         _declared.declared_install(app.get("install"), directory),
+        check_authors(env["authors"]),
     )
 
 
