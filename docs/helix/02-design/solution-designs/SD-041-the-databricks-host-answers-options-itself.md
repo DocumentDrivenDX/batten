@@ -193,5 +193,5 @@ it counts and never writes a row.
 | Question | Decision |
 | --- | --- |
 | Is one counter row a window enough? | Yes. A row for each request would let anonymous callers fill the audit. The count is exact; the row comes with the next `OPTIONS` or when the host closes. |
-| Is a cross-origin policy built? | Yes, optional and off by default, kept at the owner's decision. Origins are exact https only, reads only and never credentials. It has not been run on a workspace. |
+| Is a cross-origin policy built? | Yes. The owner was asked only whether to keep an optional policy and said to keep it. That it is off by default, takes exact https origins only, serves reads only and never allows credentials are the design's own choices. It has not been run on a workspace. |
 | Do the standalone and prepared hosts get it? | Yes, for one answer on every Databricks host. Their gate already refuses anonymous callers; they now answer `204`, with no row for each request. |
