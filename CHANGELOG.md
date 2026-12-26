@@ -7,6 +7,12 @@ separate GitHub prereleases (`runtime-v*`, `storage-v*`).
 
 ## 0.1.0a6 - 2026-12-25
 
+- The `databricks-apps` and `databricks-operator` host locks also list the Linux aarch64 (glibc 2.34 or later) CPython 3.11 wheels of every locked distribution, at the same versions, because serverless jobs run on Linux aarch64 or x86_64 as the platform chooses (ADR-024, ADR-025). No package and no version changes. The two new lock digests are approved by the owner, and ADR-024 and ADR-025 each gain one sentence saying so. What a consumer does:
+  - A Batten that carries the new Apps lock refuses an installation prepared under the old one. Prepare every existing deployment again and have its new environment digest approved again. The App's `requirements.txt` and its declared install hash change in the same step.
+  - Move each job definition's environment `dependencies`, which you write by hand into the printed JSON (see the jobs guide), to the new install file.
+  - The locks ship inside the `novirhyza-batten-local` wheel, so an application gets them only with a Batten release.
+  - An operator environment built from the old operator install file still passes on Linux x86_64 and macOS. A serverless attempt on Linux aarch64 needs the new file.
+  - A new dependency with compiled parts must publish wheels for both Linux machine types; `scripts/host_locks.py check` fails otherwise.
 - Known: `novirhyza-batten-lintel` pins `lintel-api==0.1.0a8`, which is not on the package index (it has 0.1.0a1, 0.1.0a6 and 0.1.0a7), so this one package cannot be installed from the index until `lintel-api` 0.1.0a8 is published, as with 0.1.0a5; the `lintel` extra of `novirhyza-batten-local` names it too. The other seven packages install.
 - Design records, nothing built: SD-038 (the embedded host on a container platform) is proposed, not accepted, and SD-039 and SD-040 stay proposals; SD-043 (the Databricks host binds an application's model and secrets) is accepted, with its statements about today's host code corrected.
 - The Databricks hosts answer `GET /session` with `id`, `name`, `email`, `roles` and, when group names are configured, `attributes`, and nothing else; before, the whole internal people entry went to the browser, `key` included. The local host is unchanged.

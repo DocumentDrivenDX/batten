@@ -3,7 +3,9 @@
 `write` resolves each profile from the packages' metadata, constrained to the
 development lock, and writes `<profile>.json` and its hash-checked install file
 `<profile>.txt`. `check` resolves again and fails when the result, the install
-file, or the decision record differs from what is committed.
+file, or the decision record differs from what is committed. Every locked distribution
+must have a wheel for every target of its profile; the Databricks profiles include
+Linux aarch64, where serverless jobs also run.
 
 The host's start check (`batten.hosting.databricks._lock.differences`) compares
 names and versions, and the digest of each installed RECORD with the `records`
@@ -51,6 +53,7 @@ OWN = {
     "novirhyza-batten-tether": "packages/batten-tether",
 }
 LINUX = {f"linux-x86_64-py{PYTHON}": "x86_64-manylinux_2_34"}
+LINUX_ARM = {f"linux-aarch64-py{PYTHON}": "aarch64-manylinux_2_34"}
 MACOS = {f"darwin-arm64-py{PYTHON}": "aarch64-apple-darwin"}
 HOOKS = {"typing-extensions": ("typing_extensions",)}
 TOOLING = {"pip": "24.0", "setuptools": "79.0.1"}
@@ -62,10 +65,16 @@ PLATFORMS = {
         "manylinux1_x86_64",
         "linux_x86_64",
     ],
+    "linux-aarch64": [
+        *(f"manylinux_2_{minor}_aarch64" for minor in range(34, 16, -1)),
+        "manylinux2014_aarch64",
+        "linux_aarch64",
+    ],
     "darwin-arm64": list(mac_platforms((14, 0), "arm64")),
 }
 MARKERS = {
     "linux-x86_64": "sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "linux-aarch64": "sys_platform == 'linux' and platform_machine == 'aarch64'",
     "darwin-arm64": "sys_platform == 'darwin' and platform_machine == 'arm64'",
 }
 
@@ -103,7 +112,7 @@ PROFILES = {
         tuple(
             ("authoring", name) for name in ("umf-access", "umf-codegen", "umf-weft")
         ),
-        LINUX,
+        {**LINUX, **LINUX_ARM},
         (
             (
                 "pip",
@@ -114,7 +123,7 @@ PROFILES = {
     "databricks-operator": Profile(
         ("authoring", "lakebase", "serving"),
         (),
-        {**MACOS, **LINUX},
+        {**MACOS, **LINUX, **LINUX_ARM},
         released=(UMF_RUNTIME,),
         application=False,
     ),
@@ -291,6 +300,10 @@ def merge(
         for item in parse_compiled(text).values():
             if wheels is not None:
                 item["hashes"] = installable(item, where, wheels)
+                if not item["hashes"]:
+                    raise ValueError(
+                        f"{item['name']} {item['version']} publishes no wheel for {where}"
+                    )
             key = (item["name"], item["version"])
             entry = entries.setdefault(
                 key, {"name": key[0], "version": key[1], "targets": [], "hashes": set()}
