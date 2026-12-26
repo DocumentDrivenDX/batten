@@ -16,7 +16,7 @@ from host_locks import OWN
 from workspace_host_names import COMPONENTS, SCHEMA, HostNames, app_info, workspace
 from workspace_stores import ROOT, databricks
 
-LOCAL_VERSION = "0.1.0a5"
+LOCAL_VERSION = "0.1.0a6"
 
 CHANNELS = {
     "realtime": {
