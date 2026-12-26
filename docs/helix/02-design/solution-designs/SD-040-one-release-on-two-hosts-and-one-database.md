@@ -30,7 +30,7 @@ ddx:
 
 # SD-040: One release on two hosts and one database
 
-**Status**: Accepted by the owner on 2026-12-25, as it stands, for the first release. Nothing in this
+**Status**: Proposed. Nothing in this
 record is built. It depends on SD-038 (a host for
 container platforms, the container host) and SD-039 (an OIDC sign-in verifier), which are designed beside it, and on
 [SD-034](SD-034-people-admitted-by-invitation.md) and
@@ -38,8 +38,8 @@ container platforms, the container host) and SD-039 (an OIDC sign-in verifier), 
 profile (section 5), carried by an ordinary UMF release once that change is reviewed and merged; the
 owner tags it and is asked then. Batten is read at `24080727`, UMF at `umf-v0.10.24`. The container host
 signs people only, never the batch identity (3.3, 3.4): that is the design, which
-the owner accepted. Section 4 lists what a fully compromised container host could still do, which the
-owner accepted for the first release (section 10). Section 3.6 is the removal rule for SD-038 and SD-039 too, and all three call its table the removals
+is proposed. Section 4 lists what a fully compromised container host could still do, which is
+proposed for the first release (section 10). Section 3.6 is the removal rule for SD-038 and SD-039 too, and all three call its table the removals
 table.
 
 ## 1. The question
@@ -617,7 +617,7 @@ design above, each item is marked **reading**, **forging** or **denying service*
 | 8 | See who is connected, and as which subject (`application_name` in `pg_stat_activity`), without the query text. It also sees every login name, the staff host's included, in `pg_stat_activity`, `pg_roles` and `pg_auth_members`; a login name gives nothing without its credential | reading |
 | 9 | Use the shared database's compute and connections until staff calls slow down or fail | denying service |
 | 10 | Start `joined` as often as it likes, with admission ids only; the job is idempotent but costs compute | denying service |
-| 11 | Leave forgeries that outlast the compromise. A link it writes keeps sending its pair to the chosen `invited:` id on a rebuilt host, because a link cannot be ended, only rebound by the operator. And through the automatic merge (SD-039 3.10), it can insert a current address in `identity_addresses` for any live, unended `invited:` person, and so claim that person for a later merge: whoever next signs in under a new pair with that address verified is merged into them, the attacker with an address it controls or a later invitee drawn into an id the attacker holds. If another person already holds the address, the merge is refused (`merge_ambiguous`) instead. It is a known limit of the accepted design, bounded as item 2 is: only `invited:` ids with no ended mark, only rows the outside role may insert, never a staff id; the operator's recovery below finds and clears the rows | forging (persists after the compromise) |
+| 11 | Leave forgeries that outlast the compromise. A link it writes keeps sending its pair to the chosen `invited:` id on a rebuilt host, because a link cannot be ended, only rebound by the operator. And through the automatic merge (SD-039 3.10), it can insert a current address in `identity_addresses` for any live, unended `invited:` person, and so claim that person for a later merge: whoever next signs in under a new pair with that address verified is merged into them, the attacker with an address it controls or a later invitee drawn into an id the attacker holds. If another person already holds the address, the merge is refused (`merge_ambiguous`) instead. It is a known limit of the proposed design, bounded as item 2 is: only `invited:` ids with no ended mark, only rows the outside role may insert, never a staff id; the operator's recovery below finds and clears the rows | forging (persists after the compromise) |
 
 **Closed by the design, and how.**
 
@@ -998,10 +998,9 @@ does not run.
 
 ## 10. Decisions for the owner at acceptance
 
-The owner accepted this record on 2026-12-25, as it stands, for the first release, answering the
-question below with "Yes, accept as it stands for the first release (recommended)".
+This record is proposed. The question below is for the owner.
 
-**Decided in this record; the owner accepted them.**
+**Decided in this record; proposed.**
 
 - The outside signer signs people only, never the batch identity (3.4). Its roles are limited to outside
   roles; in the database that limit takes effect when UMF's role rules exist (3.3).
