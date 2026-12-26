@@ -251,8 +251,8 @@ person arrived.
   admissions, not `people_added`, and is batch only. So **advance exclusion of someone not yet
   installed is lost on a per-person installation, as it is on a shared one for someone the host has
   never seen**. An application that today accepts an exclusion of an unknown login has to refuse it,
-  or keep it outside the grant record until the person is installed; which, is that application's
-  owner's decision. What an administrator does instead:
+  or keep it outside the grant record until the person is installed; which of the two is that
+  application's owner's decision. What an administrator does instead:
   - The operator runs `person-add`, then starts the host again; only then is the person in the map,
     and only then can they read anything. Before the restart they read nothing.
   - The administrator writes the exclusion as soon as the host has started again. Between that start
