@@ -3,7 +3,6 @@ from __future__ import annotations
 import logging
 from collections.abc import Generator
 from contextlib import contextmanager
-from types import SimpleNamespace
 from typing import Any
 
 import psycopg
@@ -19,6 +18,7 @@ from batten.umf_postgres.local.tables import install_tables
 from batten.vector import CollectionSpec, Item
 from hosted_fixtures import lakebase_fake
 from lakebase_fake import APP, LakebaseFake
+from marked import documents
 from pgsupport import q
 from table_deployment import MEMBERSHIPS, MODEL, PEOPLE
 from test_served_tables import CONFIGURATION
@@ -34,11 +34,7 @@ OPEN = (
 
 
 def deployment(data: DataBinding, schema: str = "batten_store") -> Any:
-    return SimpleNamespace(
-        stores=StoresPlan(schema, ("vector",)),
-        data=data,
-        artifact=SimpleNamespace(id="example.app"),
-    )
+    return documents(stores=StoresPlan(schema, ("vector",)), data=data)
 
 
 def superuser(fake: LakebaseFake, database: str) -> str:

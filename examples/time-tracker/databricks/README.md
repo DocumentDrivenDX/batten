@@ -214,14 +214,14 @@ declared in the bundle:
 ```sh
 export BATTEN_DATABASE_URL=...   # the runtime login, TLS
 export BATTEN_LEDGER_KEY=...
-batten-databricks permissions --schema batten_stores list --status pending
-batten-databricks permissions --schema batten_stores approve REQUEST --as user:operator@example.org
+batten-databricks permissions --schema batten_stores list BUNDLE DEPLOYMENT --status pending
+batten-databricks permissions --schema batten_stores approve BUNDLE DEPLOYMENT REQUEST --as user:operator@example.org
 ```
 
 Verify the ledger against the file, before serving or in CI, without deciding anything:
 
 ```sh
-batten-databricks permissions --schema batten_stores check --manifest permissions.json \
+batten-databricks permissions --schema batten_stores check BUNDLE DEPLOYMENT --manifest permissions.json \
   --application RELEASE_ID --resource reminders
 ```
 

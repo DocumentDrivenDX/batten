@@ -5,7 +5,7 @@ import asyncio
 import json
 import os
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 
 from batten.asgi.approval import decision_id
@@ -21,9 +21,10 @@ from batten.permissions import (
 )
 from batten.postgres import ConnectionSource, SourceSettings
 from batten.postgres.permissions import COMPONENT, LedgerKeys, PostgresEventStore
-from batten.umf_postgres.local.hosted_worker import require_tls_dsn
 
 from ._deployment import Deployment
+from ._installation import operator_session
+from ._relational import connection_for
 from ._stores import ledger_key
 
 Release = tuple[str, str]
@@ -36,7 +37,14 @@ def parser() -> argparse.ArgumentParser:
     top.add_argument("--schema", default="batten_store")
     top.add_argument("--ledger", default="default")
     sub = top.add_subparsers(dest="command", required=True)
-    listing = sub.add_parser("list")
+
+    def command(name: str, help: str | None = None) -> argparse.ArgumentParser:
+        made = sub.add_parser(name, help=help)
+        made.add_argument("bundle", type=Path)
+        made.add_argument("deployment", type=Path)
+        return made
+
+    listing = command("list")
     listing.add_argument("--application")
     listing.add_argument("--status")
     listing.add_argument(
@@ -45,17 +53,15 @@ def parser() -> argparse.ArgumentParser:
         help="only approved grants with a narrowed field that no check enforces",
     )
     for name in ("approve", "reject"):
-        decide = sub.add_parser(name)
+        decide = command(name)
         decide.add_argument("request", help="a request id or a unique prefix of one")
         decide.add_argument("--as", dest="person", required=True)
         decide.add_argument("--note", default="")
         decide.add_argument("--expires")
-    release = sub.add_parser(
+    release = command(
         "approve-release",
         help="approve the pending requests of one release whose keys are expected",
     )
-    release.add_argument("bundle", type=Path)
-    release.add_argument("deployment", type=Path)
     release.add_argument("--as", dest="person", required=True)
     release.add_argument(
         "--expect",
@@ -66,17 +72,17 @@ def parser() -> argparse.ArgumentParser:
     release.add_argument("--resource", action="append", default=[])
     release.add_argument("--note", default="")
     release.add_argument("--dry-run", action="store_true")
-    revoke = sub.add_parser("revoke")
+    revoke = command("revoke")
     revoke.add_argument("grant", help="a grant id, or the id of its request")
     revoke.add_argument("--as", dest="person", required=True)
     revoke.add_argument("--reason", required=True)
-    check = sub.add_parser("check")
+    check = command("check")
     check.add_argument("--manifest", type=Path, required=True)
     check.add_argument("--application", required=True)
     check.add_argument("--resource", action="append", default=[])
-    orphans = sub.add_parser("orphans")
+    orphans = command("orphans")
     orphans.add_argument("--live-applications", type=Path, required=True)
-    prune = sub.add_parser("prune")
+    prune = command("prune")
     prune.add_argument("--application", required=True)
     prune.add_argument("--as", dest="person", required=True)
     prune.add_argument("--reason", required=True)
@@ -424,8 +430,11 @@ async def run(
     dsn: str,
     keys: LedgerKeys,
     release: Release | None = None,
+    password: Callable[[], Awaitable[str]] | None = None,
 ) -> int:
-    source = ConnectionSource(SourceSettings(conninfo=dsn, schema=args.schema))
+    source = ConnectionSource(
+        SourceSettings(conninfo=dsn, schema=args.schema), password=password
+    )
     try:
         await source.prepare([COMPONENT])
         ledger = Ledger(PostgresEventStore(source, args.ledger, keys=keys), Policy())
@@ -444,13 +453,31 @@ def permissions_command(
 ) -> int:
     try:
         args = parser().parse_args(argv)
-        release = None
-        if args.command == "approve-release":
-            artifact = admit(args.bundle, args.deployment).artifact
-            release = (artifact.id, artifact.digest)
-        dsn = require_tls_dsn(os.environ["BATTEN_DATABASE_URL"])
+        session = operator_session(
+            args.bundle,
+            args.deployment,
+            admit,
+            lambda admitted: connection_for(admitted.data),
+            schema=args.schema,
+            ledger=args.ledger,
+        )
+        artifact = session.admitted.artifact
+        release = (
+            (artifact.id, artifact.digest)
+            if args.command == "approve-release"
+            else None
+        )
         keys = LedgerKeys(ledger_key(os.environ["BATTEN_LEDGER_KEY"]))
-        return asyncio.run(run(args, dsn, keys, release))
+        connection = session.connection
+        return asyncio.run(
+            run(
+                args,
+                connection.conninfo,
+                keys,
+                release,
+                connection.async_password,
+            )
+        )
     except (KeyError, OSError, ValueError, PermissionsError) as error:
         print(f"permissions refused: {error}", file=sys.stderr)
         return 2

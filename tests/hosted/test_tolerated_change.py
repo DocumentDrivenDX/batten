@@ -20,6 +20,7 @@ from batten.umf_postgres.local.tables import (
 )
 from hosted_fixtures import lakebase_fake
 from lakebase_fake import APP
+from marked import documents, mark, reach
 from test_tolerated_functions import (
     MODEL,
     NAMES,
@@ -76,7 +77,9 @@ Command = Callable[..., int]
 def migrate(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> Command:
     dsn = desk.fake.provisioning_dsn(desk.database)
     monkeypatch.setattr(_data_commands, "provisioning_dsn", lambda _: dsn)
-    admitted: Any = SimpleNamespace(data=SimpleNamespace(tables=True))
+    admitted: Any = documents(data=SimpleNamespace(tables=True))
+    reach(monkeypatch, dsn)
+    mark(dsn, admitted)
 
     def run(*options: str) -> int:
         argv = ["bundle", "deployment", "--login", APP, *options]

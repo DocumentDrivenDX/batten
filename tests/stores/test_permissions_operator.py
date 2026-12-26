@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from argparse import Namespace
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -40,13 +41,17 @@ async def host(store_database: str, ledger_keys: LedgerKeys) -> AsyncIterator[Le
     await source.aclose()
 
 
+def parsed(argv: list[str]) -> Namespace:
+    return parser().parse_args([argv[0], "app.bab", "deployment", *argv[1:]])
+
+
 async def cli(
     store_database: str,
     keys: LedgerKeys,
     capsys: pytest.CaptureFixture[str],
     *argv: str,
 ):
-    code = await run(parser().parse_args(list(argv)), store_database, keys)
+    code = await run(parsed(list(argv)), store_database, keys)
     assert code == 0
     return [json.loads(line) for line in capsys.readouterr().out.splitlines()]
 
@@ -100,7 +105,7 @@ async def test_the_cli_enforces_the_ledgers_rules(
     external = next(r for r in listed if r["risk"] == "external")["request"]
     with pytest.raises(PermissionsError, match="approval_self"):
         await run(
-            parser().parse_args([
+            parsed([
                 "approve",
                 external,
                 "--as",
@@ -111,13 +116,13 @@ async def test_the_cli_enforces_the_ledgers_rules(
         )
     with pytest.raises(ValueError, match="--as must name a person"):
         await run(
-            parser().parse_args(["approve", external, "--as", "ops"]),
+            parsed(["approve", external, "--as", "ops"]),
             store_database,
             ledger_keys,
         )
     with pytest.raises(PermissionsError, match="unknown_request"):
         await run(
-            parser().parse_args(["approve", "zz", "--as", "user:o@example.com"]),
+            parsed(["approve", "zz", "--as", "user:o@example.com"]),
             store_database,
             ledger_keys,
         )
@@ -267,7 +272,7 @@ async def test_check_compares_the_ledger_with_a_manifest_and_never_decides(
         args = ["check", "--manifest", str(manifest), "--application", "desk"]
         for name in resources:
             args += ["--resource", name]
-        code = await run(parser().parse_args(args), store_database, ledger_keys)
+        code = await run(parsed(args), store_database, ledger_keys)
         return code, [json.loads(x) for x in capsys.readouterr().out.splitlines()]
 
     with pytest.raises(ValueError, match="pass --resource"):

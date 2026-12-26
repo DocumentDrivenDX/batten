@@ -16,6 +16,7 @@ from psycopg.conninfo import conninfo_to_dict
 
 from ._deployment import Deployment
 from ._documents import bounded, digest, user_id
+from ._installation import Mode, Session, provisioning_session, record_release
 from ._relational import (
     DataBinding,
     connection_for,
@@ -35,7 +36,13 @@ def provision_command(admitted: Deployment, args: argparse.Namespace) -> None:
         raise ValueError(
             "this deployment installs tables with tables-migrate --install"
         )
-    admin = provisioning_connection(admitted.data)
+    session = provisioning_session(
+        admitted,
+        args,
+        Mode.CHECK if args.check else Mode.INSTALL,
+        provisioning_connection,
+    )
+    admin = session.connection
     if args.create_login_role:
         if admitted.data.pin is None:
             raise ValueError("--create-login-role applies to Lakebase only")
@@ -62,6 +69,7 @@ def provision_command(admitted: Deployment, args: argparse.Namespace) -> None:
         if admitted.stores is not None:
             asyncio.run(provision_stores(admitted, admin, [args.provision]))
             provider.link_outbox(admin.fresh_dsn())
+        record_release(session, [args.provision])
 
 
 def _probe(connection: Any) -> str:
@@ -202,17 +210,26 @@ def tables_command(argv: list[str], admit: Admit) -> int:
     args = parser.parse_args(argv)
     try:
         admitted = admit_tables(args, admit)
+
+        def session(mode: Mode) -> Session:
+            return provisioning_session(admitted, args, mode, provisioning_connection)
+
         if args.add_key or args.remove_key is not None:
+            session(Mode.RELEASE)
             return key_command(admitted.data, args)
         if args.add_person is not None:
+            session(Mode.RELEASE)
             return add_person_command(admitted, args)
-        return table_change(admitted.data, args)
+        return table_change(admitted.data, args, session)
     except (KeyError, OSError, ValueError, TypeError) as error:
         print(f"tables-migrate refused: {error}")
         return 2
 
 
-def table_change(data: DataBinding, args: argparse.Namespace) -> int:
+Opened = Callable[[Mode], Session]
+
+
+def table_change(data: DataBinding, args: argparse.Namespace, opened: Opened) -> int:
     if not args.install and (args.identity_key_file or args.identity_key_secret):
         raise ValueError("an identity key store goes with --install or --add-key")
     if args.user_id is not None or args.group:
@@ -221,10 +238,13 @@ def table_change(data: DataBinding, args: argparse.Namespace) -> int:
         own = {"bundle", "deployment", "login", "grant_batch"}
         if any(v not in (None, False) for k, v in vars(args).items() if k not in own):
             raise ValueError("--grant-batch runs alone")
+        opened(Mode.RELEASE)
         return grant_batch_command(data, args.login)
     if args.prepared_migration is not None:
-        run = prepared_plan if args.plan else prepared_migration
-        return run(args, data)
+        if args.plan:
+            opened(Mode.CHECK)
+            return prepared_plan(args, data)
+        return prepared_migration(args, data, opened)
     if (
         args.install
         or args.approve_digest is not None
@@ -235,6 +255,7 @@ def table_change(data: DataBinding, args: argparse.Namespace) -> int:
         )
     if args.config is None:
         raise ValueError("source planning requires --config")
+    opened(Mode.CHECK)
     return source_plan(args, data)
 
 
@@ -386,7 +407,9 @@ def prepared_plan(args: argparse.Namespace, data: DataBinding) -> int:
     return 0
 
 
-def prepared_migration(args: argparse.Namespace, data: DataBinding) -> int:
+def prepared_migration(
+    args: argparse.Namespace, data: DataBinding, opened: Opened
+) -> int:
     from batten.umf_postgres.local.tables import (
         apply_prepared_upgrade,
         install_prepared_tables,
@@ -425,6 +448,7 @@ def prepared_migration(args: argparse.Namespace, data: DataBinding) -> int:
         login=args.login,
         replay_head=args.expected_replay_head,
     )
+    marked = opened(Mode.INSTALL)
     with connect_once(provisioning_dsn(data), autocommit=True) as db:
         if args.install:
             try:
@@ -453,6 +477,7 @@ def prepared_migration(args: argparse.Namespace, data: DataBinding) -> int:
                     db, migration, binding, **pins, head=args.expected_head
                 )
             }
+    record_release(marked, [args.login])
     print(json.dumps(done))
     return 0
 

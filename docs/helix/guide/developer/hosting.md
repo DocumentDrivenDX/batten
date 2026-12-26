@@ -737,6 +737,37 @@ Lakebase deployment includes `databricks-sdk` (`pip install novirhyza-batten-loc
   elsewhere, with exact attributes, instead of creating them. The runtime role may `SET ROLE`
   to `batten_guard_runner` but inherits nothing from it. The same holds for `batten_guard_batch`
   when the release declares entitlements, and only then.
+### The installation marker
+
+A database says which installation it is. `batten_installation.marker` holds one row: an
+`installation` UUID minted at the first install, the documents' PostgreSQL `resource`, the
+`database` name, the `store_schema` and the permission `ledger` name. `batten_installation.releases`
+holds one row for each (application, revision, environment digest) an installation was moved to.
+The provisioning role writes them; the commands that write them grant read access to the `--login` roles (or the `--provision` role) they were given.
+
+Every operator command that reaches a database admits the documents, connects as they say, and
+compares them with the marker before it reads or writes anything else. It refuses with:
+
+- `installation_unmarked`: the database holds no marker. Run `stores-migrate`, `tables-migrate
+  --install` or `--provision` against it with the documents of the installation it belongs to.
+- `installation_mismatch: <field>`: `resource`, `database`, `store_schema` or `ledger` differs from
+  what the documents (or, for `permissions`, `--schema` and `--ledger`) say, or the release of the
+  documents is not in `releases` (`release`). Nothing was read or written.
+
+The commands that move an installation to a release write the marker when it is absent, refuse when it
+names another resource, database, store schema or ledger, and record the release when they succeed:
+`stores-migrate`, `tables-migrate` with `--install` or a prepared upgrade, and `--provision` (not
+`--provision --check`). The others only check: `permissions` (every subcommand), `platform`,
+`receipts-prune`, `person-release`, `tables-migrate` with `--add-person`, `--add-key`,
+`--remove-key` or `--grant-batch` (these also require the release), and `tables-migrate` planning
+(marker only). `tables-prepare` and `job-definitions` reach no database and check nothing;
+`lakebase-probe` and the host's own start are the App's profile. A database that holds an installation
+from before the marker gets one the next time `stores-migrate`, `tables-migrate` or `--provision`
+runs against it.
+
+Two empty databases installed from the same documents each get a marker with the same resource name:
+the marker tells a database from another installation's, not two installations of one set of documents.
+
 - **Agent sessions.** `"agent": {"schema": "batten_agent"}` in the stores binding's settings keeps
   Tether's session store (CONTRACT-033) in a schema of its own in the same database. It needs the
   `tether` extra. The host opens it at start, refuses one that is missing or at another revision,

@@ -5,7 +5,6 @@ import asyncio
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import httpx2 as httpx
@@ -27,6 +26,7 @@ from batten.umf_postgres.hosted import HostedConnection
 from batten.umf_postgres.local.tables import install_tables
 from hosted_fixtures import lakebase_fake
 from lakebase_fake import APP, ENDPOINT, PROVISIONER, LakebaseFake
+from marked import documents
 from psycopg import sql
 
 pytestmark = pytest.mark.integration
@@ -42,10 +42,9 @@ PERSON = {
 
 
 def deployment(*components: str) -> Any:
-    return SimpleNamespace(
+    return documents(
         stores=StoresPlan("batten_store", components or ("permissions",)),
         data=DataBinding(),
-        artifact=SimpleNamespace(id="example.app"),
     )
 
 
@@ -204,6 +203,8 @@ def test_one_provisioning_run_makes_every_schema_in_order(
 
     monkeypatch.setattr(_data_commands, "stage", stage)
     args = argparse.Namespace(
+        bundle=Path("bundle"),
+        deployment=Path("deployment"),
         provision=APP,
         check=False,
         adopt_roles=False,

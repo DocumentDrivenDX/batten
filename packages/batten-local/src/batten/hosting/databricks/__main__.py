@@ -37,6 +37,7 @@ from ._environment import (
     verifier_from_environment,
 )
 from ._gate import RequestGate
+from ._installation import Mode, operator_session, record_release
 from ._job import check_entry, own_entry, wheel_task
 from ._job_command import job_command
 from ._job_principal import application_id
@@ -222,16 +223,23 @@ def create_app(
 def stores_migrate_command(argv: list[str]) -> int:
     args = migrate_arguments(argv)
     try:
-        admitted = admit_operator(args.bundle, args.deployment)
+        session = operator_session(
+            args.bundle,
+            args.deployment,
+            admit_operator,
+            lambda admitted: provisioning_connection(admitted.data),
+            Mode.INSTALL,
+        )
         done = asyncio.run(
             provision_stores(
-                admitted,
-                provisioning_connection(admitted.data),
+                session.admitted,
+                session.connection,
                 args.login,
                 adopt_roles=args.adopt_roles,
                 platform_extensions=args.platform_extension,
             )
         )
+        record_release(session, args.login)
         print(json.dumps(done, sort_keys=True))
         return 0
     except (KeyError, OSError, ValueError) as error:

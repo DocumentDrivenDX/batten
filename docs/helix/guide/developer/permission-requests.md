@@ -153,14 +153,19 @@ in that release. Two operator paths share the ledger the host uses
 ```sh
 export BATTEN_DATABASE_URL=...   # TLS, a role `stores-migrate` was given with --login
 export BATTEN_LEDGER_KEY=...
-batten-databricks permissions list --status pending
-batten-databricks permissions approve <request id or prefix> --as user:ana@example.com
-batten-databricks permissions reject  <request id> --as user:ana@example.com --note "why"
-batten-databricks permissions revoke  <grant or request id> --as user:ana@example.com --reason "why"
-batten-databricks permissions check --manifest permissions.json --application <id> --resource <r>
-batten-databricks permissions orphans --live-applications live.json   # a JSON list of application ids
-batten-databricks permissions prune --application <id> --as user:ana@example.com --reason "removed"
+export BATTEN_ENVIRONMENT_SHA256=... BATTEN_POSTGRES_RESOURCE=...   # as every operator command
+batten-databricks permissions list BUNDLE DEPLOYMENT --status pending
+batten-databricks permissions approve BUNDLE DEPLOYMENT <request id or prefix> --as user:ana@example.com
+batten-databricks permissions reject  BUNDLE DEPLOYMENT <request id> --as user:ana@example.com --note "why"
+batten-databricks permissions revoke  BUNDLE DEPLOYMENT <grant or request id> --as user:ana@example.com --reason "why"
+batten-databricks permissions check BUNDLE DEPLOYMENT --manifest permissions.json --application <id> --resource <r>
+batten-databricks permissions orphans BUNDLE DEPLOYMENT --live-applications live.json   # a JSON list of application ids
+batten-databricks permissions prune BUNDLE DEPLOYMENT --application <id> --as user:ana@example.com --reason "removed"
 ```
+
+Every subcommand takes the two deployment documents, and none runs against a database they do not
+name: see [the installation marker](hosting.md#the-installation-marker). A refusal names
+`installation_unmarked` or `installation_mismatch` and the field that differs.
 
 `--schema` and `--ledger` select the store schema and ledger name. `--as` names the person acting,
 who holds the `operator` role for the command, so the ledger's rules still hold: nobody approves a
@@ -232,8 +237,8 @@ ledger refuses it only when it is the requester or one of the release's `authors
 submit a new revision to have it reviewed again.
 
 ```sh
-batten-databricks permissions list --unenforced --application <id>
-batten-databricks permissions revoke <grant id> --as user:ana@example.com --reason "narrowing not enforced"
+batten-databricks permissions list BUNDLE DEPLOYMENT --unenforced --application <id>
+batten-databricks permissions revoke BUNDLE DEPLOYMENT <grant id> --as user:ana@example.com --reason "narrowing not enforced"
 ```
 
 A release that stages messages in an action's transaction asks for two routine permissions per

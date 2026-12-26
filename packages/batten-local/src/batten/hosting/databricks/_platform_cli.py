@@ -26,10 +26,12 @@ from batten.platform import (
 from batten.platform.databricks import Binding, Check
 from batten.postgres import ConnectionSource, SourceSettings, StoreFamily
 from batten.postgres.platform import COMPONENT
+from batten.umf_postgres.hosted import HostedConnection
 from batten.umf_postgres.local.hosted_worker import require_tls_dsn
 
 from ._bundle import Rest, WorkspaceApi, run_cli
 from ._deployment import Deployment
+from ._installation import Session, operator_session
 from ._platform import PlatformOperator, service_for
 
 Admit = Callable[[Path, Path], Deployment]
@@ -133,7 +135,8 @@ async def audit(frame: str, fields: Mapping[str, str]) -> None:
     print(json.dumps({"frame": frame, **fields}, sort_keys=True))
 
 
-async def run(args: argparse.Namespace, admitted: Deployment) -> dict[str, object]:
+async def run(args: argparse.Namespace, session: Session) -> dict[str, object]:
+    admitted = session.admitted
     declared = admitted.settings.get("platform_assets")
     plan = admitted.stores
     if declared is None or plan is None or "platform" not in plan.components:
@@ -150,10 +153,7 @@ async def run(args: argparse.Namespace, admitted: Deployment) -> dict[str, objec
         profile,
     )
     source = ConnectionSource(
-        SourceSettings(
-            conninfo=require_tls_dsn(os.environ["BATTEN_PLATFORM_DATABASE_URL"]),
-            schema=plan.schema,
-        )
+        SourceSettings(conninfo=session.connection.conninfo, schema=plan.schema)
     )
     try:
         await source.prepare([COMPONENT])
@@ -201,7 +201,15 @@ async def run(args: argparse.Namespace, admitted: Deployment) -> dict[str, objec
 def platform_command(argv: list[str], admit: Admit) -> int:
     args = arguments(argv)
     try:
-        result = asyncio.run(run(args, admit(args.bundle, args.deployment)))
+        session = operator_session(
+            args.bundle,
+            args.deployment,
+            admit,
+            lambda _: HostedConnection(
+                require_tls_dsn(os.environ["BATTEN_PLATFORM_DATABASE_URL"])
+            ),
+        )
+        result = asyncio.run(run(args, session))
         print(json.dumps(result, sort_keys=True))
         return 0
     except AssetError as error:
