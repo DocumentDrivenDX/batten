@@ -158,24 +158,24 @@ It is one rule, but per-person installations need three changes for it to hold:
   receives the same `Actor` as today, so a role an application decides by principal, for example
   `fold_principal(actor.subject)` equal to a configured address, keeps working unchanged. Only person
   rows of the grant record change their key.
-- **Realtime `to` is not changed by slice 1.** A realtime publish `to=` is compared by equality with the
-  subscriber's `Actor.subject` (`realtime/sse.py` subscribes with `actor.subject`; `Broker._deliver` in
-  `realtime/_broker.py` compares it with `to`). Slice 1 leaves the `Actor` alone, so after slice 1 `to=`
-  still takes the sign-in principal: `user:<email>` on Databricks, the fixture login on the local host. A
-  permanent id passed as `to=` matches no subscriber: nothing is delivered and `publish` returns 0, with no
-  error. This is the same on per-person and shared installations. An application that publishes to the
-  subjects of its view grants must hold each person's login beside their id, because the map of installed
-  people is empty on a shared installation (below) and so cannot turn an id back into a login there.
-  - Recommendation: key the subscription by the permanent id as well, so `to=` takes the same string as a
-    grant's `subject` and `call.person_id`. The host already has the id when a person subscribes (the
-    value `EntitlementSource.person` returns), so the change is to pass it to `broker.subscribe` instead
-    of `actor.subject`. The operator's audience lists (`AudienceAccess`, which match `subject in
-    audience`) would stay keyed by principal, as an administrator types them. That is about half a day
-    and one more slice 1 item; it also changes what a subscriber's `subject` means in the broker's
-    per-subject cap and in the `realtime:subscribe:<channel>` audit rows, which still name the actor.
-  - **decision: owner.** Should a realtime publish `to=` take the permanent id from slice 1, replacing
-    the sign-in principal, with the audience lists staying keyed by principal? Until the owner answers,
-    this record's rule is the one above: `to=` is the sign-in principal.
+- **Realtime `to` takes the permanent id, in slice 1.** Decided by the coordinator under the owner's
+  answer 2 ("the permanent id everywhere", section 10), reported to the owner on the item. Today a
+  publish `to=` is compared by equality with the subscriber's `Actor.subject` (`realtime/sse.py`
+  subscribes with `actor.subject`; `Broker._deliver` in `realtime/_broker.py` compares it with `to`), so
+  a grant's id would match nobody: nothing is delivered and `publish` returns 0, with no error. From
+  slice 1 `to=` is the same string as a grant's `subject` and `call.person_id`, so a publish reaches the
+  people a view grant names, on per-person and shared installations alike.
+  - The host already has the id when a person subscribes (the value `EntitlementSource.person`
+    returns), so the change is to pass it to `broker.subscribe` instead of `actor.subject`. A person for
+    whom the host can name no id is refused the subscription, as a call is refused
+    `entitlement_unavailable`.
+  - A login passed as `to=` matches nobody from then on; this is one public form, with no second path.
+  - The operator's audience lists (`AudienceAccess`, which match `subject in audience`) stay keyed by
+    principal, as an administrator types them, and are checked against the actor before the id is
+    taken.
+  - The broker's per-subject cap counts by id. The `realtime:subscribe:<channel>` audit rows still name
+    the actor.
+  - About half a day, in slice 1.
 - **The map of installed people carries the id.** On a per-person installation an application keeps
   its rule 6 access rows by matching grant subjects to native roles through the map it is given in
   `execution(tables, people)`. Today that map gives role to login.
@@ -265,9 +265,11 @@ public method, `LocalRuntime.person_id(login: str) -> str | None`:
 - a test of a per-person installation may equally read `people[role].id` from the map the host hands
   the execution; the method is for shared directories, where that map is empty.
 
-`identities.permanent` stays in slice 1 and is not a name to build on. **decision: owner.** Should
-`LocalRuntime.person_id(login)` be public, and should `identities.permanent` be removed once it is?
-Recommended: yes to the first; remove the second in the slice after Atlas has moved.
+**Decided by the coordinator under the owner's answer 2 ("the permanent id everywhere", one public
+form), reported to the owner on the item:** `LocalRuntime.person_id(login)` is public and built in slice
+1. `identities.permanent` stays only as the shared-directory internals the method reads; it is not a
+public name, and an application, a fixture loader or a detach command calls `person_id`. Atlas moves to
+the public method.
 
 **A person row whose subject is no installed person.** After slice 1 the check at write refuses a person row
 whose `subject` is not of a permanent-id form (section 7). Two cases:
@@ -513,13 +515,13 @@ who have never signed in are unmapped.
 
 | Slice | Content | Days |
 | --- | --- | --- |
-| 1 | The decision. The source's `person` becomes `PersonIdentity.permanent_id` on every host (the `Actor`, and what a `groups` callable receives, do not change), with `entitled_as` and `LocalPeople.person` removed. Ids are named on per-person installations; the local host mints `local:` ids for every fixture person on either profile. The local host exposes, after `open`, the map it hands the execution, for an application's write after open and for tests (section 4). The app runner's `LocalIdentities` gains `permanent_id` and id storage in its data directory, so its `call.person_id` is filled at all. The map of installed people carries the pair id and login, from the roster or `people_added` on Databricks; the public factory signature changes to that pair, a new public type in `public-api.json`; and the local host builds the execution at `open`, or mints the ids in its constructor, so the ids exist first. The start guard and the check at write of section 7, which refuses a `fabricated:<login>` person row and accepts a well-formed id of nobody (section 4). `LocalRuntime.person_id(login)`, a public method that returns a fixture login's minted id on either profile; `identities.permanent` stays (section 4). Realtime `to` stays the sign-in principal in this slice; keying it by the id is a separate half day, only if the owner accepts it (section 3). Test fixtures re-keyed, per-person and shared on both hosts. | 2.5 to 3, plus 0.5 for realtime `to` if the owner accepts |
+| 1 | The decision. The source's `person` becomes `PersonIdentity.permanent_id` on every host (the `Actor`, and what a `groups` callable receives, do not change), with `entitled_as` and `LocalPeople.person` removed. Ids are named on per-person installations; the local host mints `local:` ids for every fixture person on either profile. The local host exposes, after `open`, the map it hands the execution, for an application's write after open and for tests (section 4). The app runner's `LocalIdentities` gains `permanent_id` and id storage in its data directory, so its `call.person_id` is filled at all. The map of installed people carries the pair id and login, from the roster or `people_added` on Databricks; the public factory signature changes to that pair, a new public type in `public-api.json`; and the local host builds the execution at `open`, or mints the ids in its constructor, so the ids exist first. The start guard and the check at write of section 7, which refuses a `fabricated:<login>` person row and accepts a well-formed id of nobody (section 4). `LocalRuntime.person_id(login)`, a public method that returns a fixture login's minted id on either profile; `identities.permanent` stays only as internals (section 4). Realtime `to` is keyed by the permanent id, about half a day (section 3). Test fixtures re-keyed, per-person and shared on both hosts. | 3 to 3.5 |
 | 2 | Lookup: `person_id` on CONTRACT-036's `UserIdentity` (local provider) and on the `people` capability's `Person`, which also reads `identity_pins`. An application whose person rows name people by email can use it to rewrite them to ids before it takes slice 1; one that decides such a role by principal instead needs no id (section 9). | 0.5 to 1 |
 | 3 | The grant record's person rows, allow and deny, moved in `person-link`'s transaction, with the counts in its audit row, and `person-end`'s delete (section 5), with SD-039's slices that build them; only if the owner accepts SD-039 | 0.5 |
 | 4 | The re-key command (section 7), only if a lasting installation exists when slice 1 lands | 0.5 |
 | 5 | Records, reference, guide and changelog (below) | 0.5 |
 
-**Total:** about 3.5 to 5 days, slices 3 and 4 included. Slices 1, 2, 4 and 5 build on main as it is
+**Total:** about 4 to 5.5 days, slices 3 and 4 included. Slices 1, 2, 4 and 5 build on main as it is
 and come after #319, which itself needs nothing from #315; nothing in SD-042 needs #315's identity
 source seam. Slice 3 waits for SD-039.
 The Databricks directory provider is not in it.
@@ -554,8 +556,8 @@ The Databricks directory provider is not in it.
   of nobody installed writes and matches nobody.
 - `LocalRuntime.person_id(login)` returns the minted id for a fixture login on a shared and a per-person
   directory, the same after a restart.
-- A realtime publish `to=` the sign-in principal reaches that person's subscription, and `to=` a
-  permanent id reaches none (or, if the owner accepts the change, the reverse).
+- A realtime publish `to=` a permanent id reaches that person's subscription, on both profiles, and
+  `to=` a login reaches none; a person with no id is refused the subscription.
 - The people lookup names a group person who has signed in, from `identity_pins`.
 - A deny row still wins.
 - Group rows unchanged.
@@ -663,11 +665,6 @@ The owner answered on 2026-12-25:
    record had recommended exclusions only.
 
 **Not decided.**
-- Whether a realtime publish `to=` takes the permanent id from slice 1 (section 3). Recommended: yes,
-  about half a day. Question: key realtime subscriptions by the permanent id, and leave audience lists
-  by principal?
-- Whether `LocalRuntime.person_id(login)` is public and `identities.permanent` is later removed
-  (section 4). Question: is a new public local accessor acceptable?
 - Whether a person row naming an id that `identity_links` has already rebound is
 refused at the write (section 5, a row written after the link). The check of section 7 tests the form
 of the id only; refusing a rebound id needs a check that reads `identity_links` on every person-row
