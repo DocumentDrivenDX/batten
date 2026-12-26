@@ -5,6 +5,7 @@ separate GitHub prereleases (`runtime-v*`, `storage-v*`).
 
 ## Unreleased
 
+- Fixed: an invitation's address and the signed-in address are compared by one rule. An address of ASCII characters only is compared after folding A to Z; an address with any other character is compared exactly, never folded; an address with a control character or over 254 characters matches nothing, and creating an invitation for one is refused as `malformed`. Before, both sides went through Python `lower()`, under which the Kelvin sign U+212A matched ASCII `k`, so a person signed in as `\u212aim@example.test` could redeem the invitation for `kim@example.test`. Operators: invitations already issued whose stored address has a non-ASCII letter, or that differ from the signed-in address in the case of a non-ASCII letter (`José@x` against `josé@x`), no longer match and answer `email_mismatch`; re-issue those invitations. Nothing else that matched before stops matching, and nothing new matches.
 - `OperationCall` gains `person_id`, the caller's permanent person id (SD-035 3.10). On a shared installation the host fills it for every person's call from its identity service, replacing anything a caller passed, and an execution or a hook reads `call.person_id`; it is `None` for batch and service actors and, until SD-042 slice 1 sets it there, on an installation with a database role per person. The identity services gain `permanent_id(actor)` (`PersonIdentity`), which the signer calls too. Nothing else changes.
 
 ## 0.1.0a6 - 2026-12-25

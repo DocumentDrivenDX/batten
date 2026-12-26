@@ -31,7 +31,7 @@ def test_a_single_use_invitation_keeps_only_the_hash_of_its_secret() -> None:
     assert id == invitation.id
     assert invitation.secret_hash == hash_secret(secret)
     assert secret not in repr(invitation)
-    assert invitation.email == "ana@example.test"
+    assert invitation.email == "Ana@Example.test"
     assert (invitation.limit, invitation.multiple) == (1, False)
     assert invitation.expires_at == NOW + timedelta(days=7)
     assert invitation.fields == ("title",)

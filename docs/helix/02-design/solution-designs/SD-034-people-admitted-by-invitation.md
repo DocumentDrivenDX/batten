@@ -257,7 +257,7 @@ The person opens the link, signed in as the host requires (5.4). The host then, 
 3. refuses a subject that was ever admitted with another platform user id, removed admissions included;
 4. if this person already joined by this invitation and was not removed, lets them in again; if they were
    removed, refuses;
-5. checks revocation, expiry, the address (compared after lowercasing the whole address) and the remaining uses;
+5. checks revocation, expiry, the address (an address of ASCII characters only is compared after folding A to Z; an address with any other character is compared exactly, never folded; an address with a control character or over 254 characters matches nothing) and the remaining uses;
 6. checks the given fields against the declared ones;
 7. records the admission, with the person's permanent id: the one of their user id's earlier admissions, or a new
    `invited:` one.
