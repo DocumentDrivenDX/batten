@@ -1,4 +1,4 @@
-"""How an invitation's address is compared (SD-039, 3.6)."""
+"""How an invitation's address is compared."""
 
 from __future__ import annotations
 
