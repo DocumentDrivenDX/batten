@@ -97,6 +97,29 @@ def call_facts(slots: Slots, inputs: object) -> AuditFacts
 ```
 
 
+### `CapabilityRefusal`
+
+*frozen dataclass.* Immutable record naming an unavailable capability requirement, its local name, its closed reason from `UNAVAILABLE_REASONS`, and error code `capability_unavailable`.
+
+```python
+class CapabilityRefusal:
+    capability: str
+    name: str
+    reason: str
+    code: str = 'capability_unavailable'
+```
+
+
+### `CapabilityUnavailableError`
+
+*class.* Raised when an unavailable optional capability is called at runtime; carries `code`, `capability`, `name`, `reason`, and `refusal`.
+
+```python
+class CapabilityUnavailableError(RuntimeError):
+    def __init__(self, capability: str, name: str, reason: str) -> None
+```
+
+
 ### `connection_routes_digest`
 
 *function.* A SHA-256 hex digest of the `batten.connection-routes/1` preimage: the application id, application digest, API digest and artifact digest, plus one `(operation, ..., ..., sha256)` row per route, sorted. Raises `ValueError` for invalid text, a malformed row, a last field that is not a 64-digit hex digest, no routes or a repeated operation.
@@ -462,6 +485,15 @@ class StandingIdentity(Identity, Protocol):
 ```python
 @contextmanager
 def surfaced(via: str, client: str | None=None) -> Generator[None]
+```
+
+
+### `UNAVAILABLE_REASONS`
+
+*constant.* The closed set of named reasons why a declared capability requirement is unavailable on a host (SD-047, SD-048): `needs_databricks`, `needs_person_in_databricks`, `no_provider_configured`, `not_built`, `system_not_supported`.
+
+```python
+UNAVAILABLE_REASONS = frozenset({'needs_databricks', 'needs_person_in_databricks', 'no_provider_configured', 'not_built', 'system_not_supported'})
 ```
 
 

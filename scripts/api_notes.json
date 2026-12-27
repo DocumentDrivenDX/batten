@@ -55,6 +55,9 @@
     "WORKSPACE_PERSON": "The prefix of a workspace person's permanent id, followed by their workspace user id. The one place it is defined (SD-035).",
     "INVITED_PERSON": "The prefix of the permanent id the host makes for a person admitted by invitation, followed by 32 random hex digits. No platform id has it, so the two kinds never collide (SD-034, SD-035).",
     "LOCAL_PERSON": "The prefix of the permanent id the local host mints for a development identity on a shared table installation, followed by 32 random hex digits, kept in the data directory. Only the local host signs it; a Databricks host refuses it (SD-035 3.8).",
+    "UNAVAILABLE_REASONS": "The closed set of named reasons why a declared capability requirement is unavailable on a host (SD-047, SD-048): `needs_databricks`, `needs_person_in_databricks`, `no_provider_configured`, `not_built`, `system_not_supported`.",
+    "CapabilityRefusal": "Immutable record naming an unavailable capability requirement, its local name, its closed reason from `UNAVAILABLE_REASONS`, and error code `capability_unavailable`.",
+    "CapabilityUnavailableError": "Raised when an unavailable optional capability is called at runtime; carries `code`, `capability`, `name`, `reason`, and `refusal`.",
     "PresenceVerifier": "Admits a call to a person-only operation (CONTRACT-037): `verify(call)` answers `None`, or the refusal code the gate returns as `denied`. `batten.presence.Presence` is the WebAuthn one."
   }
 }

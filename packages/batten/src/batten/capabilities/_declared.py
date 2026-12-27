@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from batten.agent import AgentDeclaration, parse_agents
 from batten.browser import Declaration as BrowserDeclaration
@@ -33,6 +33,11 @@ from batten.storage import parse_requirements as parse_storage
 from batten.tables.batch import BatchDeclaration, parse_batch_tables
 from batten.vector import CollectionSpec, parse_collections
 
+from ._optionality import (
+    CapabilityRequirement,
+    collect_requirements,
+    strip_optionality,
+)
 from ._people import parse_people
 
 
@@ -61,6 +66,7 @@ class Declared:
     directory: frozenset[str] = frozenset()
     invitations: InvitationsDeclaration | None = None
     executables: ExecutablesDeclaration | None = None
+    requirements: tuple[CapabilityRequirement, ...] = ()
 
 
 def _consumer(settings: Mapping[str, object]) -> str:
@@ -79,8 +85,8 @@ def _realtime(settings: Mapping[str, object]) -> tuple[RealtimeSpec, ...]:
 
 
 def parse_declared(settings: Mapping[str, object]) -> Declared:
-
-    return Declared(
+    settings, opt = strip_optionality(settings)
+    declared = Declared(
         parse_connections(settings.get("connections", ())),
         parse_requirements(settings.get("secrets", ())),
         parse_aliases(settings["model"]) if "model" in settings else (),
@@ -119,15 +125,26 @@ def parse_declared(settings: Mapping[str, object]) -> Declared:
         if "executables" in settings
         else None,
     )
+    return replace(declared, requirements=collect_requirements(declared, opt))
+
+
+def _req_map(declared: Declared) -> dict[tuple[str, str], bool]:
+    return {(r.capability, r.name): r.required for r in declared.requirements}
 
 
 def _egress(declared: Declared) -> list[Draft]:
+    req = _req_map(declared)
     found: dict[str, Draft] = {}
     by_host: dict[str, list[ConnectionSpec]] = {}
     for spec in declared.connections:
         if spec.host is None:
             key = f"egress/public/{spec.id}"
-            found[key] = Draft(key, _public_params(spec), True, "external")
+            found[key] = Draft(
+                key,
+                _public_params(spec),
+                req.get(("connections", spec.id), True),
+                "external",
+            )
         else:
             by_host.setdefault(spec.host, []).append(spec)
     for host, specs in by_host.items():
@@ -138,9 +155,11 @@ def _egress(declared: Declared) -> list[Draft]:
             asked = [getattr(s, name) for s in specs]
             if None not in asked:
                 params[name] = max(asked)
+        needed = any(req.get(("connections", s.id), True) for s in specs)
         key = f"egress/host/{host}"
-        found[key] = Draft(key, params, True, "external")
+        found[key] = Draft(key, params, needed, "external")
         for spec in specs:
+            spec_req = req.get(("connections", spec.id), True)
             for key, name, value in (
                 ("secrets/send", "purpose", spec.secret_purpose),
                 ("egress/person", "audience", spec.person_audience),
@@ -148,7 +167,7 @@ def _egress(declared: Declared) -> list[Draft]:
                 if value is not None:
                     pair = f"{key}/{value}@{host}"
                     drawn: dict[str, object] = {name: value, "host": host}
-                    found[pair] = Draft(pair, drawn, True, "credential")
+                    found[pair] = Draft(pair, drawn, spec_req, "credential")
     return list(found.values())
 
 
@@ -168,10 +187,15 @@ def _public_params(spec: ConnectionSpec) -> dict[str, object]:
 
 
 def _jobs(declared: Declared) -> list[Draft]:
+    req = _req_map(declared)
     by_function: dict[str, dict[str, list[object]]] = {}
+    needed: dict[str, bool] = {}
     for job in declared.jobs:
         entry = by_function.setdefault(job.function, {"jobs": [], "schedules": []})
         entry["jobs"].append(job.id)
+        needed[job.function] = needed.get(job.function, False) or req.get(
+            ("jobs", job.id), True
+        )
     for item in declared.schedules:
         entry = by_function.setdefault(item.function, {"jobs": [], "schedules": []})
         entry["schedules"].append({
@@ -179,13 +203,17 @@ def _jobs(declared: Declared) -> list[Draft]:
             "when": item.when,
             "timezone": item.timezone,
         })
+        needed[item.function] = needed.get(item.function, False) or req.get(
+            ("schedules", item.id), True
+        )
     return [
-        Draft(f"jobs/run-as/{name}", dict(entry), True, "standing")
+        Draft(f"jobs/run-as/{name}", dict(entry), needed.get(name, True), "standing")
         for name, entry in sorted(by_function.items())
     ]
 
 
 def _statements(declared: Declared) -> list[Draft]:
+    req = _req_map(declared)
     tables = {s.id: s.table for s in declared.sources}
     return [
         Draft(
@@ -196,14 +224,14 @@ def _statements(declared: Declared) -> list[Draft]:
                 "parameters": dict(s.parameters),
                 "limit": str(s.limit),
             },
-            True,
+            any(req.get(("governed_data", src), True) for src in s.sources),
             "data",
         )
         for s in declared.statements
     ]
 
 
-def _storage(requirement: StorageRequirement) -> Draft:
+def _storage(requirement: StorageRequirement, required: bool = True) -> Draft:
     risk = "data" if requirement.operations & {"write", "delete"} else "routine"
     return Draft(
         f"storage/resource/{requirement.resource}",
@@ -212,12 +240,12 @@ def _storage(requirement: StorageRequirement) -> Draft:
             "features": sorted(requirement.features),
             "concurrency_domain": requirement.concurrency_domain,
         },
-        True,
+        required,
         risk,
     )
 
 
-def _batch(declared: Declared) -> list[Draft]:
+def _batch(declared: Declared, required: bool = True) -> list[Draft]:
     batch = declared.batch
     if batch is None:
         return []
@@ -225,7 +253,7 @@ def _batch(declared: Declared) -> list[Draft]:
         Draft(
             f"tables/batch/{name}",
             {"access": "write" if name in batch.writes else "read"},
-            True,
+            required,
             "data",
         )
         for name in sorted(batch.operations)
@@ -235,15 +263,17 @@ def _batch(declared: Declared) -> list[Draft]:
 def _agents(declared: Declared) -> list[Draft]:
     """Each agent is asked for with its alias and step limit, and each of its tools apart
     (CONTRACT-033): a reviewer can approve the assistant and still refuse one operation."""
+    req = _req_map(declared)
     found: list[Draft] = []
     for agent in declared.agents:
+        needed = req.get(("agents", agent.id), True)
         params: dict[str, object] = {"alias": agent.alias, "max_steps": agent.max_steps}
-        found.append(Draft(f"agent/session/{agent.id}", params, True, "data"))
+        found.append(Draft(f"agent/session/{agent.id}", params, needed, "data"))
         found += [
             Draft(
                 f"agent/tool/{agent.id}/{entry.operation}",
                 {"name": entry.name, "always_ask": entry.always_ask},
-                True,
+                needed,
                 "data",
             )
             for entry in agent.tools
@@ -251,7 +281,7 @@ def _agents(declared: Declared) -> list[Draft]:
     return found
 
 
-def _invitations(declared: InvitationsDeclaration) -> Draft:
+def _invitations(declared: InvitationsDeclaration, required: bool = True) -> Draft:
     roles = {
         role: {
             "inviters": sorted(rule.inviters),
@@ -262,13 +292,14 @@ def _invitations(declared: InvitationsDeclaration) -> Draft:
         for role, rule in sorted(declared.roles.items())
     }
     params = {"roles": roles, "joined": declared.joined}
-    return Draft("invitations/admit/people", params, True, "external")
+    return Draft("invitations/admit/people", params, required, "external")
 
 
 def drafts_from(
     declared: Declared,
     browser_hosts: Mapping[str, Sequence[str]] | None = None,
 ) -> tuple[Draft, ...]:
+    req = _req_map(declared)
     found = _egress(declared) + _jobs(declared) + _agents(declared)
     found += [
         Draft(f"secrets/use/{s.purpose}", {}, s.required, "credential")
@@ -285,7 +316,7 @@ def drafts_from(
                     else {}
                 ),
             },
-            True,
+            req.get(("model", a.id), True),
             "data",
         )
         for a in declared.aliases
@@ -294,20 +325,25 @@ def drafts_from(
         Draft(
             f"notify/channel/{c.id}",
             {"kind": c.kind, "templates": list(c.templates)},
-            True,
+            req.get(("channels", c.id), True),
             "external",
         )
         for c in declared.channels
     ]
     found += [
-        Draft(f"realtime/channel/{c.id}", {"scope": c.scope}, True, "routine")
+        Draft(
+            f"realtime/channel/{c.id}",
+            {"scope": c.scope},
+            req.get(("realtime", c.id), True),
+            "routine",
+        )
         for c in declared.realtime
     ]
     found += [
         Draft(
             f"governed/table/{s.id}",
             {"table": s.table, "access": s.access, "columns": list(s.columns)},
-            True,
+            req.get(("governed_data", s.id), True),
             "data",
         )
         for s in declared.sources
@@ -321,7 +357,7 @@ def drafts_from(
                 "operations": sorted(m.operations),
                 "subscriptions": list(m.subscriptions),
             },
-            True,
+            req.get(("messaging", m.resource), True),
             "routine",
         )
         for m in declared.messages
@@ -330,7 +366,7 @@ def drafts_from(
         Draft(
             f"messaging/stage/{m.resource}",
             {"mode": m.mode, "subscriptions": list(m.subscriptions)},
-            True,
+            req.get(("messaging", m.resource), True),
             "routine",
         )
         for m in declared.messages
@@ -341,20 +377,33 @@ def drafts_from(
             f"vector/resource/{c.id}",
             {"dimensions": c.dimensions, "metric": c.metric}
             | ({"text": True} if c.text else {}),
-            True,
+            req.get(("vector_search", c.id), True),
             "routine",
         )
         for c in declared.collections
     ]
-    found += [_storage(r) for r in declared.storage] + _batch(declared)
-    if declared.people:
-        found.append(Draft("people/read/roster", {}, True, "data"))
     found += [
-        Draft(f"directory/read/{kind}", {}, True, "data")
+        _storage(r, req.get(("storage", r.resource), True)) for r in declared.storage
+    ] + _batch(declared, req.get(("batch_tables", "batch_tables"), True))
+    if declared.people:
+        found.append(
+            Draft("people/read/roster", {}, req.get(("people", "people"), True), "data")
+        )
+    found += [
+        Draft(
+            f"directory/read/{kind}",
+            {},
+            req.get(("directory", "directory"), True),
+            "data",
+        )
         for kind in sorted(declared.directory)
     ]
     if declared.invitations is not None:
-        found.append(_invitations(declared.invitations))
+        found.append(
+            _invitations(
+                declared.invitations, req.get(("invitations", "invitations"), True)
+            )
+        )
     if declared.graph is not None:
         graph = declared.graph
         params: dict[str, object] = {
@@ -362,15 +411,17 @@ def drafts_from(
             "edge_types": sorted(graph.edge_types),
             "history": graph.history,
         }
-        found.append(Draft(f"graph/resource/{graph.graph}", params, True, "routine"))
-        found.append(Draft(f"graph/write/{graph.graph}", params, True, "data"))
+        greq = req.get(("graph_data", graph.graph), True)
+        found.append(Draft(f"graph/resource/{graph.graph}", params, greq, "routine"))
+        found.append(Draft(f"graph/write/{graph.graph}", params, greq, "data"))
     if declared.ontology is not None:
+        oreq = req.get(("ontology", "ontology"), True)
         found += [
-            Draft(f"ontology/read/{m}", {}, True, "data")
+            Draft(f"ontology/read/{m}", {}, oreq, "data")
             for m in sorted(declared.ontology.modules)
         ]
         found += [
-            Draft(f"ontology/invoke/{a}", {}, True, "data")
+            Draft(f"ontology/invoke/{a}", {}, oreq, "data")
             for a in sorted(declared.ontology.actions)
         ]
     if declared.consumer:
@@ -378,13 +429,12 @@ def drafts_from(
             Draft(
                 f"services/consumer/{declared.consumer}",
                 {"consumer": declared.consumer},
-                True,
+                req.get(("service_binding", declared.consumer), True),
                 "data",
             )
         )
     if declared.browser is not None:
-        browser = declared.browser
-        bound = browser_hosts or {}
+        browser, bound = declared.browser, browser_hosts or {}
         found += [
             Draft(
                 f"browser/source/{s.id}",
@@ -394,7 +444,7 @@ def drafts_from(
                     "max_pages": browser.max_pages,
                     "hosts": sorted(bound.get(s.id, ())),
                 },
-                True,
+                req.get(("browser", s.id), True),
                 "external",
             )
             for s in browser.sources
@@ -404,7 +454,7 @@ def drafts_from(
             Draft(
                 f"executables/tool/{t.id}",
                 {"args": list(t.args), "timeout_ms": t.timeout_ms, "network": "none"},
-                True,
+                req.get(("executables", t.id), True),
                 "external",
             )
             for t in declared.executables.tools
@@ -423,6 +473,13 @@ def drafts_from(
             for r in declared.platform.requirements
         ]
     return tuple(found)
+
+
+def capability_requirements(
+    settings: Mapping[str, object],
+) -> tuple[CapabilityRequirement, ...]:
+    """Return all declared capability requirements with their `required` flags."""
+    return parse_declared(settings).requirements
 
 
 def permission_drafts(
