@@ -135,9 +135,18 @@ From section 6 of the accepted design (detailed in `provider-seams.md` section 8
 7. **Jobs.** Declared scheduler limits, PostgreSQL `Store` and worker for a host without Databricks,
    and a conformance suite for `Backend`.
 
-The parts that run on PostgreSQL everywhere (notifications, messages, realtime, vector, services,
-permissions) only get their registry entry. Ontology, graph, platform assets, browser, and
-executables are declared unavailable by name until built or qualified for the host.
+The parts that run on PostgreSQL everywhere (graph, notifications, messages, realtime, services,
+permissions, and vector where the database has `pgvector`) stay available (`Same` in
+[SD-047](SD-047-a-host-without-databricks.md) section 3) and only need their registry entry; graph
+also moves out of `DatabricksBindings` into approved host settings (vector is declared unavailable
+by name if `pgvector` is not installed). Ontology (Arras) stays available (`Same`) when an external
+Arras deployment is configured and reachable without requiring a person's Databricks sign-in, and
+is declared unavailable by name only when no such external Arras provider is configured or its
+gateway requires Databricks sign-in. Platform assets (Databricks bundles) are declared unavailable
+by name on a host without Databricks (`needs_databricks`) and stay available as an operator tool on
+a connected host. Browser and executables (own programs) are declared unavailable by name until
+qualified for the target host system (and, for executables, where the target system provides the
+required isolation).
 
 The interface-cleaning order above complements the product delivery order in
 [SD-047](SD-047-a-host-without-databricks.md) section 7: app tables already have a named provider in

@@ -41,11 +41,11 @@ Let an application read or change organisation tables, such as Unity Catalog tab
 
 ## Scope and Boundaries
 
-Version 1 is table reads and, where declared, writes through the platform's SQL interface. A person may choose among warehouses the operator offers. The choice is kept for that person and does not grant access. Lineage, table creation, grants administration and bulk export are outside version 1. A service identity is never used for reads: a call without a person's credential is refused.
+Version 1 is table reads and, where declared, writes through the platform's SQL interface. On the current Databricks-backed surface, a person may choose among warehouses the operator offers; the choice is kept for that person and does not grant access (cross-provider warehouse configuration and BigQuery read-only requirements are described prospectively in *Cross-provider and BigQuery requirements* below, while keeping current warehouse and result contracts intact until replacements are reviewed). Lineage, table creation, grants administration and bulk export are outside version 1. A service identity is never used for reads: a call without a person's credential is refused.
 
 Built in `batten.governed`; see [the guide](../../guide/developer/governed-data.md). Differences from the first design: the host settings key is `governed_data` (its value holds `sources`); the client does not take a SQL statement (a named statement is declared and reviewed, then run by id). `Source.query(columns, where=, order_by=, limit=)` builds a parameterized `SELECT` over the declared table, and `insert`, `update` and `delete` build parameterized writes, so a statement cannot name an undeclared table by construction and `columns` is enforced, not only checked. Filters are equality joined by AND; `update` and `delete` refuse an empty filter.
 
-Version 0.2.0 adds named statements and a grants report, both built, and designs delegated person credentials, which are not built. The additions are optional, so the capability stays `batten.data.catalog/1` (CONTRACT-001: additive changes keep the major).
+Version 0.2.0 adds named statements and a grants report, both built, and records accepted cross-provider requirements and delegated person credentials, which are not built. The additions are optional, so the capability stays `batten.data.catalog/1` (CONTRACT-001: additive changes keep the major).
 
 ## Normative Surface
 
@@ -58,9 +58,9 @@ Place the settings at `CapabilityRequirement.settings` with parent interface
 `binding.settings` through CONTRACT-004; the application never names a backend,
 address or credential.
 
-`statements` is an optional list of `{id, text, parameters?, limit?}`, the reviewed reads that one table cannot answer, such as joins and totals:
+`statements` is an optional list of `{id, text, parameters?, limit?}`, the reviewed reads that one table cannot answer, such as joins and totals (current Databricks/SQLite 0.2.0 syntax; see *Cross-provider and BigQuery requirements* below for prospective per-statement dialect and provider-checked parameter syntax):
 
-- `text` is one `SELECT`. It names a table only as `{source-id}`, a source from the same declaration, and a value only as `:parameter`.
+- `text` is one `SELECT`. It names a table only as `{source-id}`, a source from the same declaration, and on the current Databricks/SQLite surface names a value only as `:parameter`.
 - `parameters` maps each name to `string`, `integer`, `number` or `boolean`. The names must be exactly the ones the text uses.
 - `limit` is the most rows returned, 1 to 1000, default 100.
 
@@ -84,7 +84,7 @@ address or credential.
 2. Only declared tables are reachable; a statement naming another table is refused before it is sent.
 3. Reads state the platform and the time they were served, so staleness is visible.
 4. `write` is never implied by `read`; a write needs its own declaration and the platform's own grant.
-5. The operator offers one warehouse, or a list that includes that warehouse as the default. One configured `warehouse_id` uses that warehouse for every statement and refuses a choice, including when the stores binding lists `settings`. The host attaches the settings store only when more than one warehouse is offered. A deployment that does not keep the settings store does the same.
+5. *Current Databricks warehouse selection (rules 5–7; preserved until the breaking migration out of the common port is separately reviewed — see Cross-provider and BigQuery requirements below).* The operator offers one warehouse, or a list that includes that warehouse as the default. One configured `warehouse_id` uses that warehouse for every statement and refuses a choice, including when the stores binding lists `settings`. The host attaches the settings store only when more than one warehouse is offered. A deployment that does not keep the settings store does the same.
 6. A choice is one row in the store family's `person_settings` table, keyed by the application, the person and the setting name `warehouse`. The value is the warehouse id. The row is not a grant. Another person's session cannot read or replace it.
 7. A statement is sent only when the warehouse is in the operator's current list. No stored choice uses the default. An id that was never offered, or is no longer offered, sends nothing.
 
@@ -102,6 +102,60 @@ address or credential.
    - A write is `uncertain` unless the platform says that it succeeded or that it failed. This also holds when the host lost the platform's answer, and when the platform only says that the write was cancelled. It may have happened, so a caller looks at the table before repeating it. Batten never repeats a write.
    - A read result that comes in several parts is returned whole, up to the limit, or not at all.
 12. Unity Catalog reporting waits for the Databricks slice. Until then `DatabricksSql` reports every source as `unknown`.
+
+### Cross-provider and BigQuery requirements (accepted design, not built)
+
+The sections above specify the current built `batten.data.catalog/1` (version 0.2.0) surface for
+Databricks SQL and the local SQLite test catalog: `Catalog.choose_warehouse` and
+`Catalog.warehouses`, three-part `[A-Za-z0-9_]+` table names, `:parameter` syntax without an
+explicit dialect field, and the existing `Result` and error contracts. Those built contracts
+remain in force until their replacements are separately reviewed.
+
+The requirements below capture the accepted multi-provider direction from
+[SD-047](../solution-designs/SD-047-a-host-without-databricks.md) section 4 and
+[SD-048](../solution-designs/SD-048-pluggable-providers.md) for non-Databricks governed
+warehouses (starting with BigQuery, read-only):
+
+- **Provider admission bar.** A governed warehouse provider may be added only if it enforces a
+  credential of the signed-in person on every call and refuses calls without one (never falling
+  back to an application or service identity), binds parameter values natively without
+  interpolating SQL text, enforces row and time limits with cancellation support, and passes the
+  shared governed-data conformance suite with two people who hold different grants (run against
+  SQLite and Databricks before adding BigQuery or Snowflake). Open-source Unity Catalog is not
+  offered as a replacement (no query engine and no row or column rules), and SQLite stays
+  test-only and is never offered on a host outside Databricks.
+- **Dialect and SQL syntax (no translation).** Each declared statement names its SQL dialect, and
+  Batten never translates SQL across dialects. Parameter markers and table/identifier syntax are
+  checked by the bound provider rather than hardcoded to Databricks/SQLite rules (`:parameter`
+  and `[A-Za-z0-9_]+` segments).
+- **Operator mapping and provider settings.** Applications declare logical sources; the operator
+  maps logical source names to physical tables in approved host settings. Provider-specific
+  compute selection (such as a Databricks warehouse id) belongs in provider settings rather than
+  the portable application declaration or common governed-data port.
+- **BigQuery read-only admission and runtime rules (first non-Databricks warehouse).**
+  - *Read-only in v1:* BigQuery is admitted only for `read` sources; any declaration requesting
+    `write` against BigQuery is refused at admission. Writing waits for a later revision or
+    Snowflake when required.
+  - *Signed-in person's credential only:* Queries run with an exchanged company sign-in token
+    scoped to BigQuery (federated identity; no Google account per person). There is no fallback
+    to an application or service identity and no `secureContext` shared-account impersonation.
+  - *Row and column rules:* Row-level access policies match the person's sign-in identity rather
+    than email address. When no row policy names a person, BigQuery returns silent empty results
+    rather than a permission error.
+  - *Table names:* Hyphens are permitted in the first segment (project id) of a three-part table
+    name (`project.dataset.table`).
+  - *Per-query byte limit:* The operator configures a per-query byte limit enforced by the
+    BigQuery provider on every query.
+- **Prerequisites and deferred review items.** BigQuery depends on three prerequisites: an
+  encrypted session renewal key in PostgreSQL with its encryption key outside the database
+  (*Session renewal key* below), per-provider audience-scoped token isolation (*Per-provider
+  token isolation* below and [SD-048](../solution-designs/SD-048-pluggable-providers.md)), and
+  removing Databricks warehouse choice from the common governed-data port. The exact API,
+  schema, and migration shapes are left open for separate contract review (see
+  [SD-048](../solution-designs/SD-048-pluggable-providers.md) section 6): migrating existing
+  consumers off `choose_warehouse` / `warehouses`, the `dialect` and operator source-mapping
+  declaration schemas, provider-checked parameter syntax, optional `decimal` representation, and
+  whether `absent_or_denied` is added to the error table.
 
 ### Delegated person credentials (database roles and session renewal keys are designed, not built)
 
@@ -175,3 +229,4 @@ BigQuery or Snowflake). See [SD-047](../solution-designs/SD-047-a-host-without-d
 1. Whether Arras or Weft is the provider for Unity Catalog, or a Databricks-specific module. Resolved for now: a small Databricks SQL executor (`batten.governed.databricks`).
 2. Whether `columns` is enforced by Batten or only checked. Resolved: enforced; an undeclared column is `source_refused` before anything is sent.
 3. Which Unity Catalog interface answers the grants report for a person with that person's own token. Open: settle it in the Databricks slice, on a workspace.
+4. Migration and API shape for cross-provider governed data (removing `choose_warehouse` / `warehouses` from the common port, `dialect` and operator source-to-table mapping schemas, optional `decimal` representation, and whether `absent_or_denied` is added). Open: separate contract review before implementing BigQuery (see [SD-048](../solution-designs/SD-048-pluggable-providers.md) section 6).
