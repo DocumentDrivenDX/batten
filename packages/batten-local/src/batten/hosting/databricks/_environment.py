@@ -7,7 +7,7 @@ from batten.umf_postgres.hosted_tables import host_material
 from batten.umf_postgres.signing import decode
 
 from ._credentials import CEILING_SECONDS
-from ._deployment import LOCK, OPERATOR, Deployment, check_installed, load
+from ._deployment import OPERATOR, Deployment, check_installed, load
 from ._stores import ledger_key, needs_key
 from .identity import TokenVerifier, WorkspaceMe
 
@@ -30,13 +30,13 @@ def refuse_removed() -> None:
     )
 
 
-def admit(bundle: Path, deployment: Path, profile: str = LOCK) -> Deployment:
-    if profile == LOCK:
+def admit(bundle: Path, deployment: Path, profile: str | None = None) -> Deployment:
+    if profile is None:
         refuse_removed()
     admitted = load(deployment, bundle, os.environ["BATTEN_ENVIRONMENT_SHA256"])
     if os.environ["BATTEN_POSTGRES_RESOURCE"] != admitted.resource:
         raise ValueError("selected PostgreSQL resource differs from deployment")
-    check_installed(admitted.wheels, admitted.install, profile)
+    check_installed(admitted.wheels, admitted.install, profile or admitted.profile)
     return admitted
 
 

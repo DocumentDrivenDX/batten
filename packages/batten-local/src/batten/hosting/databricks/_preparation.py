@@ -26,6 +26,7 @@ from ._deployment import (
     IDENTITY,
     JOBS_MODULE,
     JOBS_REQUIREMENTS,
+    LOCK,
     MAX_ARCHIVE,
     MODULE,
     RENDERER,
@@ -266,6 +267,7 @@ def prepare(
     wheels: Path | None = None,
     source: Path | None = None,
     published: Published | None = None,
+    profile: str = LOCK,
 ) -> str:
     """`data` selects the app-data provider (the prepared worker by DSN when omitted). An
     `embedded` deployment has no renderer files: the application serves its own pages.
@@ -329,7 +331,9 @@ def prepare(
                 ],
                 "artifacts": artifacts,
                 "hooks": hooks,
-                **declare_install(source or folder.parent, wheels, folder, published),
+                **declare_install(
+                    source or folder.parent, wheels, folder, published, profile
+                ),
             },
         ),
     )
@@ -365,7 +369,7 @@ def prepare(
                 ],
                 "identity": IDENTITY,
                 "limits": {"bytes": 1_048_576, "items": 1000, "depth": 32},
-                "cohort": installed_cohort(),
+                "cohort": installed_cohort(profile),
                 "bindings": [
                     {
                         "consumer": consumer,

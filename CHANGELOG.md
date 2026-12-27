@@ -5,6 +5,7 @@ separate GitHub prereleases (`runtime-v*`, `storage-v*`).
 
 ## Unreleased
 
+- A Databricks App that serves MCP runs in its own locked profile, `databricks-apps-mcp` (ADR-027): the `databricks-apps` set plus `novirhyza-batten-mcp` and the official MCP SDK's closure (ten distributions, one with a compiled extension). The `databricks-apps` lock and its digest do not change. `prepare_databricks_app.py --profile databricks-apps-mcp` pins that lock's cohort in the host descriptor and writes its install file; the host checks the installed environment against the lock the deployment pins. CI installs the profile on Python 3.11 and serves a declared operation as an MCP tool from it (`scripts/apps_mcp_profile.py`).
 - The local host serves a bundle's operations as MCP tools on stdio: `batten run BUNDLE --mcp-catalog FILE` signs in the local fixture person and runs `batten.mcp`'s stdio transport. It needs the new `mcp` extra of `novirhyza-batten-local`, which, like `tether` and `lintel`, is in neither host lock.
 - `OperationCall` gains `person_id`, the caller's permanent person id (SD-035 3.10). On a shared installation the host fills it for every person's call from its identity service, replacing anything a caller passed, and an execution or a hook reads `call.person_id`; it is `None` for batch and service actors and, until SD-042 slice 1 sets it there, on an installation with a database role per person. The identity services gain `permanent_id(actor)` (`PersonIdentity`), which the signer calls too. Nothing else changes.
 

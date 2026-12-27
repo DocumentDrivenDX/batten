@@ -6,7 +6,9 @@ import sys
 from pathlib import Path
 
 from batten.hosting.databricks._deployment import (
+    APPS,
     EMBEDDED,
+    LOCK,
     STANDALONE,
     bounded,
     object_fields,
@@ -108,6 +110,13 @@ def main() -> None:
         help="also write the operator's install file here, outside the App source: "
         "Batten's own wheels and the databricks-operator lock (ADR-025)",
     )
+    parser.add_argument(
+        "--profile",
+        choices=APPS,
+        default=LOCK,
+        help="the App's lock: databricks-apps, or databricks-apps-mcp for an App that "
+        "serves MCP (ADR-027)",
+    )
     args = parser.parse_args()
     if args.operator_install is not None:
         if args.operator_install.resolve().is_relative_to(
@@ -136,6 +145,7 @@ def main() -> None:
         wheels=args.wheels,
         source=args.app_source,
         authors=authors,
+        profile=args.profile,
     )
     print(digest)
     print(authors_notice(authors), file=sys.stderr)
