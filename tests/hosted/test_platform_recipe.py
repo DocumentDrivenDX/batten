@@ -67,7 +67,9 @@ def test_the_documented_order_installs_tables_beside_pgvector(
     target: Any = SimpleNamespace(
         stores=StoresPlan("batten_store", ("vector",)),
         data=DataBinding(HOSTED),
-        artifact=SimpleNamespace(id="example.app"),
+        artifact=SimpleNamespace(id="example.app", digest="r1"),
+        resource="postgres:desk",
+        environment_sha256="e" * 64,
         source=model.read_bytes(),
     )
     dsn = desk.fake.provisioning_dsn(desk.database)
