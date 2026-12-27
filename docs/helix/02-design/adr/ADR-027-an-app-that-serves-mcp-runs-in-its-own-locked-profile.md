@@ -69,6 +69,12 @@ dependency.
    serve them. The local host serves MCP over stdio from an extra that no host lock holds,
    as `tether` and `lintel` are.
 
+7. **Its install file is not tracked.** The repository holds the lock, not a copy of the
+   install file derived from it: `host_locks.py requirements databricks-apps-mcp` and
+   `prepare_databricks_app.py --profile databricks-apps-mcp` produce it, and `host_locks.py check`
+   compares the lock with the packages' metadata and the decision record as for the others. The
+   copy would keep the tracked data files over the repository's size limit.
+
 ## Approved locks
 
 | Profile | Lock digest |
