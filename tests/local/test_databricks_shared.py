@@ -223,12 +223,10 @@ def test_an_embedded_host_reads_the_key_from_the_environment(
     stubbed(embedded, monkeypatch, SHARED_JOBS)
     given: list[object] = []
 
-    def construct(
-        _host: object, *_: object, identity_key: str | None, **__: object
-    ) -> None:
-        given.append(identity_key)
+    def construct(_host: object, *arguments: object) -> None:
+        given.append(arguments[-1])
 
-    monkeypatch.setattr(embedded.EmbeddedHost, "__init__", construct)
+    monkeypatch.setattr(embedded.EmbeddedHost, "_setup", construct)
     monkeypatch.delenv("BATTEN_IDENTITY_KEY", raising=False)
     with pytest.raises(ValueError, match="BATTEN_IDENTITY_KEY required"):
         embedded.EmbeddedHost.from_environment(Path("bundle"), Path("deployment"))

@@ -25,7 +25,6 @@ from ._deployment import EMBEDDED, Deployment
 from ._environment import (
     admit,
     audit_from_environment,
-    authors_from_environment,
     identity_key_from_environment,
     key_from_environment,
     material_from_environment,
@@ -89,8 +88,12 @@ class _Front:
 
 
 class EmbeddedHost:
-    def __init__(
-        self,
+    def __init__(self, *_: object, **__: object) -> None:
+        raise TypeError("an EmbeddedHost is made by EmbeddedHost.from_environment")
+
+    @classmethod
+    def _create(
+        cls,
         deployment: Deployment,
         database: HostedConnection | str,
         *,
@@ -99,12 +102,43 @@ class EmbeddedHost:
         verifier: TokenVerifier | None,
         bindings: DatabricksBindings | None = None,
         ledger_key: bytes | None = None,
-        authors: tuple[str, ...] = (),
         limits: Limits | None = None,
         liveness: str = "/healthz",
         realtime_keepalive: float = 15.0,
         host_material: bytes | None = None,
         identity_key: str | None = None,
+    ) -> EmbeddedHost:
+        host = object.__new__(cls)
+        host._setup(
+            deployment,
+            database,
+            origin,
+            audit,
+            verifier,
+            bindings,
+            ledger_key,
+            limits,
+            liveness,
+            realtime_keepalive,
+            host_material,
+            identity_key,
+        )
+        return host
+
+    def _setup(
+        self,
+        deployment: Deployment,
+        database: HostedConnection | str,
+        origin: str,
+        audit: Path,
+        verifier: TokenVerifier | None,
+        bindings: DatabricksBindings | None,
+        ledger_key: bytes | None,
+        limits: Limits | None,
+        liveness: str,
+        realtime_keepalive: float,
+        host_material: bytes | None,
+        identity_key: str | None,
     ) -> None:
         if deployment.mode != EMBEDDED:
             raise ValueError("the deployment was not prepared for an embedded host")
@@ -122,7 +156,6 @@ class EmbeddedHost:
             self._identities,
             bindings,
             ledger_key,
-            authors,
             limits,
             host_material,
             identity_key,
@@ -146,7 +179,7 @@ class EmbeddedHost:
         budget = ConnectionBudget.from_environment(
             agents=stores is not None and stores.agent_schema is not None
         )
-        return cls(
+        return cls._create(
             admitted,
             connection_for(admitted.data, max_concurrent=budget.calls),
             origin=origin_from_environment(),
@@ -154,7 +187,6 @@ class EmbeddedHost:
             verifier=verifier_from_environment(),
             bindings=bindings,
             ledger_key=key_from_environment(admitted),
-            authors=authors_from_environment(),
             limits=Limits(
                 budget.stores,
                 budget.agents,

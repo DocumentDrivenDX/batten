@@ -15,6 +15,7 @@ from batten.umf_postgres.local.prepared import PreparedCommand
 
 from . import _declared, _lock, _stores_binding
 from ._admission import check_admission
+from ._authors import check_authors
 from ._channels import PROFILE as PROFILE
 from ._channels import declared_settings
 from ._documents import (
@@ -29,6 +30,11 @@ from ._documents import (
 )
 from ._group_names import GroupNames, group_names
 from ._invited import InvitationsPlan, invitations_plan
+from ._profiles import APPS as APPS
+from ._profiles import LOCK as LOCK
+from ._profiles import MCP_LOCK as MCP_LOCK
+from ._profiles import cohort_profile as cohort_profile
+from ._profiles import installed_cohort as installed_cohort
 from ._relational import DataBinding, binding_settings, data_binding
 from ._release import MAX_ARCHIVE as MAX_ARCHIVE
 from ._release import read_release
@@ -102,13 +108,8 @@ def descriptor(root: Path, kind: str) -> tuple[bytes, dict[str, Any]]:
     return raw, ext
 
 
-LOCK = "databricks-apps"
 OPERATOR = "databricks-operator"
 installed = _lock.installed
-
-
-def installed_cohort() -> dict[str, str]:
-    return pin(f"batten.lock/{LOCK}", _lock.read(LOCK))
 
 
 def locked(profile: str = LOCK) -> _lock.Installed:
@@ -116,7 +117,7 @@ def locked(profile: str = LOCK) -> _lock.Installed:
 
 
 def check_cohort(cohort: object) -> None:
-    if cohort != installed_cohort():
+    if cohort_profile(cohort) is None:
         raise ValueError("unsupported Databricks host profile")
 
 
@@ -126,7 +127,7 @@ def check_installed(
     profile: str = LOCK,
 ) -> None:
     lock = _lock.load(profile)
-    if profile == LOCK:
+    if profile in APPS:
         found = _declared.install_problems(install)
     else:
         found, wheels = [], tuple(w for w in wheels if w.name in lock["own"])
@@ -199,6 +200,8 @@ class Deployment:
     invitations: InvitationsPlan | None = None
     wheels: tuple[_declared.Wheel, ...] = ()
     install: _declared.Install | None = None
+    authors: tuple[str, ...] = ()
+    profile: str = LOCK
     environment_sha256: str = ""
 
     def __post_init__(self) -> None:
@@ -320,7 +323,7 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
         raise ValueError("environment approval digest differs")
     object_fields(
         env,
-        "kind id version application release host access publish roles data identityBindings"
+        "kind id version application release host access publish roles data identityBindings authors"
         + (" groupRoles" if "groupRoles" in env else "")
         + (" groupNames" if "groupNames" in env else ""),
         "environment",
@@ -434,6 +437,8 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
         invited,
         _declared.declared_wheels(app.get("wheels")),
         _declared.declared_install(app.get("install"), directory),
+        check_authors(env["authors"]),
+        cohort_profile(host["cohort"]) or LOCK,
         approved_environment,
     )
 

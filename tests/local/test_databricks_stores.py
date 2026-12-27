@@ -12,7 +12,7 @@ from batten.hosting.databricks._capabilities import (
     NoCredentials,
     check_bindings,
     compose_capabilities,
-    effective_bindings,
+    default_bindings,
     model_binding,
     with_ledger,
 )
@@ -161,18 +161,14 @@ def test_the_ledger_comes_from_the_family_or_the_operator_never_both_or_neither(
 def test_a_release_with_no_hooks_starts_without_operator_code(tmp_path: Path) -> None:
     deployment = deploy(tmp_path, {"secrets": {"purposes": []}, "stores": STORES})
     assert deployment.composed and not deployment.hooks
-    made = effective_bindings(deployment, None, ("user:dana@x.invalid",))
-    assert (
-        made is not None
-        and made.authors == ("user:dana@x.invalid",)
-        and made.ledger is None
-    )
+    made = default_bindings(deployment, None)
+    assert made is not None and made.ledger is None
     kept, _ = bindings(Api())
-    assert effective_bindings(deployment, kept) is kept
+    assert default_bindings(deployment, kept) is kept
     hooked_dir = tmp_path / "hooked"
     hooked_dir.mkdir()
     hooked = deploy(hooked_dir, declared())
-    assert effective_bindings(hooked, None) is None
+    assert default_bindings(hooked, None) is None
 
 
 def test_with_ledger_builds_the_postgres_store_only_when_none_was_given() -> None:
@@ -208,23 +204,24 @@ def test_components_the_host_cannot_build_are_refused_before_serving(
 async def test_the_authors_the_host_records_cannot_approve_the_request(
     tmp_path: Path,
 ) -> None:
-    deployment = deploy(tmp_path, CAPABILITIES)
+    deployment = deploy(tmp_path, CAPABILITIES, authors=("user:ops@example.invalid",))
     store = DurableStore()
     ready, _ = bindings(Api(), store)
-    authored = DatabricksBindings(
-        store, hooks=ready.hooks, governed=ready.governed, authors=("ops",)
-    )
+    authored = DatabricksBindings(store, hooks=ready.hooks, governed=ready.governed)
     args = (NoCredentials(), Log(), Provider(), LateGate())
     with pytest.raises(PermissionsError, match="permission_pending"):
         await compose_capabilities(deployment, authored, *args)
     ledger = Ledger(store, Policy())
     (item,) = await ledger.pending(OPS)
-    assert "ops" in item.request.authors and "databricks-host" in item.request.authors
+    assert (
+        "user:ops@example.invalid" in item.request.authors
+        and "databricks-host" in item.request.authors
+    )
     with pytest.raises(PermissionsError, match="approval_self"):
         await ledger.decide(
             item.request.id,
             "approve",
-            OPS,
+            Approver("user:ops@example.invalid", frozenset({"operator"})),
             decision_id="d",
             expected_version=item.version,
         )

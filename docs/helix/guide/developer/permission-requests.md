@@ -48,22 +48,24 @@ and `egress/public/<connection>` (external), `secrets/send/<purpose>@<host>`, `e
 ## Rules
 
 - **No self-approval.** The requester and the listed authors cannot decide.
-  On the Databricks host the authors come from `BATTEN_MANIFEST_AUTHORS` (comma-separated
-  identities), also for an application that passes its own `DatabricksBindings`, on the App and on
-  a job. Set `DatabricksBindings.authors` instead if you prefer; when both are set they must be
-  equal, or the host refuses to start; they are compared as sets after stripping surrounding
-  space from each entry, so order, duplicates and letter case do not count; the host records each
-  author stripped, as written. **An author entry must be a well-formed principal**: `user:` in
-  lower case, then a name with no white space or control character, at most 128 characters in all.
-  On a Databricks host the name is the person's sign-in address as the workspace gives it. A bare
-  address, `User:`, a service principal or any other non-empty entry that is not of that form makes
-  the host refuse to start and name the entry, because such an author would match nobody and switch
-  the stop off. Empty entries (a trailing comma, a blank) are dropped, as they always were. An empty
-  list is allowed. The list is fixed when a
+  On the Databricks host the authors are in the environment document, which preparation writes
+  from `--authors` (comma-separated principals) or, with none, from the explicit `--no-authors`;
+  preparation refuses to run with neither and prints the authors, or that the control is off,
+  next to the digest. The host reads them from the approved document, so they are the same for an
+  App, for a job and for an application that passes its own `DatabricksBindings`, and the
+  bindings cannot name others. `BATTEN_MANIFEST_AUTHORS` is no longer read: a host that finds it
+  set refuses to start. They are compared without letter case, and the host records each author as
+  written. **An author entry must be a well-formed principal**: `user:` in lower case, then a name
+  with no white space or control character, at most 128 characters in all, each person once. On a
+  Databricks host the name is the person's sign-in address as the workspace gives it. A bare
+  address, `User:`, a service principal or any other entry that is not of that form is refused at
+  preparation and at start, and named, because such an author would match nobody and switch the
+  stop off. **An empty list (`--no-authors`) turns the stop off for that deployment**; it is for
+  one person rehearsing, and a standing deployment names its authors. The list is fixed when a
   revision's requests are first submitted, so a deployment that submitted with an empty list must
-  publish a new release revision to record authors; setting the variable later changes nothing for
-  the revision already submitted, and the host logs a warning at start when the configured authors
-  are not the ones recorded for its revision.
+  publish a new release revision to record authors; changing the authors later changes nothing
+  for the revision already submitted, and the host logs a warning at start when the configured
+  authors are not the ones recorded for its revision.
 - **Permission principals are compared without letter case.** This holds for the permission
   ledger, the approvers file or table, and the `permissions` commands: the stop above, the count of
   different approvers and the match against the approvers table treat `user:Ana@x` and `user:ana@x`
