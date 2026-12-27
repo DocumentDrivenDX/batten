@@ -169,11 +169,18 @@ come from three explicit admission paths, each subject to issuer-level role filt
 - **Invitations (SD-034, section 3.10):** verified invitation redemption bound to the tenant
   (application/deployment) and exact `(issuer, subject)`.
 
-On every authenticated request across all replicas, the host takes the union of candidate roles from all active
-paths and intersects it with the issuer's currently allowed `roles` list (3.7). A signed-in person with no effective
-role after filtering passes no gate (`403`). **Proposed (connected host only, SD-038/SD-040):** refusing any roster
-entry at start on the Databricks-connected container host in the first release (limiting that host to invitations
-only) applies only to that connected host, not to the standalone host without Databricks.
+On every authenticated request across all replicas, within a single tenant a person signing in through one
+`(issuer, subject)` pair maps to **one permanent `person_id`** and receives the **union of active roles granted to
+that same bound `(issuer, subject)` / `person_id`** across all three doors—issuer-managed group mappings
+(`sign_in_group_roles` from complete, valid group claims; missing, empty, malformed, or incomplete group claims
+grant zero issuer-managed roles), the standalone tenant roster (`sign_in_roster`, keyed by `(issuer, subject)`), and
+live tenant- and `(issuer, subject)`-bound invitation admissions (`invitation_admissions` held by that `person_id`)—
+**intersected with** the issuer's currently allowed `roles` list (`sign_in_issuers.allowed_roles`, 3.7). This
+single-identity role union across a tenant's doors never performs automatic cross-issuer or cross-email identity
+merging across different `(issuer, subject)` pairs (3.6, 3.10). A signed-in person with no effective role after
+filtering passes no gate (`403`). **Proposed (connected host only, SD-038/SD-040):** refusing any roster entry at
+start on the Databricks-connected container host in the first release (limiting that host to invitations only)
+applies only to that connected host, not to the standalone host without Databricks.
 
 **Application table rights** stand in PostgreSQL and not in Unity Catalog (design section 3).
 
@@ -234,9 +241,10 @@ The approved environment gains `access.signIn`:
   or revocation call, so a new secret takes effect without a restart. The client authenticates with
   `client_secret_basic`.
 - **Groups (optional).** If the issuer is configured to report groups and the token carries a complete, valid group
-  claim, the host reads them for role mapping (3.1, 3.7). **Missing, empty, malformed, or incomplete group claims
-  (including overage indicators) cannot grant issuer-managed roles**; any access then requires standalone roster
-  membership or invitations. Exact claim name and whether groups refresh on renewal are open questions (section 9).
+  claim, the host reads them for role mapping against the authoritative shared `sign_in_group_roles` table in
+  PostgreSQL (3.1, 3.4, 3.7). **Missing, empty, malformed, or incomplete group claims (including overage indicators)
+  cannot grant issuer-managed roles**; any access then requires standalone roster membership or invitations. Exact
+  claim name and whether groups refresh on renewal are open questions (section 9).
 - **Renewal (optional).** When a host needs to renew a person's sign-in token past its ~1 hour lifetime (for example
   for governed company tables in CONTRACT-017), the operator enables renewal for that issuer, requesting
   `offline_access` and keeping the encrypted renewal credential in PostgreSQL (3.3, 3.4). When renewal is not
@@ -255,14 +263,17 @@ The approved environment gains `access.signIn`:
   **only** contact metadata and verified invitation redemption bound to the tenant and exact `(issuer, subject)`;
   email is **never** used for automatic account merging (3.6, 3.10).
 - `roles` are the roles a subject of this issuer may hold (3.7). Active issuer status (`removed_at`) and allowed
-  `roles` are synchronized in `sign_in_issuers` (3.4) so **issuer removal and role revocation take effect on the
-  next authenticated request across all replicas**, without waiting for every replica to restart.
+  `roles` are synchronized in `sign_in_issuers`, while group-to-role mappings and standalone tenant roster entries
+  are synchronized in `sign_in_group_roles` and `sign_in_roster` (3.4), so **issuer removal, role revocation,
+  group-mapping revocation, and roster removal take effect on the next authenticated request across all replicas**,
+  without waiting for every replica to restart.
 - `idleHours` and `maxDays` bound a session (3.4). They are operator settings, 12 hours idle and 7 days in all by
   default, and may not be set over 24 hours idle or 30 days in all. A person deleted only at the identity provider
-  keeps their batten session until it expires or renewal fails closed, because batten does not ask the issuer on
-  every request; so the operator's offboarding runbook runs `person-end` in batten first, which acts at the next call
-  (3.8). **Where people are removed at the identity provider and not in batten, the operator sets `maxDays` to 1.**
-  The issuer usually signs a returning person in again without a prompt, so a short limit costs people little.
+  keeps their batten session until it expires or a definitive renewal failure (such as `invalid_grant` or
+  revocation) ends the session, because batten does not ask the issuer on every request; so the operator's
+  offboarding runbook runs `person-end` in batten first, which acts at the next call (3.8). **Where people are
+  removed at the identity provider and not in batten, the operator sets `maxDays` to 1.** The issuer usually signs a
+  returning person in again without a prompt, so a short limit costs people little.
 
 The start is refused when `access.signIn` is given on a host whose source is not `OidcSignIn`, when it is missing
 on one whose source is, when two issuers share an `issuer` URL or an `id`, when a role in `roles`, group mappings,
@@ -351,29 +362,35 @@ verifies is the one it fetched itself over TLS from the issuer's token endpoint.
 - The row holds the SHA-256 of the id (never the id), the issuer, the subject, the email or none and whether the
   token stated it verified (`email_verified` as the JSON boolean `true`) strictly as contact/invitation metadata
   (never as a merge key), the complete groups reported at sign-in (empty when absent or incomplete), optional
-  `encrypted_renewal_key` and `renewal_key_version` (nullable; present only when renewal is enabled for the issuer,
-  and cleared when the session ends), a monotonic credential generation counter for atomic replacement, the creation
+  `encrypted_renewal_key`, `renewal_key_version`, and `initial_nonce_hash` (all nullable; present only when renewal
+  is enabled for the issuer, and cleared to `NULL` when the session ends; `initial_nonce_hash` stores only the
+  SHA-256 of the initial sign-in `nonce` solely to verify an echoed `nonce` on a refreshed ID token per
+  [OIDC Core 1.0 §12.2](https://openid.net/specs/openid-connect-core-1_0.html#RefreshTokenResponse) and is never
+  exposed in `SignedIn` or logs), a monotonic credential generation counter for atomic replacement, the creation
   time, the last-seen time, the idle and absolute expiry, and when and why it ended.
 - `identify` hashes the cookie and reads the session row together with the issuer's current `sign_in_issuers` state
-  (`removed_at`, `allowed_roles`) in one statement (one round trip per request, on every replica; it does not read
-  or decrypt the renewal credential). **Proposed (connected host only, SD-040):** also folding SD-040's removal read
-  and table-model digest read (SD-040 3.6 and 3.8) into that statement applies to the two-host connected deployment.
+  (`removed_at`, `allowed_roles`) and the authoritative shared authorization tables (`sign_in_group_roles`,
+  `sign_in_roster`, and live `invitation_admissions` via `identity_links`, below) in one combined PostgreSQL read
+  or read transaction (with no cross-request stale authorization cache, on every replica; it does not read or decrypt
+  the renewal credential). **Proposed (connected host only, SD-040):** also folding SD-040's removal read and
+  table-model digest read (SD-040 3.6 and 3.8) into that statement applies to the two-host connected deployment.
   If the issuer is marked removed (`removed_at IS NOT NULL`), the answer is `issuer_removed`; a row that has ended or
   expired, or is not there, is `session_ended`, `session_expired` or `no_session`. A cookie that is not 43 URL-safe
   characters is `malformed` and reads nothing.
 - The last-seen time is written at most once a minute per session, so the idle expiry moves without a write per
   request.
 - A subject holds at most 20 live sessions. The 21st ends the oldest and immediately deletes its encrypted renewal
-  credential.
-- Sign-out, idle or absolute expiry, replacement, eviction, `person-end`, renewal failure, or issuer removal sets
-  `ended_at` and `ended_reason` once (the column is set-once by the same trigger as `revoked_at` and `removed_at`,
-  SD-034 5.5) and **immediately sets `encrypted_renewal_key` to `NULL`** (never kept for the 30-day sweep window).
+  credential (and `initial_nonce_hash`).
+- Sign-out, idle or absolute expiry, replacement, eviction, `person-end`, definitive renewal failure, or issuer
+  removal sets `ended_at` and `ended_reason` once (the column is set-once by the same trigger as `revoked_at` and
+  `removed_at`, SD-034 5.5) and **immediately sets `encrypted_renewal_key` and `initial_nonce_hash` to `NULL`**
+  (never kept for the 30-day sweep window).
 - **Bounded expiry cleanup independent of incoming traffic.** On-request checks (`identify` / `still_signed_in`) end
   expired rows and clear renewal credentials immediately when accessed. In addition, the host runs a **bounded
   periodic background cleanup** independent of incoming HTTP traffic (every 5 minutes by default, bounded so expired
-  sessions are marked ended with `ended_reason = 'expired'` and their `encrypted_renewal_key` set to `NULL` within at
-  most 15 minutes of idle or absolute expiry, even when traffic is zero). The same job deletes expired
-  `sign_in_attempts`. Its update is idempotent
+  sessions are marked ended with `ended_reason = 'expired'` and their `encrypted_renewal_key` and
+  `initial_nonce_hash` set to `NULL` within at most 15 minutes of idle or absolute expiry, even when traffic is
+  zero). The same job deletes expired `sign_in_attempts`. Its update is idempotent
   (`WHERE ended_at IS NULL AND (idle_expires_at <= now() OR absolute_expires_at <= now())`), safe across multiple
   replicas, and uses the host runtime role's column-restricted `UPDATE` grants. The operator's 30-day sweep deletes
   ended or expired metadata rows older than 30 days whose credentials were already cleared (and clears any stray
@@ -381,14 +398,37 @@ verifies is the one it fetched itself over TLS from the issuer's token endpoint.
 - **Issuer-removal cleanup.** Removing an issuer (via the audited operator command `sign-in-remove-issuer <id>`
   and/or reconciliation with `access.signIn`) runs in one transaction: it sets `sign_in_issuers.removed_at`, ends
   every live session for that issuer (`ended_reason = 'issuer_removed'`), **immediately sets all their
-  `encrypted_renewal_key` values to `NULL`**, and deletes all open `sign_in_attempts` for that issuer. Because
-  `identify` and `still_signed_in` check `sign_in_issuers.removed_at` and session state on every call, issuer
-  removal takes effect on the **next authenticated request across all replicas**.
+  `encrypted_renewal_key` and `initial_nonce_hash` values to `NULL`**, and deletes all open `sign_in_attempts` for
+  that issuer. Because `identify` and `still_signed_in` check `sign_in_issuers.removed_at` and session state on
+  every call, issuer removal takes effect on the **next authenticated request across all replicas**.
+- **Authoritative shared authorization state (cross-replica enforcement).** On the standalone host without
+  Databricks, PostgreSQL (the stores schema, component `identity`) holds the single authoritative copy of every
+  admission and role-filtering input so **no replica relies on stale per-process configuration or cached role
+  state**:
+  1. `sign_in_issuers` (`issuer`, `client_id`, `first_sign_in_at`, `allowed_roles`, `removed_at`) — active issuer
+     status and per-issuer allowed role ceiling.
+  2. `sign_in_group_roles` (`issuer`, `group_id`, `role`, `removed_at` or active-set rows reconciled atomically) —
+     authoritative issuer group-to-role mappings.
+  3. `sign_in_roster` (`issuer`, `subject`, `role`, `removed_at` or active-set rows reconciled atomically; keyed
+     strictly by `(issuer, subject)`, never email) — authoritative standalone tenant roster admissions.
+  4. `invitation_admissions` and `identity_links` (existing SD-034 tables in component `identity`) — authoritative
+     tenant- and `(issuer, subject)`-bound invitation admissions (`removed_at IS NULL`) and permanent `person_id`
+     bindings.
+  Operator commands (`sign-in-remove-issuer`, `person-end`, and approved-settings reconciliation / operator role and
+  roster commands) apply changes to `sign_in_issuers`, `sign_in_group_roles`, `sign_in_roster`, and
+  `invitation_admissions` atomically in PostgreSQL transactions. Every replica reads those rows directly from
+  PostgreSQL on every authenticated request and every `still_admitted` check (for streams and agent turns), with
+  **no cross-request stale authorization cache**. If PostgreSQL cannot be read, the request fails closed
+  (`session_unavailable`). Therefore revoking an issuer role, revoking or changing a group-to-role mapping, removing
+  a person or role from the standalone roster, or revoking an invitation takes effect on the **next authenticated
+  request across all replicas**.
 - **Grants on the host without Databricks:** only the host's runtime role holds `SELECT` and `INSERT` on
   `sign_in_sessions` and `UPDATE` of `last_seen`, `ended_at`, `ended_reason`, `encrypted_renewal_key`,
-  `renewal_key_version`, and the credential generation counter only; `SELECT`, `INSERT` and `DELETE` on
-  `sign_in_attempts`; `SELECT` and `INSERT` on `sign_in_issuers` (with `UPDATE` of `allowed_roles` and `removed_at`
-  restricted to operator commands / approved config reconciliation).
+  `renewal_key_version`, `initial_nonce_hash`, and the credential generation counter only; `SELECT`, `INSERT` and
+  `DELETE` on `sign_in_attempts`; `SELECT` and `INSERT` on `sign_in_issuers` (with `UPDATE` of `allowed_roles` and
+  `removed_at` restricted to operator commands / approved config reconciliation); and `SELECT` only on
+  `sign_in_group_roles` and `sign_in_roster` (with `INSERT`, `UPDATE`, and `DELETE` restricted to operator commands
+  / approved config reconciliation).
   **Proposed (connected host only, SD-038/SD-040):** where the stores schema is shared by a Databricks App host and a
   connected container host on one Lakebase database (SD-040), only the container host's service-principal role (made
   with `databricks_create_role`; `stores-migrate --person-only-login` makes it a member of the second runtime role,
@@ -409,21 +449,32 @@ verifies is the one it fetched itself over TLS from the issuer's token endpoint.
    - Rotation completes by re-encrypting opportunistically on each renewal (or via an optional background/operator
      re-wrap) and letting remaining sessions age out under bounded `maxDays` before retiring the old key version.
    - **Exact key serialization format is left to implementation** once these behaviors are fixed.
-3. **Atomic replacement and fail-closed verification.** When a refresh response returns a replacement/rotated
-   refresh token ([RFC 9700 §4.14](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14)), it is encrypted under
-   the active key version and stored **atomically** using a row-locked / compare-and-swap PostgreSQL update requiring
-   `ended_at IS NULL`, unexpired session, and the matching credential generation counter. If the session ended
-   concurrently (sign-out, `person-end`, expiry, or issuer removal), the replacement is discarded and the session is
-   never resurrected. Every renewal call runs over TLS (`client_secret_basic`, no redirects), and any returned ID
-   token must pass the maintained OIDC/JOSE verifier (3.5) with exact `(iss, sub)` matching the session's bound pair.
-   **Fail closed:** on decryption or AEAD authentication failure, unknown/retired key version, `invalid_grant` or
-   revoked refresh token, issuer/subject mismatch, invalid token, or unrecoverable rotation conflict, the host ends
-   the session (`ended_reason = 'renewal_failed'`), immediately sets `encrypted_renewal_key = NULL`, and refuses the
-   request. On transient provider outages, the operation requiring renewal is refused without falling back to expired
-   tokens or application credentials.
-4. **Local deletion triggers.** `encrypted_renewal_key` is immediately set to `NULL` on sign-out (before redirect),
-   idle or absolute expiry (both on access and via bounded background cleanup independent of traffic), replacement,
-   21st-session eviction, offboarding (`person-end`), renewal failure, and issuer removal.
+3. **Atomic replacement, fail-closed verification, and outage handling.** When a refresh response returns a
+   replacement/rotated refresh token ([RFC 9700 §4.14](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14)),
+   it is encrypted under the active key version and stored **atomically** using a row-locked / compare-and-swap
+   PostgreSQL update requiring `ended_at IS NULL`, unexpired session, and the matching credential generation counter.
+   If the session ended concurrently (sign-out, `person-end`, expiry, or issuer removal), the replacement is
+   discarded and the session is never resurrected. Every renewal call runs over TLS (`client_secret_basic`, no
+   redirects), and any ID token returned in the refresh response must pass the **renewal ID-token verification
+   contract** of section 3.5
+   ([OIDC Core 1.0 §12.2](https://openid.net/specs/openid-connect-core-1_0.html#RefreshTokenResponse): pinned
+   `RS256`, `iss`, exact bound `sub`, client `aud`, `azp` where applicable, `exp`/`nbf`/`iat`, with `nonce` **not**
+   required and never re-checked against the consumed `sign_in_attempts` row).
+   - **Definitive renewal failure (fail closed immediately):** on decryption or AEAD authentication failure, unknown
+     or retired key version, `invalid_grant` or provider revocation, ID-token verification failure or `(iss, sub)`
+     mismatch (including a mismatched echoed `nonce`), unrecoverable rotation conflict, or issuer removal, the host
+     **ends the session immediately** (`ended_reason = 'renewal_failed'`, or `'issuer_removed'` on issuer removal),
+     immediately sets `encrypted_renewal_key = NULL` and `initial_nonce_hash = NULL`, and refuses the request
+     ([RFC 9700 §4.14](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14)).
+   - **Transient issuer, network, or JWKS outage:** on a timeout, network error, `5xx` response, or JWKS outage
+     preventing verification of an uncached `kid` on a refreshed ID token, the host **refuses only the operation
+     requiring fresh provider tokens** (never falling back to expired tokens or application credentials) while
+     **keeping the existing Batten session and its stored renewal credential intact** until the session's own idle
+     or absolute expiry.
+4. **Local deletion triggers.** `encrypted_renewal_key` and `initial_nonce_hash` (if present) are immediately set to
+   `NULL` on sign-out (before redirect), idle or absolute expiry (both on access and via bounded background cleanup
+   independent of traffic), replacement, 21st-session eviction, offboarding (`person-end`), definitive renewal failure
+   (not transient outage), and issuer removal.
 5. **Provider revocation ([RFC 7009](https://www.rfc-editor.org/rfc/rfc7009)).** When an issuer's discovery metadata
    advertises an `https` `revocation_endpoint`, the host attempts best-effort revocation (`client_secret_basic`,
    10-second timeout, no redirects, body-free audit) **after** local invalidation and local deletion commit on:
@@ -450,10 +501,12 @@ dump alone from exposing renewal credentials.
 **Attempts** are rows of their own, in the same component, keyed by the SHA-256 of the state, consumed by a single
 `DELETE … RETURNING`, so a replayed callback finds nothing on any replica.
 
-**Three new tables** in PostgreSQL 18 (the stores schema, component `identity`): `sign_in_attempts`,
-`sign_in_sessions`, and `sign_in_issuers` (`issuer`, `client_id`, `first_sign_in_at`, `allowed_roles`,
-`removed_at`), added by a stores migration and run by the operator's commands, as every stores migration is. The
-serving host never migrates.
+**Five new tables** in PostgreSQL 18 (the stores schema, component `identity`): `sign_in_attempts`,
+`sign_in_sessions`, `sign_in_issuers` (`issuer`, `client_id`, `first_sign_in_at`, `allowed_roles`, `removed_at`),
+`sign_in_group_roles` (`issuer`, `group_id`, `role`, `removed_at`), and `sign_in_roster` (`issuer`, `subject`,
+`role`, `removed_at`), alongside the existing SD-034 `invitation_admissions` and `identity_links` tables in
+component `identity`. They are added by a stores migration and run by the operator's commands, as every stores
+migration is. The serving host never migrates.
 
 ### 3.5 Verifying the ID token
 
@@ -477,7 +530,7 @@ Batten does not hand-roll cryptographic JWT/JWS parsing or signature verificatio
    duplicate `kid` entries is rejected whole (`issuer_keys`). Keys without a `kid` are never used, so **an issuer
    that publishes keys without a `kid` is not supported**. A signature failure, or a `kid` still absent after the
    single throttled refetch below, is `token_signature`; no cached JWKS held yet is `issuer_keys`.
-4. **Claims validation ([OIDC Core 1.0 §3.1.3.7](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation)).**
+4. **Initial sign-in claims validation ([OIDC Core 1.0 §3.1.3.7](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation)).**
    - `iss`: must equal the registered issuer URL byte for byte (`token_issuer`).
    - `aud`: accept both standard forms of a single audience—the scalar string `"<clientId>"` and the single-element
      array `["<clientId>"]`—and reject missing, mismatched, or multi-audience tokens (`token_audience`).
@@ -486,11 +539,39 @@ Batten does not hand-roll cryptographic JWT/JWS parsing or signature verificatio
    - `exp`: must be in the future within the clock skew (`token_expired`).
    - `nbf`, if present: must not be in the future within the clock skew (`token_not_yet`).
    - `iat`: must not be in the future within the clock skew and must be at most 10 minutes old (`token_expired`).
-   - `nonce`: must equal the attempt's stored `nonce` in constant time (`token_nonce`).
+   - `nonce`: required on initial sign-in; must equal the open attempt's stored `nonce` in constant time
+     (`token_nonce`).
    - `sub`: 1 to 255 printable characters (`token_subject`).
    - Wrong claim types (for example a non-finite number or a string where a numeric timestamp belongs) are
      `token_claims`.
 5. **Clock skew is 60 seconds**, both ways. The host's clock is the platform's.
+
+**ID tokens returned on renewal ([OIDC Core 1.0 §12.2](https://openid.net/specs/openid-connect-core-1_0.html#RefreshTokenResponse)).**
+When a refresh/renewal response includes an ID token, the host runs the same maintained OIDC/JOSE verifier with the
+same envelope and header checks, explicitly pinned algorithm (`RS256`—never selected from the JWT header), `kid`/JWKS
+key checks (steps 1–3), 60-second clock skew, and strict claim typing, under these renewal-specific claim rules:
+
+- `iss`: must equal both the registered issuer URL and the session's bound issuer byte for byte (`token_issuer`).
+- `sub`: must equal the session's bound `subject` byte for byte (`token_subject`)—renewal can **never** switch a
+  session's identity.
+- `aud`: scalar string `"<clientId>"` or single-element array `["<clientId>"]` (`token_audience`).
+- `azp`: where applicable (whenever `azp` is present), must equal `clientId` (`token_audience`).
+- `exp`: must be in the future within the 60-second clock skew (`token_expired`); `nbf`, if present, must not be in
+  the future within the 60-second clock skew (`token_not_yet`).
+- `iat`: must be freshly issued—not in the future within the 60-second clock skew and at most 10 minutes old
+  (`token_expired`).
+- `nonce`: **not required and never re-checked against the consumed initial `sign_in_attempts` row** (which was
+  deleted at callback, 3.3 and 3.4). Per OIDC Core 1.0 §12.2, a refresh-response ID token SHOULD NOT include a
+  `nonce` claim; when `nonce` is absent, verification succeeds. Only if a provider does include a `nonce` claim in a
+  refreshed ID token is its SHA-256 verified in constant time against the session's stored `initial_nonce_hash`
+  (`token_nonce`), enforcing OIDC Core §12.2's original-nonce rule without retaining or reusing the consumed attempt.
+
+If a refreshed ID token cannot be verified because JWKS is transiently unreachable for an uncached `kid`, that is a
+**transient outage**: refuse only the operation requiring fresh provider tokens and keep the existing session and
+stored renewal credential intact until the session's own expiry. If the refreshed ID token fails signature,
+algorithm, or claim verification (including `(iss, sub)` mismatch or a mismatched echoed `nonce`), that is a
+**definitive renewal failure**: end the session immediately (`ended_reason = 'renewal_failed'`), clear
+`encrypted_renewal_key` and `initial_nonce_hash`, and refuse the request (3.4).
 
 Every failure refuses the sign-in with the uniform refusal and creates nothing; the reason goes to the audit record
 only, at most ten times a minute each, as the gate's other reasons. **No input makes verification raise**: any other
@@ -536,11 +617,17 @@ optional best-effort RFC 7009 revocation), each with a 10-second time-out and a 
 - **Runtime outage at the issuing provider.** Once `ready()` is true, it is **never cleared** by a subsequent outage.
   When a provider or its JWKS endpoint fails at runtime:
   - Its last valid discovery metadata and JWKS remain cached in memory (a failed refresh never clears them).
-  - Existing sessions issued by that provider continue until their idle/absolute expiry (or next renewal attempt if
-    renewal is enabled, which fails closed on outage).
+  - Existing sessions issued by that provider continue intact until their own idle or absolute expiry. If an
+    operation requires fresh provider tokens while the issuer, network, or JWKS (for an uncached `kid`) is
+    transiently unavailable, **only that operation is refused** (never falling back to expired tokens or application
+    credentials); the existing session and its stored renewal credential remain intact until expiry. By contrast, a
+    **definitive** renewal failure (provider revocation / `invalid_grant`, ID-token verification or `(iss, sub)`
+    mismatch, AEAD or key-version error, or issuer removal) fails closed immediately by deleting the stored renewal
+    credential and ending the session (3.4, 3.8).
   - New sign-ins using keys already cached can still succeed while the token endpoint is reachable; if the token
-    endpoint is unreachable, or if the issuer rotates to an uncached `kid` while JWKS is down, new sign-ins (and
-    renewals) for **that issuer** fail closed (`issuer_keys`, `token_signature`, or provider error).
+    endpoint is unreachable, or if the issuer rotates to an uncached `kid` while JWKS is down, new sign-ins for
+    **that issuer** fail closed (`issuer_keys`, `token_signature`, or provider error), and renewal operations
+    requiring fresh provider tokens are refused without ending existing sessions.
 - **Runtime outage impact on other configured issuers.** Discovery metadata, JWKS caches, locks, refresh schedules,
   backoff timers, and the 5-minute unknown-`kid` refetch throttle are **strictly isolated per issuer**. A discovery,
   JWKS, or token-endpoint outage (or slow/malformed response) at one issuer never degrades `ready()`, background
@@ -573,9 +660,13 @@ optional best-effort RFC 7009 revocation), each with a 10-second time-out and a 
   it describes registering an issuer**: because Batten never merges accounts automatically by email (even verified
   email), a person whose `(issuer, subject)` changes is a distinct identity and must be invited again, added to the
   roster, or explicitly linked (if unbound) by an authorized operator via `person-link` (3.10). The start check of
-  3.2 stops the change happening by mistake. The real-issuer run checks which claim is stable, by signing one
-  person in through two registrations (section 6, run A). This design does not read a tenant-wide id (for example
-  `oid`) in place of `sub`; offboarding at the identity provider (a later request) may store one beside the admission.
+  3.2 stops the change happening by mistake. The real-issuer run checks whether `sub` changes across two
+  registrations (section 6, run A) so the operator guide documents the effect of changing `clientId`. Identity is
+  keyed exclusively on `(iss, sub)`; this design never substitutes a tenant-wide id (for example `oid`) in place of
+  `sub`, and offboarding at the identity provider (a later request) may store one only as auxiliary metadata beside
+  the admission. Within a single tenant, one `(iss, sub)` pair maps to one permanent `person_id` across the tenant's
+  doors (3.1, 3.7, 3.10) and is never merged automatically with another `(iss, sub)` pair by email or across
+  issuers.
 - **Comparing addresses (invitation matching only).** Batten compares two addresses in one way for invitation
   matching: an address made only of ASCII characters is compared after folding the letters `A` to `Z` to lower case,
   and nothing else is changed. An address with any other character, in the local part or the domain, is never
@@ -604,31 +695,40 @@ optional best-effort RFC 7009 revocation), each with a 10-second time-out and a 
 
 ### 3.7 Which issuers may hold which roles
 
-On the standalone host without Databricks, admission and role calculation span all three paths of section 3.1, each
-filtered by the issuer's currently allowed `roles` list (stored in `sign_in_issuers.allowed_roles` so changes take
-effect across all replicas):
+On the standalone host without Databricks, admission and role calculation span all three paths of section 3.1,
+backed by the authoritative shared PostgreSQL tables of section 3.4 (`sign_in_issuers`, `sign_in_group_roles`,
+`sign_in_roster`, and `invitation_admissions` via `identity_links`) so every replica reads current state with no
+stale per-replica authorization cache:
 
-1. **Issuer-managed groups from sign-in:** mapped from complete, valid group claims according to approved settings.
-   **Missing, empty, malformed, or incomplete group claims (including overage indicators such as `_claim_names` /
-   `_claim_sources` or `hasgroups`) cannot grant any issuer-managed role** (fail closed to zero group-derived roles).
-2. **Operator's approved list (roster):** on the standalone host without Databricks, assigns declared roles to
-   specific `(issuer, subject)` pairs (never email). **Proposed (connected host only, SD-038/SD-040):** the
-   Databricks-connected container host refuses roster entries at start in its first release.
-3. **Invitation admissions (SD-034, section 3.10):** verified invitation redemption bound to the tenant
-   (application/deployment) and exact `(issuer, subject)`.
+1. **Issuer-managed groups from sign-in (`sign_in_group_roles`):** mapped from complete, valid group claims against
+   the authoritative shared PostgreSQL table reconciled from approved settings. **Missing, empty, malformed, or
+   incomplete group claims (including overage indicators such as `_claim_names` / `_claim_sources` or `hasgroups`)
+   cannot grant any issuer-managed role** (fail closed to zero group-derived roles).
+2. **Operator's approved list / roster (`sign_in_roster`):** on the standalone host without Databricks, assigns
+   declared roles to specific `(issuer, subject)` pairs (never email) in the authoritative shared PostgreSQL table.
+   **Proposed (connected host only, SD-038/SD-040):** the Databricks-connected container host refuses roster entries
+   at start in its first release.
+3. **Invitation admissions (`invitation_admissions`, SD-034, section 3.10):** verified invitation redemption bound to
+   the tenant (application/deployment) and exact `(issuer, subject)` (held by the bound permanent `person_id`).
 
 The doors and gate enforce the issuer-per-role rule at every step:
 
 - **At joining**, an invitation whose role the person's issuer may not hold is refused, `issuer_role`, before
   anything is written.
-- **At every authenticated request across all replicas**, a person's effective roles are the union of their active
-  candidate roles (from complete sign-in groups, standalone roster entries, and live non-removed invitation
-  admissions) **intersected with** their issuer's currently allowed `roles` list (read from PostgreSQL-synchronized
-  `sign_in_issuers`). Revoking a role from an issuer's `roles` list, from group mappings, from the standalone roster,
-  or from an invitation admission takes effect on the **next authenticated request across all replicas**.
-- **At start and config reconciliation**, every role in each issuer's `roles`, group mappings, and standalone roster
-  must be a role declared by the release. **Proposed (connected host only, SD-040):** requiring those roles to stay
-  within the `outside` signer's roles (SD-040 3.3) applies only to the two-host connected deployment.
+- **At every authenticated request across all replicas**, within a single tenant one `(issuer, subject)` pair maps
+  to **one permanent `person_id`** and receives the **union of active candidate roles granted to that same bound
+  `(issuer, subject)` / `person_id`** across the tenant's doors (`sign_in_group_roles` for complete sign-in groups,
+  active `sign_in_roster` entries, and live non-removed `invitation_admissions`), **intersected with** the issuer's
+  currently allowed `roles` list (`sign_in_issuers.allowed_roles`). Because every replica reads all four tables
+  directly from PostgreSQL on every authenticated request (3.4), revoking a role from `sign_in_issuers.allowed_roles`,
+  revoking or changing a group mapping in `sign_in_group_roles`, removing a person or role from `sign_in_roster`, or
+  revoking an invitation in `invitation_admissions` takes effect on the **next authenticated request across all
+  replicas**. This single-identity role union never merges different `(issuer, subject)` pairs automatically by
+  email or across issuers (3.6, 3.10).
+- **At start and config reconciliation**, every role in each issuer's `roles`, group mappings
+  (`sign_in_group_roles`), and standalone roster (`sign_in_roster`) must be a role declared by the release.
+  **Proposed (connected host only, SD-040):** requiring those roles to stay within the `outside` signer's roles
+  (SD-040 3.3) applies only to the two-host connected deployment.
 
 So an application that invites a customer into a staff role, by mistake or by a flaw in its own rules, admits
 nobody, and a customer issuer with missing or incomplete group claims never gains issuer-managed roles.
@@ -639,22 +739,22 @@ subjects is SD-040's proposal.
 
 | Event | What ends it | When |
 | --- | --- | --- |
-| Sign-out | Server session invalidated (`ended_reason = 'sign_out'`) and encrypted renewal credential set to `NULL` **before** redirect; best-effort RFC 7009 revocation attempted after commit; `still_signed_in` is false | The next call on every replica; an open stream at its next event or 15-second heartbeat; an agent turn at its next gate |
-| Idle or absolute expiry | Refused on access AND ended (`ended_reason = 'expired'`) with encrypted renewal credential set to `NULL` by bounded background cleanup independent of incoming traffic | On access, or within at most 15 minutes of expiry even with zero incoming traffic |
-| Admission, roster, or role revocation (including issuer role revocation) | `still_admitted` is false (if no effective roles remain) or revoked role is stripped from the effective role set | The next authenticated request on every replica (on the connected two-host deployment: **proposed (connected host only, SD-040)** through SD-040 3.6's removal read folded with `identify`) |
-| The operator ends the person (`person-end`, below) | Every live session and admission/roster entry of the person ended; every encrypted renewal credential set to `NULL`; best-effort RFC 7009 revocation attempted after commit | The next authenticated request on every replica |
-| An issuer removed (`sign-in-remove-issuer` / removed from `access.signIn`) | `sign_in_issuers.removed_at` set; every live session ended (`ended_reason = 'issuer_removed'`); all encrypted renewal credentials set to `NULL`; open attempts deleted; best-effort RFC 7009 revocation attempted after commit | The next authenticated request on every replica |
-| The person deleted at the identity provider | Nothing in batten until expiry or next renewal failure (which fails closed, ends the session, and deletes the local renewal credential) | Session expiry or next failed renewal; the offboarding runbook runs `person-end` first |
+| Sign-out | Server session invalidated (`ended_reason = 'sign_out'`) and encrypted renewal credential (and `initial_nonce_hash`) set to `NULL` **before** redirect; best-effort RFC 7009 revocation attempted after commit; `still_signed_in` is false | The next call on every replica; an open stream at its next event or 15-second heartbeat; an agent turn at its next gate |
+| Idle or absolute expiry | Refused on access AND ended (`ended_reason = 'expired'`) with encrypted renewal credential (and `initial_nonce_hash`) set to `NULL` by bounded background cleanup independent of incoming traffic | On access, or within at most 15 minutes of expiry even with zero incoming traffic |
+| Admission, roster, group-mapping, or issuer-role revocation | `still_admitted` is false (if no effective roles remain) or revoked role is stripped from the effective role set (read directly from PostgreSQL `sign_in_issuers`, `sign_in_group_roles`, `sign_in_roster`, and `invitation_admissions`, 3.4) | The next authenticated request on every replica (on the connected two-host deployment: **proposed (connected host only, SD-040)** through SD-040 3.6's removal read folded with `identify`) |
+| The operator ends the person (`person-end`, below) | Every live session and admission/roster entry of the person ended; every encrypted renewal credential (and `initial_nonce_hash`) set to `NULL`; best-effort RFC 7009 revocation attempted after commit | The next authenticated request on every replica |
+| An issuer removed (`sign-in-remove-issuer` / removed from `access.signIn`) | `sign_in_issuers.removed_at` set; every live session ended (`ended_reason = 'issuer_removed'`); all encrypted renewal credentials (and `initial_nonce_hash`) set to `NULL`; open attempts deleted; best-effort RFC 7009 revocation attempted after commit | The next authenticated request on every replica |
+| The person deleted at the identity provider | Nothing in batten until session expiry or a **definitive renewal failure** (such as `invalid_grant`, revocation, ID-token verification or `(iss, sub)` mismatch, or issuer removal), which fails closed immediately, deletes the stored renewal credential (and `initial_nonce_hash`), and ends the session (`ended_reason = 'renewal_failed'`). A **transient** issuer, network, or JWKS outage refuses only the operation requiring fresh provider tokens and keeps the existing session intact until its own idle or absolute expiry (3.4, 3.5) | Session expiry or next definitive renewal failure; the offboarding runbook runs `person-end` first |
 
 **Ending one person.** One audited operator command, `person-end <issuer id> <subject>`, run as the other operator
 commands are (ADR-025): in one transaction it ends every live session of every pair bound to the person that pair
-resolves to (`ended_reason = 'operator'`) and sets their `encrypted_renewal_key` to `NULL`, sets `removed_at` on
-every live admission (and removes any standalone roster entries) of that person, deletes the person's allow rows in
-the grant record (SD-042) and keeps their exclusions, inserts a row in `identity_removals` (**proposed (connected
-host only, SD-040)** for cross-host removal propagation, SD-040 3.6), and writes the required audit row
-`identity:ended` with the counts. After commit, it attempts best-effort RFC 7009 provider revocation for any revoked
-renewal credentials (3.4). It prints the counts and changes nothing if the pair is unknown. The operator guide's
-offboarding runbook for this host is:
+resolves to (`ended_reason = 'operator'`) and sets their `encrypted_renewal_key` and `initial_nonce_hash` to `NULL`,
+sets `removed_at` on every live `invitation_admissions` row (and removes/marks removed any `sign_in_roster` rows) of
+that person in PostgreSQL, deletes the person's allow rows in the grant record (SD-042) and keeps their exclusions,
+inserts a row in `identity_removals` (**proposed (connected host only, SD-040)** for cross-host removal
+propagation, SD-040 3.6), and writes the required audit row `identity:ended` with the counts. After commit, it
+attempts best-effort RFC 7009 provider revocation for any revoked renewal credentials (3.4). It prints the counts and
+changes nothing if the pair is unknown. The operator guide's offboarding runbook for this host is:
 
 1. Run `person-end` for the person's issuer and subject (shown in the audit of their admission), and check that it
    ended at least one admission/session/roster entry.
@@ -719,6 +819,13 @@ never performed. Per
 the only stable identifier. Email is used **only** for contact and verified invitation redemption bound to the tenant
 and exact `(issuer, subject)`. An unseen `(issuer, subject)` arriving with an address already associated with another
 person is treated as a distinct identity and never inherits that person's admissions, roles, grants, or history.
+Contrast that with **single-identity role union across a tenant's doors** (3.1, 3.7): within one tenant, a person
+signing in through one `(issuer, subject)` pair maps to one permanent `person_id` and receives the union of active
+roles granted to that same bound `(issuer, subject)` / `person_id` across group mappings (`sign_in_group_roles`),
+standalone roster (`sign_in_roster`), and tenant- and pair-bound invitations (`invitation_admissions`), capped by
+`sign_in_issuers.allowed_roles` and with missing or incomplete group claims granting zero issuer-managed roles.
+What is out of scope and never performed is automatic **cross-issuer or cross-email identity merging** between
+different `(issuer, subject)` pairs.
 
 **Explicit account linking: `person-link`.** When an operator needs to attach an additional **unbound**
 `(issuer, subject)` pair to an existing person's permanent id (for example, after an account recreation or a
@@ -735,9 +842,11 @@ in the operator profile (ADR-025). Its rules:
   target permanent id. If the pair is already bound to a different permanent id, `person-link` **refuses** and
   writes nothing—it never reassigns a bound pair and never merges two existing permanent ids. If the pair is already
   bound to the exact target permanent id, it is an idempotent no-op.
-- **No silently combining roles:** linking never silently combines or unions roles across accounts or issuers. A
-  linked pair sees only the target permanent id's existing admissions, strictly filtered by the linked pair's own
-  issuer `roles` cap (3.7). Granting any additional role requires an explicit invitation or roster/group change.
+- **No silently combining roles:** linking binds only an unbound `(issuer, subject)` pair to a single existing target
+  permanent id—it never merges two existing permanent ids and never silently combines roles from another existing
+  account or issuer. Once linked, requests authenticated by that `(issuer, subject)` pair evaluate roles strictly
+  under section 3.7 for that bound pair / permanent id, capped by the signing-in issuer's `allowed_roles`. Granting
+  any additional role requires an explicit invitation, roster entry, or group mapping.
 - **Optional `linked` operation deferred:** an optional release operation `linked` (for migrating application-owned
   rows between two separate permanent ids) is **deferred** and out of scope for this record.
 
@@ -770,7 +879,7 @@ altered or deleted by the serving host's login.
 | A cap on open invitations per resource | **Still applies**, unchanged by sign-in. It belongs to SD-034's slice 4 ceilings; recommended there as an operator ceiling `maxOpen` per scope beside `maxUses` |
 | Roles that need extra fields at joining | **Still applies**, unchanged by sign-in. The join page that asks for them is not built (ROADMAP); it is the same page on every host |
 | 7. Trusting a platform-forwarded email | **Falls away** on this host. It is replaced by the per-issuer `email` setting (3.2) |
-| Merging across doors (5.11, slice 4b) | **Not included in this record.** Cross-door identity merging between groups/roster and invitations remains outside this record |
+| Merging across doors (5.11, slice 4b) | **Automatic cross-issuer or cross-email identity merging across doors is out of scope** (never performed automatically; attaching an unbound pair requires explicit, authorized, audited `person-link`). Within a single tenant, one `(issuer, subject)` pair already maps to one permanent `person_id` and receives the union of active roles granted to that same bound `(issuer, subject)` / `person_id` across group mappings, standalone roster, and tenant/pair-bound invitations, capped by issuer `allowed_roles` and with missing or incomplete group claims granting zero issuer-managed roles (3.1, 3.7) |
 
 ## 4. Dependencies and the host lock
 
@@ -826,13 +935,14 @@ Every refusal and behavior is a test:
 | Standalone host admission: complete sign-in groups; standalone roster keyed by `(issuer, subject)`; verified invitation | Roles granted from each configured path, intersected with issuer's `roles` |
 | Missing, empty, malformed, or incomplete group claim (including `_claim_names`/`_claim_sources` or `hasgroups` overage) | Zero issuer-managed roles granted (fail closed); access only via roster or invitation |
 | Signed-in person with no effective role across groups, roster, and invitations | Uniform `403` (`not_admitted`, or `not_invited` on invitation-only deployments) |
-| Issuer role revoked or issuer removed (`sign-in-remove-issuer`) with multiple replicas | Enforced on the **next authenticated request across all replicas**; issuer removal sets all its sessions' `encrypted_renewal_key = NULL` and deletes open attempts |
+| Issuer role revoked, group mapping revoked in `sign_in_group_roles`, roster entry removed from `sign_in_roster`, invitation revoked in `invitation_admissions`, or issuer removed (`sign-in-remove-issuer`) with multiple replicas | Enforced on the **next authenticated request across all replicas** via direct PostgreSQL read (no stale per-replica cache); issuer removal sets all its sessions' `encrypted_renewal_key` and `initial_nonce_hash` to `NULL` and deletes open attempts |
 | Renewal enabled without externally provisioned key | Startup refused (fail closed) |
 | Renewal enabled: AEAD encryption with AAD and key version; renewal disabled | Ciphertext + version in `sign_in_sessions`, never plaintext, never in `SignedIn` or logs; `offline_access` omitted and tokens dropped when disabled |
 | Renewal key rotation: old read-only version decrypted, replacement encrypted under active version; retired version | Old version succeeds and rotates forward; retired/unknown version ends session (`renewal_failed`), sets credential `NULL`, refuses request |
 | Renewal atomic replacement racing with sign-out, `person-end`, or issuer removal | Replacement discarded; session never resurrected |
-| Renewal verification failure (`invalid_grant`, mismatched `iss`/`sub`, invalid ID token, AEAD tamper) | Fail closed: session ended (`renewal_failed`), `encrypted_renewal_key = NULL`, request refused |
-| Renewal transient provider outage | Operation requiring renewal refused; no fallback to expired token or app credentials |
+| Renewal ID-token verification (OIDC Core §12.2): absent `nonce` with valid `RS256`, `iss`, bound `sub`, `aud`, `azp`, `exp`/`iat`; echoed `nonce` matching or mismatching `initial_nonce_hash`; switched `sub`, wrong `iss`/`aud`/`azp`, unpinned `alg`, or expired `exp` | Absent `nonce` and matching echoed `nonce` accepted; mismatched echoed `nonce`, switched `sub`, wrong claims, unpinned `alg`, or expired `exp` end session (`renewal_failed`), clear `encrypted_renewal_key` and `initial_nonce_hash`, refuse request |
+| Renewal definitive verification failure (`invalid_grant`, mismatched `iss`/`sub`, invalid ID token, AEAD tamper) | Fail closed: session ended (`renewal_failed`), `encrypted_renewal_key` and `initial_nonce_hash` set to `NULL`, request refused |
+| Renewal transient provider outage (timeout, network error, `5xx` at token endpoint, or JWKS unreachable for uncached `kid`) | Refuses only the operation requiring fresh provider tokens; keeps existing session and stored renewal credential intact until expiry; no fallback to expired token or app credentials |
 | Renewal local deletion on sign-out, replacement, 21st-session eviction, `person-end`, issuer removal | Encrypted renewal credential set to `NULL` immediately, never kept for 30-day sweep window |
 | Bounded background expiry cleanup with zero incoming HTTP traffic | Expired sessions marked `expired`, `encrypted_renewal_key = NULL`, expired attempts deleted within bounded window (≤15 min past expiry) |
 | Provider revocation (RFC 7009) on sign-out, `person-end`, and issuer removal (after local commit); revocation endpoint failing or absent | Attempted best-effort after commit; failure never rolls back local deletion; audited by reason/status only (never token) |
@@ -882,9 +992,12 @@ passcode, and records:
 2. The discovery document's `issuer` equals the token's `iss`, byte for byte, every endpoint is `https`, and
    **every key in the key set has a `kid`** (keys without one are not supported, 3.5).
 3. Whether discovery advertises `authorization_response_iss_parameter_supported` and `revocation_endpoint`.
-4. **Which claim stays the same for one person across two client registrations**: register two clients and sign
-   one person in through both. If `sub` differs and only a tenant-wide claim agrees, the operator guide says so,
-   and whether to key on that claim is decided then.
+4. **Whether `sub` changes across two client registrations**: register two clients and sign one person in through
+   both. **Batten keys identity exclusively on `(iss, sub)` (3.6, section 9) and never substitutes a tenant-wide
+   claim (such as `oid`) as the identity key.** If `sub` differs across client registrations, the operator guide
+   records that changing `clientId` creates new `(iss, sub)` identities requiring re-admission or explicit
+   `person-link` (3.2, 3.6, 3.10), and the `clientId` start check remains mandatory. Any tenant-wide claim is
+   observed solely as diagnostic or future offboarding metadata, never as an identity key.
 5. The `sub` across a deletion and re-registration with the same address (expected: a new `sub`, which is treated as
    a distinct identity because Batten never merges automatically by email, 3.10).
 
@@ -913,8 +1026,8 @@ Working days for one engineer, including tests and review rounds. None starts be
 | A | Run A of section 6, the claims: no batten code; the findings go into this record | a tenant, the owner's approval for a new one | 0.5 |
 | 1 | The `IdentitySource` seam (3.1) on the host without Databricks (independent of SD-038) | — | 1.5 |
 | 2 | Token and key validation via a maintained OIDC/JOSE library (`RS256` pinned, scalar and single-element array `aud`, `azp`), JWKS cache and discovery, startup readiness and per-issuer outage isolation, outbound calls (TLS default, no redirects, `https` only), and the test issuer, with every refusal of section 5; its own security review | — | 3 |
-| 3 | `sign_in_attempts`, `sign_in_sessions` (AEAD encrypted renewal credential, key version, generation counter, bounded background expiry cleanup independent of traffic) and `sign_in_issuers` (`allowed_roles`, `removed_at` for cross-replica enforcement): stores migration, grants, store port, in-memory store, PostgreSQL store, set-once rule, 30-day sweep, conformance suite | — | 2 |
-| 4 | `OidcSignIn`: entry route and `sign_in`, callback per issuer, PKCE, `state` and `nonce`, return rule, cookies, new sign-in ending old row, code exchange with secret from CONTRACT-028, `POST` sign-out invalidating session and deleting renewal credential before redirect, opt-in AEAD renewal (external key, versioning, rotation, atomic replacement, fail-closed, best-effort RFC 7009 revocation), standalone group/roster admission and role filtering (missing/incomplete groups grant zero roles), `access.signIn` and start checks (`clientId` and `sign-in-client`), `sign-in-remove-issuer` and cross-replica role revocation, per-issuer `email` setting, `ready`, forged headers ignored; contract text in CONTRACT-001, CONTRACT-004 and CONTRACT-017, and operator guide | 1, 2, 3, host without Databricks (SD-047) | 6.5 |
+| 3 | `sign_in_attempts`, `sign_in_sessions` (AEAD encrypted renewal credential, key version, `initial_nonce_hash`, generation counter, bounded background expiry cleanup independent of traffic), `sign_in_issuers` (`allowed_roles`, `removed_at`), `sign_in_group_roles`, and `sign_in_roster` (cross-replica authoritative authorization state): stores migration, grants, store port, in-memory store, PostgreSQL store, set-once rule, 30-day sweep, conformance suite | — | 2 |
+| 4 | `OidcSignIn`: entry route and `sign_in`, callback per issuer, PKCE, `state` and `nonce`, return rule, cookies, new sign-in ending old row, code exchange with secret from CONTRACT-028, `POST` sign-out invalidating session and deleting renewal credential before redirect, opt-in AEAD renewal (external key, versioning, rotation, atomic replacement, OIDC Core §12.2 renewal ID-token check, transient-outage vs. definitive-failure handling, best-effort RFC 7009 revocation), standalone group/roster admission and role filtering reconciled into PostgreSQL (`sign_in_group_roles`, `sign_in_roster`; missing/incomplete groups grant zero roles), `access.signIn` and start checks (`clientId` and `sign-in-client`), `sign-in-remove-issuer` and cross-replica role revocation, per-issuer `email` setting, `ready`, forged headers ignored; contract text in CONTRACT-001, CONTRACT-004 and CONTRACT-017, and operator guide | 1, 2, 3, host without Databricks (SD-047) | 6.5 |
 | 5 | Issuer per role, and the invited door over this sign-in (SD-034 slice 5b): `Person` from `SignedIn`, `issuer_role`, the join page across the sign-in | 4 | 3 |
 | 5a | Verified email stored as contact/invitation metadata, `email_unverified` for shared links, explicit authorized audited `person-link` for unbound pairs only (no email merge, no reassignment, no silent role combination), and standalone recovery documentation | 5 | 2 |
 | 6 | Streams and agent turns end at sign-out, expiry, issuer removal, and role revocation; `person-end` (also deleting renewal credentials and attempting best-effort RFC 7009 revocation) and offboarding runbook; tests of 3.8. **Proposed (connected host only, SD-040):** folding the session read with SD-040's removal and digest reads | 4 | 2.5 |
@@ -939,8 +1052,9 @@ one later, whichever merges first takes the next number; the other renumbers on 
 
 **Not included:** automatic account merging by email (including verified email — never supported); the optional
 `linked` release operation (deferred); Databricks-connected host integration (SD-038/SD-040, proposed); Databricks
-token exchange (section 1); invited people with UMF tables on Databricks (SD-034 slice 8); merging across doors
-(SD-034 slice 4b); offboarding at the identity provider; self-registration.
+token exchange (section 1); invited people with UMF tables on Databricks (SD-034 slice 8); automatic cross-issuer
+or cross-email identity merging across doors (SD-034 slice 4b; single-`(issuer, subject)` role union across a
+tenant's doors is defined in 3.1 and 3.7); offboarding at the identity provider; self-registration.
 
 ## 8. Acceptance
 
@@ -952,23 +1066,32 @@ token exchange (section 1); invited people with UMF tables on Databricks (SD-034
   cookie is refused at the next call on any replica, an open stream ends within one heartbeat, and an agent turn at
   its next gate.
 - When renewal is enabled, credentials use an externally provisioned key and maintained AEAD construction with key
-  version and rotation path, store replacements atomically, fail closed on unverified renewal, delete local
-  credentials on sign-out/expiry/replacement/eviction/offboarding/issuer removal, and attempt best-effort provider
-  revocation after commit (3.4). When disabled, `offline_access` is omitted and tokens are dropped.
+  version and rotation path, store replacements atomically, verify any returned ID token under the renewal ID-token
+  contract ([OIDC Core 1.0 §12.2](https://openid.net/specs/openid-connect-core-1_0.html#RefreshTokenResponse): pinned
+  algorithm, `iss`, bound `sub`, `aud`, `azp`, `exp`/`nbf`/`iat`, with `nonce` not required and never re-checked
+  against the consumed attempt), fail closed on definitive renewal failures (immediately deleting the stored renewal
+  credential and `initial_nonce_hash` and ending the session per
+  [RFC 9700 §4.14](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14)), refuse only the operation requiring
+  fresh provider tokens on transient issuer/network/JWKS outages while keeping the existing session intact until
+  expiry, delete local credentials on sign-out/expiry/replacement/eviction/offboarding/issuer removal, and attempt
+  best-effort provider revocation after commit (3.4, 3.5). When disabled, `offline_access` is omitted and tokens are
+  dropped.
 - Bounded background cleanup ends expired sessions and clears renewal credentials independent of incoming traffic,
   and issuer removal ends sessions and clears renewal credentials immediately across replicas (3.4, 3.8).
 - Automatic account merging by email (including verified email) never occurs. Email is used only for contact and
   verified invitation redemption bound to the tenant and exact `(issuer, subject)` (3.6, 3.10).
 - `person-link` is explicit, authorized, and audited, binds only unbound pairs (never reassigns a bound pair), never
   silently combines roles, and commits on the standalone host with no staff-host dependency (3.10).
-- On the standalone host, roles come from complete sign-in groups, the standalone `(issuer, subject)` roster, or
-  verified invitations, each filtered by the issuer's currently allowed `roles` list on every authenticated request
-  across replicas; missing or incomplete group claims never grant issuer-managed roles (3.1, 3.7).
-- Issuer removal and role revocation take effect on the next authenticated request across all replicas (3.4, 3.7,
-  3.8).
-- A host becomes ready once every configured issuer has been fetched once; a later provider/JWKS outage fails closed
-  only for that issuer's uncached/new sign-ins and renewals and leaves other configured issuers and existing sessions
-  unaffected (3.5).
+- On the standalone host, within a single tenant one `(issuer, subject)` pair maps to one permanent `person_id` and
+  receives the union of active roles granted to that same bound pair / `person_id` across the authoritative shared
+  PostgreSQL tables (`sign_in_group_roles` from complete sign-in groups, `sign_in_roster`, and live
+  `invitation_admissions`), intersected with `sign_in_issuers.allowed_roles` on every authenticated request across
+  replicas; missing or incomplete group claims never grant issuer-managed roles (3.1, 3.4, 3.7).
+- Issuer removal, issuer-role revocation, group-mapping revocation, roster removal, and invitation revocation take
+  effect on the next authenticated request across all replicas (3.4, 3.7, 3.8).
+- A host becomes ready once every configured issuer has been fetched once; a later transient issuer, network, or
+  JWKS outage refuses only operations requiring fresh provider tokens (or uncached new sign-ins) for that issuer
+  and leaves other configured issuers and existing sessions intact until their own expiry (3.5).
 - `person-end` ends every session and admission of one person, clears renewal credentials, and takes effect at the
   next call on every replica (3.8).
 
@@ -977,31 +1100,44 @@ token exchange (section 1); invited people with UMF tables on Databricks (SD-034
 **The owner's decision, 2026-12-25 (item 656): encrypted renewal key.** May Batten keep an encrypted key that renews
 a person's sign-in? The owner answered: `"Yes, until they sign out or the session ends"`. Section 3.4 specifies the
 required behaviors before acceptance: externally provisioned key, maintained AEAD construction with key version and
-rotation path, atomic replacement, fail-closed verification, immediate local deletion on session end / sign-out /
+rotation path, atomic replacement, renewal ID-token verification (OIDC Core §12.2, clearing `initial_nonce_hash`
+alongside `encrypted_renewal_key`), fail-closed handling of definitive renewal failures vs. keeping the session
+intact during transient issuer/network/JWKS outages, immediate local deletion on session end / sign-out /
 offboarding / issuer removal (including bounded background expiry cleanup independent of traffic), and best-effort
 provider revocation ([RFC 9700 §4.14](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14),
 [RFC 7009](https://www.rfc-editor.org/rfc/rfc7009)). The exact key serialization format is left to implementation.
 
 **Decided in this record:**
 
-- **No automatic account merging by email (including verified email).** `(issuer, subject)` is the only stable
-  identifier ([OIDC Core 1.0 §5.7](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability)). Email is
-  used solely for contact and verified invitation redemption bound to the tenant and exact `(issuer, subject)`.
+- **Exclusive `(issuer, subject)` identity key and no automatic account merging by email (including verified
+  email).** `(issuer, subject)` is the only stable identifier
+  ([OIDC Core 1.0 §5.7](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability)); no alternative
+  tenant-wide claim (such as `oid`) is used as the identity key (3.6, section 6 run A). Email is used solely for
+  contact and verified invitation redemption bound to the tenant and exact `(issuer, subject)`. Within a single
+  tenant, one `(issuer, subject)` pair maps to one permanent `person_id` and receives the union of active roles
+  granted to that same bound pair / `person_id` across the tenant's doors (3.1, 3.7); automatic cross-issuer or
+  cross-email identity merging across different `(issuer, subject)` pairs is out of scope and never performed (3.10).
 - **Explicit, authorized, audited `person-link` (unbound pairs only).** Never reassigns a bound pair, never silently
   combines roles; the optional `linked` release operation is deferred (3.10).
 - **Standalone link recovery vs. connected staff host.** On the standalone host, `person-link` and job recovery have
   no staff-host dependency; staff-host dependency is labeled connected-host-only (3.10).
 - **Maintained OIDC or JOSE library for token and key validation.** `RS256` is acceptable for the first supported
-  issuers, algorithm pinned, verifying `iss`, scalar or single-element array `aud`, `azp` where applicable, `exp`,
-  and `nonce`, with per-issuer startup readiness and outage isolation
-  ([OIDC Core 1.0 §3.1.3.7](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation),
-  [RFC 8725 §3.1](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.1)).
+  issuers, algorithm pinned, verifying initial sign-in ID tokens under
+  [OIDC Core 1.0 §3.1.3.7](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation) (`iss`, scalar
+  or single-element array `aud`, `azp` where applicable, `exp`/`nbf`/`iat`, and required `nonce`) and renewal ID
+  tokens under
+  [OIDC Core 1.0 §12.2](https://openid.net/specs/openid-connect-core-1_0.html#RefreshTokenResponse) (`iss`, bound
+  `sub`, `aud`, `azp`, `exp`/`nbf`/`iat`, with `nonce` not required and never re-checked against the consumed
+  attempt), with per-issuer startup readiness and outage isolation
+  ([RFC 8725 §3.1](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.1)).
 - **`POST` sign-out invalidates session and deletes renewal credential before redirecting.** Issuer sign-out may
   follow using registered provider metadata and return URL, noting confirmation prompts when no `id_token_hint` is
   sent ([OIDC RP-Initiated Logout 1.0](https://openid.net/specs/openid-connect-rpinitiated-1_0.html)).
-- **Standalone group/roster admission and role filtering.** Missing or incomplete group claims never grant
-  issuer-managed roles; issuer removal and role revocation take effect on the next authenticated request across
-  replicas (3.1, 3.4, 3.7, 3.8).
+- **Standalone group/roster admission, authoritative shared PostgreSQL state, and role filtering.** Missing or
+  incomplete group claims never grant issuer-managed roles; `sign_in_issuers`, `sign_in_group_roles`,
+  `sign_in_roster`, and `invitation_admissions` are read directly from PostgreSQL on every authenticated request
+  so issuer removal, role revocation, group-mapping revocation, roster removal, and invitation revocation take effect
+  on the next authenticated request across all replicas (3.1, 3.4, 3.7, 3.8).
 - **Bounded expiry cleanup independent of incoming traffic.** Expired sessions and renewal credentials are cleared
   within a bounded background interval even with zero traffic, and deleted immediately on issuer removal (3.4, 3.8).
 - The session bounds are operator settings with defaults of 12 hours idle and 7 days in all. Where people are
