@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import os
 from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
+from unittest.mock import patch
 from uuid import NAMESPACE_URL, uuid5
 
 import httpx2 as httpx
@@ -16,13 +18,13 @@ from batten.contracts import OperationCall, OperationOutcome
 from batten.hosting.databricks import _deployment
 from batten.hosting.databricks.__main__ import create_app
 from batten.hosting.databricks._capabilities import DatabricksBindings
-from batten.hosting.databricks._deployment import Deployment
 from batten.hosting.databricks._relational import HOSTED, DataBinding
 from batten.hosting.databricks._server import serve
 from batten.hosting.databricks._stores import COMPONENTS, provision_stores
 from batten.hosting.databricks.embedded import EmbeddedHost
 from batten.hosting.databricks.identity import TokenVerifier
 from batten.lakebase import LakebasePin
+from batten.testing import FakeWorkspace, embedded_host
 from batten.umf_postgres.hosted import HostedConnection
 from batten.umf_postgres.local.tables import install_tables
 from hosted_fixtures import lakebase_fake
@@ -81,19 +83,21 @@ class Place:
         mode: str,
         bindings: DatabricksBindings | None = None,
         verifier: TokenVerifier | None = None,
+        workspace: FakeWorkspace | None = None,
         **declared: Any,
     ):
-        self.bindings, self.verifier = bindings, verifier
+        self.bindings, self.verifier, self.workspace = bindings, verifier, workspace
         self.fake, self.database, self.path = fake, database, path
         pin = LakebasePin(fake.host, database, ENDPOINT)
         given: dict[str, Any] = {"stores": {"stores": STORES, "messaging": []}}
         given.update(declared)
-        self.deployment: Deployment = table_deployment(
+        self.deployment, archive, approval = table_deployment(
             path / "deployment",
             DataBinding(HOSTED, pin),
             mode=mode,
             **given,
-        )[0]
+        )
+        self.release = (archive, path / "deployment", approval)
 
     async def provision(self) -> None:
         admin = HostedConnection(self.fake.provisioning_dsn(self.database))
@@ -121,7 +125,13 @@ class Place:
                 self.deployment, self.connection(), origin=ORIGIN, **settings
             )
         return embedding(
-            EmbeddedHost(self.deployment, self.connection(), origin=ORIGIN, **settings)
+            embedded_over(
+                self.release,
+                self.connection(),
+                self.path / "audit",
+                self.bindings,
+                workspace=self.workspace,
+            )
         )
 
     def sql(self, statement: str) -> list[tuple[Any, ...]]:
@@ -129,6 +139,37 @@ class Place:
             self.fake.admin + f" dbname={self.database}", autocommit=True
         ) as db:
             return db.execute(q(statement)).fetchall()
+
+
+def embedded_over(
+    release: tuple[Path, Path, str],
+    database: HostedConnection,
+    audit: Path,
+    bindings: DatabricksBindings | None = None,
+    identity_key: str | None = None,
+    workspace: FakeWorkspace | None = None,
+) -> EmbeddedHost:
+    keys = {
+        "BATTEN_LEDGER_KEY": base64.urlsafe_b64encode(KEY).decode(),
+        "BATTEN_HOST_MATERIAL": base64.urlsafe_b64encode(os.urandom(64)).decode(),
+        **({} if identity_key is None else {"BATTEN_IDENTITY_KEY": identity_key}),
+    }
+    with patch.dict(os.environ, keys), ExitStack() as stack:
+        signed_in = workspace is not None
+        found = workspace or stack.enter_context(FakeWorkspace())
+        return embedded_host(
+            *release,
+            workspace=found,
+            database=database,
+            origin=ORIGIN,
+            audit=audit,
+            bindings=bindings,
+            identity="token" if signed_in else "headers",
+        )
+
+
+def embedded_app(*given: Any, **more: Any) -> ASGIApp:
+    return embedding(embedded_over(*given, **more))
 
 
 def embedding(host: EmbeddedHost) -> ASGIApp:

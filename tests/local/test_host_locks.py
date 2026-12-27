@@ -109,7 +109,7 @@ def test_the_committed_lock_its_install_file_and_its_decision_agree(
     profile: str,
 ) -> None:
     raw = _lock.read(profile)
-    install = (_lock.LOCKS / f"{profile}.txt").read_text()
+    install = host_locks.committed_install(profile, raw)
     assert host_locks.problems(profile, raw, json.loads(raw), install) == []
 
 

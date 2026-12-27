@@ -443,8 +443,9 @@ environment. That is the split ADR-024 decision 6 already makes for preparation,
   are the control for it, as they are for any direct use of the platform's client.
 
 **One more distribution to build.** Batten builds it with the others, at the same version. A
-release would publish it, because applications install it from the package index for their own
-tests. That is a ninth publishing leg, and the owner registers its trusted publisher once.
+release builds it and attaches its wheel and sdist to the GitHub release, so applications install
+it from there, pinned by hash, for their own tests. It is not published to the package index yet:
+the publish matrix stays at eight legs until the owner registers a trusted publisher for it.
 
 *Not chosen:* **a second layer that refuses the test support where the platform marks a process as
 an App or as job compute.**
@@ -1134,8 +1135,8 @@ Sizes are rough, including tests.
    - The `EmbeddedHost` constructor becomes private, because its `authors` argument is a route
      around this slice.
    - This slice creates `novirhiza-batten-testing` (decision 2):
-     - its packaging under `packages/`, a release matrix leg (eight projects today, nine after),
-       and its place in the version check, the boundary model and `public-api.json`;
+     - its packaging under `packages/`, its build in every release, attached to the GitHub release and not in the publish
+       matrix (eight legs), and its place in the version check, the boundary model and `public-api.json`;
      - the test host entries, which take the bundle, the deployment folder and the digest and call
        `load`;
      - `prepare`, `provision`, `approve` and `bindings`, and the parts of `FakeWorkspace` that

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import re
 from collections.abc import AsyncGenerator, Callable, Generator
 from contextlib import asynccontextmanager, contextmanager
@@ -24,8 +25,10 @@ from _databricks_place import (
 from _loop_clock import LoopClock
 from _stream import eventually
 from batten.hosting.databricks import _serving, embedded
-from batten.hosting.databricks.identity import DatabricksIdentities, Verified
+from batten.hosting.databricks.identity import DatabricksIdentities
+from batten.testing import FakeWorkspace, Me
 from pgsupport import PgServer, q
+from test_databricks_embedded import KEY
 from test_databricks_groups import GROUP
 
 pytestmark = pytest.mark.integration
@@ -45,20 +48,15 @@ class Admitting(Place):
     def __init__(self, *args: Any) -> None:
         super().__init__(*args)
         self.now = 0.0
-        self.answers: dict[str, Verified] = {}
         self.join("ana", GROUP)
         self.join("ben")
-        self.verifier = self.verify
+        self.signed_in = True
 
     def join(self, name: str, *groups: str) -> None:
-        self.answers[f"tok-{name}"] = (
-            PEOPLE[name],
-            f"{name}@example.org",
-            frozenset(groups),
+        self.workspace.add_person(
+            f"tok-{name}",
+            Me(PEOPLE[name], f"{name}@example.org", {g: g for g in groups}),
         )
-
-    async def verify(self, token: str) -> Verified | None:
-        return self.answers.get(token)
 
     def roster(self) -> dict[str, object]:
         ben = {"principal": "user:ben@example.org", "subject": "2@456", "key": "ben"}
@@ -96,21 +94,23 @@ async def place(
     monkeypatch: pytest.MonkeyPatch,
     pg_server: PgServer,
     new_database: Callable[[bool], str],
-) -> Admitting:
-    found = Admitting(tmp_path, pg_server, new_database(True), ADMITTING)
+) -> AsyncGenerator[Admitting]:
+    monkeypatch.setenv("BATTEN_LEDGER_KEY", base64.urlsafe_b64encode(KEY).decode())
+    with FakeWorkspace() as workspace:
+        found = Admitting(tmp_path, pg_server, new_database(True), ADMITTING, workspace)
 
-    @contextmanager
-    def stage(*_: object) -> Generator[tuple[Worker, Path]]:
-        yield found.worker, Path(mkdtemp(dir=tmp_path))
+        @contextmanager
+        def stage(*_: object) -> Generator[tuple[Worker, Path]]:
+            yield found.worker, Path(mkdtemp(dir=tmp_path))
 
-    monkeypatch.setattr(_serving, "stage", stage)
-    monkeypatch.setattr(
-        embedded,
-        "DatabricksIdentities",
-        partial(DatabricksIdentities, clock=lambda: found.now),
-    )
-    await found.prepare()
-    return found
+        monkeypatch.setattr(_serving, "stage", stage)
+        monkeypatch.setattr(
+            embedded,
+            "DatabricksIdentities",
+            partial(DatabricksIdentities, clock=lambda: found.now),
+        )
+        await found.prepare()
+        yield found
 
 
 class Stream:

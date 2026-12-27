@@ -6,7 +6,7 @@ from zipfile import ZipFile
 
 import pytest
 from batten.hosting.databricks import _deployment
-from prepare_databricks_app import prepare
+from batten.hosting.databricks._preparation import prepare
 
 POLICY = {"kind": "policy", "profile": "p", "resources": []}
 
@@ -174,7 +174,12 @@ def _release(directory: Path) -> str:
         })
     )
     return prepare(
-        bundle, directory, identities, "postgres:fixture/compiled", source=directory
+        bundle,
+        directory,
+        identities,
+        "postgres:fixture/compiled",
+        source=directory,
+        authors=("user:author@example.invalid",),
     )
 
 

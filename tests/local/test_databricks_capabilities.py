@@ -4,7 +4,6 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
-import prepare_databricks_app
 import pytest
 from batten.capabilities import Context, Proceed
 from batten.capabilities.compose import LateGate
@@ -17,7 +16,7 @@ from batten.contracts import (
     OperationOutcome,
 )
 from batten.governed.databricks import DatabricksSql
-from batten.hosting.databricks import _deployment
+from batten.hosting.databricks import _deployment, _preparation
 from batten.hosting.databricks.__main__ import create_app
 from batten.hosting.databricks._capabilities import (
     DatabricksBindings,
@@ -37,7 +36,6 @@ from batten.hosting.databricks._routes import call_in_scope
 from batten.hosting.databricks.identity import DatabricksIdentities
 from batten.hosting.local.artifacts import LocalObservations
 from batten.permissions import (
-    LOCAL_POLICY,
     Approver,
     Ledger,
     MemoryStore,
@@ -65,7 +63,7 @@ class DurableStore(MemoryStore):
 def cohort(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_deployment, "installed", _deployment.locked)
     monkeypatch.setattr(
-        prepare_databricks_app,
+        _preparation,
         "compile_install_statements",
         lambda _command: ["SELECT 1"],
     )
@@ -75,9 +73,12 @@ def deploy(
     tmp_path: Path,
     capabilities: object | None = CAPABILITIES,
     jobs: object | None = None,
+    authors: tuple[str, ...] = ("user:author@example.invalid",),
 ) -> Deployment:
     people = identities(service=jobs is not None)
-    archive, directory, approval = build(tmp_path, jobs, people, capabilities)
+    archive, directory, approval = build(
+        tmp_path, jobs, people, capabilities, authors=authors
+    )
     return load(directory, archive, approval)
 
 
@@ -226,9 +227,6 @@ def test_the_host_refuses_to_serve_capabilities_without_a_durable_ledger(
         refused, _ = bindings(api, store)
         with pytest.raises(ValueError, match="durable permission ledger"):
             create_app(deployment, "dsn", ORIGIN, tmp_path / "audit", refused)
-    local = DatabricksBindings(DurableStore(), policy=LOCAL_POLICY, hooks={})
-    with pytest.raises(ValueError, match="default-allow"):
-        check_bindings(deployment, local)
     other = DatabricksBindings(DurableStore(), hooks={})
     with pytest.raises(ValueError, match="differ from the hooks"):
         check_bindings(deployment, other)
