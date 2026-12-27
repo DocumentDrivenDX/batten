@@ -43,6 +43,7 @@ from ._job_settings import for_definition
 from ._permissions_cli import permissions_command
 from ._person_cli import person_release_command
 from ._platform_cli import platform_command
+from ._platforms import APPS_PLATFORM
 from ._realtime import host_built_route, realtime_route
 from ._receipts_cli import receipts_prune_command
 from ._relational import ConnectionBudget, connection_for, provisioning_connection
@@ -157,7 +158,9 @@ def create_app(
     hostname = hostname_of(origin)
     if deployment.mode != STANDALONE:
         raise ValueError("an embedded deployment is served by its own application")
-    identities = DatabricksIdentities(deployment, verifier, token_ceiling=token_seconds)
+    identities = DatabricksIdentities(
+        deployment, verifier, token_ceiling=token_seconds, platform=APPS_PLATFORM
+    )
     serving = Serving(
         deployment,
         database,

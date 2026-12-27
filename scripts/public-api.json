@@ -273,7 +273,6 @@
     "DatabricksIdentities",
     "DatabricksPersonIdentities",
     "EffectivePeople",
-    "ForwardedPeople",
     "JobIdentity",
     "TokenVault",
     "TokenVerifier",
@@ -1300,5 +1299,13 @@
   ],
   "batten.testing.workspace": [
     "main"
+  ],
+  "batten.hosting.sources": [
+    "IdentitySource",
+    "SignedIn"
+  ],
+  "batten.hosting.databricks.apps": [
+    "launch",
+    "run"
   ]
 }

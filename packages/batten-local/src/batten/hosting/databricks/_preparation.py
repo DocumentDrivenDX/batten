@@ -29,6 +29,7 @@ from ._deployment import (
     LOCK,
     MAX_ARCHIVE,
     MODULE,
+    PLATFORM_APPS,
     RENDERER,
     REQUIREMENT,
     STANDALONE,
@@ -368,6 +369,7 @@ def prepare(
                     *([CAPABILITIES_MODULE] if composed else []),
                 ],
                 "identity": IDENTITY,
+                "platform": PLATFORM_APPS,
                 "limits": {"bytes": 1_048_576, "items": 1000, "depth": 32},
                 "cohort": installed_cohort(profile),
                 "bindings": [

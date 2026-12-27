@@ -68,6 +68,8 @@ def edge(source: str, target: str, symbol: str) -> None:
                     "PackagePath",
                 ),
                 ("batten.hosting.databricks._lock", "importlib.util", "find_spec"),
+                ("batten.hosting.databricks.apps", "runpy", "run_module"),
+                ("batten.hosting.databricks.apps", "runpy", "run_path"),
                 (
                     "batten.hosting.databricks._install",
                     "importlib.metadata",
@@ -262,6 +264,25 @@ def effects(tree: ast.AST, name: str) -> None:
                 raise ValueError(f"{name}: ambient configuration/path mutation")
 
 
+APPS_SOURCE = "batten.hosting.databricks._apps_headers"
+
+
+def _text(value: str | bytes) -> str:
+    return value if isinstance(value, str) else value.decode("latin-1")
+
+
+def platform_headers(tree: ast.AST, name: str) -> None:
+    if not name.startswith("batten.") or name == APPS_SOURCE:
+        return
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, (str, bytes))
+            and "x-forwarded-" in _text(node.value).lower()
+        ):
+            raise ValueError(f"{name}: a platform header outside the Apps source")
+
+
 def cycles(graph: dict[str, set[str]]) -> None:
     visited: set[str] = set()
     active: set[str] = set()
@@ -303,6 +324,7 @@ def inspect(root: Path, paths: list[Path], inventory: dict[str, list[str]]) -> N
         tree = trees[name]
         owner(name)
         effects(tree, name)
+        platform_headers(tree, name)
         graph[name] = set()
         for target, symbol in imports(tree, name, path.name == "__init__.py"):
             edge(name, target, symbol)

@@ -24,6 +24,7 @@ from batten.hosting.databricks._credentials import ForwardedCredentials
 from batten.hosting.databricks._deployment import Deployment, load
 from batten.hosting.databricks._environment import verification_from
 from batten.hosting.databricks._model_serving import serving_alias
+from batten.hosting.databricks._platforms import APPS_PLATFORM
 from batten.hosting.databricks.embedded import EmbeddedHost
 from batten.model import Budget
 from batten.permissions import PermissionsError
@@ -285,6 +286,7 @@ class Place:
                 verification_from(
                     "token" if self.signed_in else "headers", self.workspace.url
                 ),
+                platform=APPS_PLATFORM,
             ),
             self.bindings() if agents else None,
             KEY,

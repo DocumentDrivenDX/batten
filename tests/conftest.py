@@ -192,3 +192,11 @@ async def store_source(store_database: str) -> AsyncIterator[ConnectionSource]:
 @pytest.fixture
 async def store_family(store_source: ConnectionSource) -> StoreFamily:
     return StoreFamily(store_source, "test-app")
+
+
+@pytest.fixture(autouse=True)
+def host_process_state(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A launcher sets process-wide platform state once; no test leaves it for the next."""
+    from batten.hosting.databricks import _platforms
+
+    monkeypatch.setattr(_platforms, "_STARTED", [])

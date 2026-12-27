@@ -18,6 +18,7 @@ from batten.hosting.databricks._job import (
     run_job,
     wheel_task,
 )
+from batten.hosting.databricks._platforms import APPS_PLATFORM
 from batten.hosting.databricks._preparation import prepare
 from batten.hosting.databricks.identity import DatabricksIdentities, JobIdentity
 from batten.umf_postgres.hosted import DatabaseUnreachable
@@ -197,12 +198,12 @@ async def test_the_service_principal_cannot_sign_in_over_http(
     from starlette.requests import Request
 
     deployment = admitted[0]
-    http = DatabricksIdentities(deployment)
+    http = DatabricksIdentities(deployment, platform=APPS_PLATFORM)
     headers = [
         (b"x-forwarded-email", b"worker@example.org"),
         (b"x-forwarded-user", SP_ID.encode()),
     ]
-    assert http.resolve(Request({"type": "http", "headers": headers})) is None
+    assert await http.resolve(Request({"type": "http", "headers": headers})) is None
     assert deployment.jobs is not None
     service = JobIdentity(deployment, deployment.jobs).actor()
     assert service.kind == "batch"
