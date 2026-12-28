@@ -12,7 +12,9 @@ from typing import cast
 from urllib.parse import urlsplit
 
 from batten.asgi.approval import Identify, StaticRoles, approval_app
+from batten.contracts import Actor
 from batten.hosting.local.artifacts import LocalObservations, parse_json
+from batten.hosting.sources import SignedIn
 from batten.lakebase import LakebasePin
 from batten.permissions import Ledger, Policy, fold_principal, principal_problem
 from batten.postgres import ConnectionSource, SourceSettings
@@ -21,10 +23,13 @@ from batten.umf_postgres.hosted import HostedConnection, connected
 from starlette.applications import Starlette
 from starlette.requests import Request
 
+from ._admission import rostered
+from ._apps_headers import AppsHeaders, apps_token, forwarded_host
 from ._relational import PREPARED_LAKEBASE, DataBinding, connection_for, lakebase_pin
 from ._server import serve
 from ._stores import ledger_key
-from .identity import DatabricksIdentities, ForwardedPeople, TokenVerifier, WorkspaceMe
+from ._workspace_me import Verified
+from .identity import TokenVerifier, WorkspaceMe
 
 ROLE = re.compile(r"operator|secret-owner|owner:[a-z][a-z0-9-]*/[a-z][a-z0-9-]*/[^\s]*")
 LEDGER = re.compile(r"[a-z][a-z0-9-]{0,40}")
@@ -37,6 +42,9 @@ class FoldedTable(Mapping[str, Mapping[str, object]]):
 
     def __getitem__(self, subject: str) -> Mapping[str, object]:
         return self._table[self._keys[fold_principal(subject)]]
+
+    def key(self, subject: str) -> str | None:
+        return self._keys.get(fold_principal(subject))
 
     def __iter__(self) -> Iterator[str]:
         return iter(self._table)
@@ -98,25 +106,37 @@ def database_of(approvers: Approvers) -> HostedConnection:
     )
 
 
+def verified_approver(
+    approvers: Approvers, subject: str, who: Verified | None
+) -> str | None:
+    key = approvers.people.key(subject)
+    if key is None or who is None:
+        return None
+    entry = approvers.people[key]
+    email = subject.removeprefix("user:")
+    if not hmac.compare_digest(who[1].encode(), email.encode()):
+        return None
+    if who[0] != str(entry["id"]).split("@")[0]:
+        return None
+    return key
+
+
 def forwarded_identify(
     approvers: Approvers, hostname: str, verifier: TokenVerifier | None = None
 ) -> Identify:
-    people = ForwardedPeople(approvers.people)
+    source = AppsHeaders()
 
     async def identify(request: Request) -> str | None:
-        found = people.resolve(request)
-        if found is None or request.headers.getlist("x-forwarded-host") != [hostname]:
+        signed = await source.identify(request)
+        found = (
+            rostered(approvers.people, signed) if isinstance(signed, SignedIn) else None
+        )
+        if not isinstance(found, Actor) or forwarded_host(request) != [hostname]:
             return None
         if verifier is not None:
-            token = DatabricksIdentities.token_of(request)
+            token = apps_token(request)
             who = None if token is None else await verifier(token)
-            entry = approvers.people[found.subject]
-            email = found.subject.removeprefix("user:")
-            if (
-                who is None
-                or not hmac.compare_digest(who[1].encode(), email.encode())
-                or who[0] != str(entry["id"]).split("@")[0]
-            ):
+            if verified_approver(approvers, found.subject, who) is None:
                 return None
         return found.subject
 
@@ -163,6 +183,7 @@ def create_approval_app(
         approvers.roles,
         origin,
         log,
+        identity="headers" if verifier is None else "workspace",
         lifespan=lifespan,
     )
 
@@ -198,6 +219,7 @@ __all__ = [
     "forwarded_identify",
     "load_approvers",
     "main",
+    "verified_approver",
 ]
 
 if __name__ == "__main__":

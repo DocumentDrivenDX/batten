@@ -195,6 +195,32 @@ transaction, as in 3.4.
   database role per person should also stop using the App's database resource is an open question for the
   owner, and nothing here decides it; they sign in as they do today.
 
+### 3.10 How application code receives the caller's permanent id
+
+An operation's execution and a hook read it as `OperationCall.person_id`, a `str | None`. The runtime
+sets it in one place, where the host invokes an operation (`Host.invoke`, which `invoke_scoped` also
+reaches), from the host's identity service: one public method, `PersonIdentity.permanent_id(actor)`.
+It replaces whatever the caller or a transport passed, so it cannot be forged, and a hook's
+`proceed` keeps it. The signer calls the same method, so the subject signed for a call and
+`call.person_id` are the same string.
+
+- It is `None` for a batch or service actor, for an identity service without the method, and, when
+  this is merged, on an installation with a database role per person, where the host signs nothing
+  and `permanent_id` returns `None`. [SD-042](SD-042-which-id-a-grant-names.md) slice 1 sets it
+  there too; until that lands, code written for both profiles must not take `None` there to mean
+  anything but "not set". On a shared installation a person's call that reaches
+  application code always has it, because the gate refuses a person who has none (`no_permanent_id`).
+- Each host returns the id from one method, but the string is made in three places, one for each kind
+  of person: `workspace-user:<digits>` in `_admission.permanent` for a person on the Databricks
+  roster, `invited:<32 hex>` in `invitations/_values.py` when an invitation is accepted, and
+  `local:<32 hex>` in `umf_postgres/local/_local_shared.py` for a local development identity. Code
+  compares the id by equality and never parses it.
+- It is not on `Actor`, which is made before admission, and the host's identities object is never
+  handed to application code.
+- The workspace id keeps its form, `workspace-user:<workspace user number>`, and may be shown to an
+  outside person. The owner decided this on 2026-12-25 ([SD-042](SD-042-which-id-a-grant-names.md) section 6): it is not an email and not
+  a credential, it is not secret, and no opaque id is made.
+
 ## 4. What UMF builds
 
 UMF's SD-034 slices 2 to 4 make its first shared release: the installation profile and its checks, the

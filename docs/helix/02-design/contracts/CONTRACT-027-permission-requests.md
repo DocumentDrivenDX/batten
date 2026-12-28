@@ -103,7 +103,8 @@ approvers. A request names the risk class its capability assigns; an application
   `rationale` is author text. It is displayed inert (escaped, length-capped, never parsed)
   and never used to route or decide.
 - **Decision** `{id, request, outcome, approver, role, decided_at, conditions, expires_at,
-  note, expected_version}`. `outcome` is `approve` or `deny`. `conditions` may only **narrow**
+  note, expected_version, identity}`. `outcome` is `approve` or `deny`. `identity` is how the
+  approver was identified: `workspace`, `headers` or `policy`. `conditions` may only **narrow**
   the request, and only for the fields a use-time reader enforces: `columns` on a governed
   table, `methods` on an egress host and `per_minute` on the public-fetch connection; a condition on any other field is refused as
   `invalid_request`. The resulting grant shows both the request and the narrowed params. A
@@ -128,7 +129,8 @@ at the **next authorization boundary**, not at the next restart.
 ### Approval rules
 
 1. **No self-approval.** The approver is never the requester, the artifact's author, or an
-   identity the author controls (compared by verified subject, not by role name).
+   identity the author controls (compared by verified subject, not by role name). A decision
+   records how its approver was identified: `workspace`, `headers` or `policy`.
 2. **Routing by class.** Each class names the roles that may decide and how many distinct
    approvers are needed. `credential` needs two. A role is scoped to what it owns: a data owner
    approves tables they own, not egress.
@@ -248,6 +250,11 @@ permission with an expiry). Version 1 of this contract must not weaken either.
 | Stale `expected_version` | `approval_conflict` | After rereading |
 | Too many open requests or revisions from one application | `request_limit` | After decisions or cleanup |
 | Ledger unavailable | `ledger_unavailable` | Yes; callers fail closed |
+| Operator command: the person is not on the approvers list | `approver_unknown` | After the list names them |
+| Operator command: the sign-in does not verify | `approver_not_verified` | After signing in again |
+| Operator command: `--as` names someone other than the signed-in person | `approver_mismatch` | No |
+| Operator command: the database carries no installation marker | `installation_unmarked` | After the operator marks it |
+| Operator command: the marker names another installation | `installation_mismatch` | No |
 
 Every use fails closed: an unreadable ledger is a refusal, never a grant.
 

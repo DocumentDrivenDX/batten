@@ -207,7 +207,7 @@ def main() -> None:
         lintel_wheel, executor_wheel = qualified(root, wheels)
         adapter = build(root, root / "packages/batten-lintel", wheels)
         pinned = (lintel_wheel, executor_wheel, adapter)
-        extra = ("novirhyza-batten-local[lintel]==0.1.0a5",)
+        extra = ("novirhyza-batten-local[lintel]==0.1.0a6",)
     install(root, cache / "approval-runtime", wheels, pins, [*host, app], pinned, extra)
     install(root, cache / "prepared-runtime", wheels, pins, host)
 

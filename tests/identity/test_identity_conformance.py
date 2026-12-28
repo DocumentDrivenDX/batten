@@ -12,14 +12,14 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from zipfile import ZipFile
 
-import prepare_databricks_app
 import pytest
 from batten.asgi import LocalIdentities
 from batten.contracts import Actor, Identity
-from batten.hosting.databricks import _deployment
+from batten.hosting.databricks import _deployment, _preparation
 from batten.hosting.databricks._deployment import Deployment, load, pin
+from batten.hosting.databricks._platforms import APPS_PLATFORM
+from batten.hosting.databricks._preparation import prepare
 from batten.hosting.databricks.identity import DatabricksIdentities
-from prepare_databricks_app import prepare
 
 
 @dataclass
@@ -97,14 +97,19 @@ def release(tmp_path: Path) -> Deployment:
         })
     )
     approval = prepare(
-        archive, tmp_path, tmp_path / "identities.json", "postgres:e/a", source=tmp_path
+        archive,
+        tmp_path,
+        tmp_path / "identities.json",
+        "postgres:e/a",
+        source=tmp_path,
+        authors=("user:author@example.invalid",),
     )
     return load(tmp_path, archive, approval)
 
 
 def databricks(tmp_path: Path) -> Subject:
     deployment = release(tmp_path)
-    identities = DatabricksIdentities(deployment)
+    identities = DatabricksIdentities(deployment, platform=APPS_PLATFORM)
     person = Actor("user:person@example.org", session="123@456")
 
     def revoke() -> None:
@@ -118,7 +123,7 @@ def cohort(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_deployment, "installed", _deployment.locked)
     # This conformance fixture exercises identity against a synthetic deployment.
     monkeypatch.setattr(
-        prepare_databricks_app,
+        _preparation,
         "compile_install_statements",
         lambda _command: ["SELECT 1"],
     )

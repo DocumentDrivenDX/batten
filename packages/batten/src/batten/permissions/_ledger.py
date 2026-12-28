@@ -11,6 +11,7 @@ from ._principal import fold_principal
 from ._project import State, apply, moment, status_of
 from ._store import Store
 from ._values import (
+    IDENTITIES,
     Approver,
     Decision,
     Draft,
@@ -18,9 +19,9 @@ from ._values import (
     Grant,
     PermissionsError,
     Request,
+    check_conditions,
     inert,
     make_request,
-    narrows,
 )
 from ._view import GrantSet, Item, Listed, Pending
 
@@ -49,22 +50,6 @@ def _unenforced(request: Request, grant: Grant) -> tuple[str, ...]:
         if name not in asked or name not in granted or asked[name] != granted[name]
     }
     return tuple(sorted(changed - _enforced(request.key)))
-
-
-def _check_conditions(
-    key: str, current: Mapping[str, object], conditions: Mapping[str, object]
-) -> frozenset[str]:
-    allowed = _enforced(key)
-    if not set(conditions) <= allowed:
-        raise PermissionsError("invalid_request", "condition is not enforced")
-    if not narrows(current, conditions):
-        raise PermissionsError("invalid_request", "conditions widen the request")
-    rate = conditions.get("per_minute", 1)
-    if type(rate) is not int or rate < 1:
-        raise PermissionsError(
-            "invalid_request", "per_minute must be a positive integer"
-        )
-    return allowed
 
 
 def _now() -> datetime:
@@ -167,7 +152,7 @@ class Ledger:
             keep = {r.id for r in requests}
             for old in open_now:
                 if old.id not in keep:
-                    emit.add("withdrawn", old.id, requested_by, {})
+                    emit.add("withdrawn", old.id, requested_by, {"identity": "policy"})
             return requests
 
         return await self._commit(plan)
@@ -224,6 +209,7 @@ class Ledger:
             {},
             None,
             "envelope",
+            "policy",
         )
         emit.add("decided", r.id, who, {"decision": asdict(decision)})
         if outcome == "approve":
@@ -250,6 +236,8 @@ class Ledger:
         emit.add("granted", r.id, approvals[-1].approver, {"grant": grant})
 
     def _authorize(self, request: Request, approver: Approver) -> str:
+        if approver.identity not in IDENTITIES:
+            raise PermissionsError("invalid_request", "identity")
         if fold_principal(approver.subject) in {
             fold_principal(name) for name in (request.requested_by, *request.authors)
         }:
@@ -327,7 +315,8 @@ class Ledger:
             and matching(state.envelopes, req.key, "deny") is not None
         ):
             raise PermissionsError("permission_denied")
-        allowed = _check_conditions(req.key, current, conditions)
+        allowed = _enforced(req.key)
+        check_conditions(allowed, current, conditions)
         if expires is not None and moment(expires) <= self._clock():
             raise PermissionsError("invalid_request", "expiry")
         decision = Decision(
@@ -341,6 +330,7 @@ class Ledger:
             dict(conditions),
             expires,
             inert(note),
+            approver.identity,
         )
         emit.add("decided", req.id, approver.subject, {"decision": asdict(decision)})
         if outcome == "deny":
@@ -371,22 +361,30 @@ class Ledger:
             if found is None:
                 raise PermissionsError("unknown_request")
             req = state.requests[found.request]
+            if approver.identity not in IDENTITIES:
+                raise PermissionsError("invalid_request", "identity")
             if "operator" not in approver.roles:
                 self._authorize(req, approver)
             if grant in state.revoked:
                 return
-            body = {"grant": grant, "reason": inert(reason)}
+            body = {
+                "grant": grant,
+                "reason": inert(reason),
+                "identity": approver.identity,
+            }
             emit.add("revoked", req.id, approver.subject, body)
 
         await self._commit(plan)
 
-    async def withdraw(self, request: str, by: str) -> None:
+    async def withdraw(self, request: str, by: str, identity: str = "policy") -> None:
+        if identity not in IDENTITIES:
+            raise PermissionsError("invalid_request", "identity")
 
         def plan(state: State, emit: Emitter) -> None:
             if request not in state.requests:
                 raise PermissionsError("unknown_request")
             if self._status(state, request) == "pending":
-                emit.add("withdrawn", request, by, {})
+                emit.add("withdrawn", request, by, {"identity": identity})
 
         await self._commit(plan)
 
@@ -461,7 +459,10 @@ class Ledger:
             until = grant.valid_until if grant else None
             unenforced = _unenforced(r, grant) if grant else ()
             status, version = self._status(state, r.id), state.versions.get(r.id, 0)
-            found.append(Listed(r, status, version, ident, until, unenforced))
+            decisions = tuple(state.decisions.get(r.id, ()))
+            found.append(
+                Listed(r, status, version, ident, until, unenforced, decisions)
+            )
         return tuple(sorted(found, key=lambda x: x.request.requested_at))
 
     def _before(self, state: State, r: Request) -> Mapping[str, object] | None:

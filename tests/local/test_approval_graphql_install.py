@@ -156,8 +156,8 @@ def test_lintel_packages_come_from_the_local_wheels(
     assert "lintel-api==" not in text
     assert "umf-access-generated-executor==" not in text
     assert "pypi.org" not in text
-    assert "novirhyza-batten-local[lintel]==0.1.0a5" in approval
-    assert "novirhyza-batten-local[lintel]==0.1.0a5" not in prepared
+    assert "novirhyza-batten-local[lintel]==0.1.0a6" in approval
+    assert "novirhyza-batten-local[lintel]==0.1.0a6" not in prepared
 
 
 def _runtime(value: object) -> Path:

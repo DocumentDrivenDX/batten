@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 from batten.hosting.local import LocalRuntime, LocalSettings
-from shared_notebook import Hooks, application, grant, permanent_of
+from shared_notebook import Hooks, application, grant
 
 
 async def main(data: Path) -> None:
@@ -17,7 +17,6 @@ async def main(data: Path) -> None:
     await local.initialize(shared=True)
     await local.open()
     try:
-        hooks.permanent = permanent_of(local)
         grant(local.tables.server.get_uri(), "rowan", "nb1")
         await local.serve()
     finally:

@@ -49,7 +49,10 @@ class Grants:
 
 
 async def run(ledger: Grants, *argv: str) -> list[dict[str, object]]:
-    return await apply(cast(Ledger, ledger), parser().parse_args(list(argv)))
+    return await apply(
+        cast(Ledger, ledger),
+        parser().parse_args([argv[0], "app.bab", "deployment", *argv[1:]]),
+    )
 
 
 @pytest.mark.parametrize("reference", [GRANT, GRANT[:12], REQUEST, REQUEST[:12]])

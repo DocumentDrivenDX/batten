@@ -1,0 +1,4 @@
+comment = 'local stand-in for the platform extension that makes Databricks identities into roles'
+default_version = '1.0'
+relocatable = true
+trusted = true

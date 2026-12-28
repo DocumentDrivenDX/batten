@@ -40,6 +40,7 @@ function card(item) {
 function grant(item) {
   const box = el("article", undefined, document.getElementById("grants"));
   el("strong", item.application + " " + item.key, box);
+  el("p", (item.approvals || []).map(a => a.approver + " (" + a.identity + ")").join(", "), box);
   const button = el("button", "revoke", box);
   button.onclick = () => send("/api/grants/" + item.grant + "/revoke", {reason: "revoked in the approval app"});
 }

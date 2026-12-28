@@ -4,14 +4,14 @@ build-backend = "hatchling.build"
 
 [project]
 name = "novirhyza-batten-lintel"
-version = "0.1.0a5"
+version = "0.1.0a6"
 requires-python = ">=3.11"
 license = "MIT OR Apache-2.0"
 license-files = ["LICENSE-MIT", "LICENSE-APACHE", "NOTICE"]
-dependencies = ["novirhyza-batten==0.1.0a5", "lintel-api==0.1.0a8"]
+dependencies = ["novirhyza-batten==0.1.0a6", "lintel-api==0.1.0a8"]
 
 [project.optional-dependencies]
-d1 = ["novirhyza-batten-d1==0.1.0a5"]
+d1 = ["novirhyza-batten-d1==0.1.0a6"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/batten"]

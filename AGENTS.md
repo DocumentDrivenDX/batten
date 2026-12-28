@@ -12,9 +12,19 @@ checked by `scripts/check_versions.py`; releases are `v*` tags (`release.yml`).
   `uv run python scripts/prepare_approval.py`, `uv run pytest -m integration`,
   `bun run test:native`. They run nightly in CI; run them locally only on macOS or
   Linux with PostgreSQL on a Unix socket, never TCP 5432.
+- The one local database stand-in is `tests/lakebase/lakebase_fake.py` (PostgreSQL on a Unix socket behind
+  a TLS proxy, with the platform's roles, the trusted `databricks_auth` extension and the Lakebase
+  durability profile). Use `cluster()` in a test, or `python tests/lakebase/lakebase_fake.py up --state DIR`
+  for a process (it writes `DIR/env`; `down --state DIR` stops it). Add roles an installation must not see
+  on demand, as `project_owner()` does, not at start.
 - Import boundaries (`scripts/boundary_model.py`, `scripts/public-api.json`): portable
   packages must not import native or platform modules. Keep new public names in
   `public-api.json`.
+- The Databricks host locks (`databricks-apps`, `databricks-operator`) are resolved for Linux
+  x86_64 and Linux aarch64, because serverless jobs run on either. A dependency with compiled
+  parts must publish a wheel for both at the locked version: `scripts/host_locks.py check`, run by
+  `scripts/check.py`, fails when a target cannot be resolved or a locked distribution has no wheel
+  for one (`publishes no wheel for <target>`).
 - Use fabricated data only; no credentials. MIT OR Apache-2.0.
 - `README.md` has the quickstart that `scripts/smoke_install.py` executes in CI; keep
   its commands and that script in step.

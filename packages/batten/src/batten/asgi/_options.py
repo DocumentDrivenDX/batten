@@ -1,15 +1,49 @@
 from __future__ import annotations
 
+import os
+import re
 import time
 import uuid
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 from batten.contracts import Actor, AuditFacts, Observations, audit_facts, audited
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.datastructures import Headers, MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 WINDOW_SECONDS = 60.0
 OPERATION = "ingress:options"
+PREFLIGHT_METHODS = ("GET", "HEAD")
+PREFLIGHT_HEADERS = frozenset({"content-type", "traceparent"})
+MAX_AGE_SECONDS = 600
+_ORIGIN = re.compile(r"https://[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?")
+
+
+@dataclass(frozen=True)
+class CorsPolicy:
+    origins: frozenset[str]
+
+    def __post_init__(self) -> None:
+        if not self.origins or any(
+            _ORIGIN.fullmatch(origin) is None for origin in self.origins
+        ):
+            raise ValueError(
+                "a CORS policy names exact https origins, such as https://a.test"
+            )
+
+    @classmethod
+    def declared(cls, origins: str) -> CorsPolicy:
+        return cls(
+            frozenset(item.strip() for item in origins.split(",") if item.strip())
+        )
+
+
+def cors_from_environment() -> CorsPolicy | None:
+    try:
+        origins = os.environ["BATTEN_CORS_ORIGINS"]
+    except KeyError:
+        return None
+    return CorsPolicy.declared(origins)
 
 
 class OptionsAnswer:
@@ -18,29 +52,79 @@ class OptionsAnswer:
         app: ASGIApp,
         *,
         log: Callable[[], Observations | None],
+        policy: CorsPolicy | None = None,
         on_start: Callable[[], None] | None = None,
         monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
-        self._app, self._log = app, log
+        self._app, self._log, self._policy = app, log, policy
         self._on_start, self._monotonic = on_start, monotonic
         self._count, self._since = 0, 0.0
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "lifespan" and self._on_start is not None:
             self._on_start()
-        if scope["type"] == "http" and scope["method"] == "OPTIONS":
-            await self._note()
-            await send({
-                "type": "http.response.start",
-                "status": 204,
-                "headers": [(b"cache-control", b"no-store")],
-            })
-            await send({"type": "http.response.body", "body": b""})
-        else:
+        if scope["type"] != "http":
             await self._app(scope, receive, send)
+        elif scope["method"] == "OPTIONS":
+            await self._answer(scope, send)
+        elif self._policy is None:
+            await self._app(scope, receive, send)
+        else:
+            origin = self._allowed(Headers(scope=scope))
+            await self._app(scope, receive, self._marked(origin, send))
 
     async def drain(self) -> None:
         await self._flush(self._monotonic())
+
+    def _allowed(self, headers: Headers) -> str | None:
+        origin = headers.get("origin")
+        if self._policy is not None and origin in self._policy.origins:
+            return origin
+        return None
+
+    def _marked(self, origin: str | None, send: Send) -> Send:
+        async def sending(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                headers.append("vary", "origin")
+                if origin is not None:
+                    headers["access-control-allow-origin"] = origin
+            await send(message)
+
+        return sending
+
+    async def _answer(self, scope: Scope, send: Send) -> None:
+        await self._note()
+        headers = Headers(scope=scope)
+        sent = [(b"cache-control", b"no-store")]
+        if self._policy is not None:
+            sent.append((b"vary", b"origin"))
+        origin = self._allowed(headers)
+        asked = {
+            item.strip().lower()
+            for item in headers.get("access-control-request-headers", "").split(",")
+            if item.strip()
+        }
+        if (
+            origin is not None
+            and headers.get("access-control-request-method") in PREFLIGHT_METHODS
+            and asked <= PREFLIGHT_HEADERS
+        ):
+            sent += [
+                (b"access-control-allow-origin", origin.encode()),
+                (
+                    b"access-control-allow-methods",
+                    ", ".join(PREFLIGHT_METHODS).encode(),
+                ),
+                (b"access-control-max-age", str(MAX_AGE_SECONDS).encode()),
+            ]
+            if asked:
+                sent.append((
+                    b"access-control-allow-headers",
+                    ", ".join(sorted(asked)).encode(),
+                ))
+        await send({"type": "http.response.start", "status": 204, "headers": sent})
+        await send({"type": "http.response.body", "body": b""})
 
     async def _note(self) -> None:
         now = self._monotonic()

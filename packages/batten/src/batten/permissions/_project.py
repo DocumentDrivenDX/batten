@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from ._policy import Envelope
-from ._values import Decision, Event, Grant, Request
+from ._values import IDENTITIES, Decision, Event, Grant, PermissionsError, Request
 
 
 @dataclass
@@ -63,6 +63,13 @@ def request_from(body: Mapping[str, object]) -> Request:
     )
 
 
+def _identity(body: Mapping[str, object]) -> str:
+    value = body.get("identity")
+    if value not in IDENTITIES:
+        raise PermissionsError("ledger_unavailable", "format")
+    return str(value)
+
+
 def decision_from(body: Mapping[str, object]) -> Decision:
     version = body.get("expected_version")
     return Decision(
@@ -76,6 +83,7 @@ def decision_from(body: Mapping[str, object]) -> Decision:
         _m(body, "conditions"),
         _o(body, "expires_at"),
         _s(body, "note"),
+        _identity(body),
     )
 
 
@@ -109,8 +117,10 @@ def apply(state: State, event: Event) -> None:
         state.grants[grant.id] = grant
         state.granted[grant.request] = grant.id
     elif kind == "revoked":
+        _identity(body)
         state.revoked[_s(body, "grant")] = _s(body, "reason")
     elif kind == "withdrawn":
+        _identity(body)
         state.withdrawn.add(event.subject)
     elif kind == "envelope":
         raw = _m(body, "envelope")

@@ -5,26 +5,23 @@ from collections.abc import AsyncGenerator, Generator
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from unittest.mock import patch
-from zipfile import ZipFile
 
-import app_install
-import prepare_databricks_app
 import pytest
+from _release import POLICY, release_archive
 from batten.contracts import Actor, OperationCall, OperationOutcome
-from batten.hosting.databricks import _deployment
+from batten.hosting.databricks import _deployment, _install, _preparation
 from batten.hosting.databricks.__main__ import definitions_command, job_command, main
-from batten.hosting.databricks._deployment import Deployment, load, pin
+from batten.hosting.databricks._deployment import Deployment, load
 from batten.hosting.databricks._job import (
     invocation_key,
     request_from,
     run_job,
     wheel_task,
 )
+from batten.hosting.databricks._platforms import APPS_PLATFORM
+from batten.hosting.databricks._preparation import prepare
 from batten.hosting.databricks.identity import DatabricksIdentities, JobIdentity
 from batten.umf_postgres.hosted import DatabaseUnreachable
-from prepare_databricks_app import prepare
-
-POLICY = {"kind": "policy", "profile": "p", "resources": []}
 
 SP = "service-principal:0a1b2c3d-1111-2222-3333-444455556666"
 SP_ID = "0a1b2c3d-1111-2222-3333-444455556666"
@@ -71,35 +68,9 @@ def build(
         {"id": "submit", "authorization": POLICY},
     ),
     mode: str = "standalone",
+    authors: tuple[str, ...] = ("user:author@example.invalid",),
 ) -> tuple[Path, Path, str]:
-    source = json.dumps({
-        "id": "example.app",
-        "umf": "0.10.0",
-        "modules": [{"extensions": {"umf.actions": {"actions": list(actions)}}}],
-        "extensions": {"umf.app": {"roles": [{"id": "member"}, {"id": "worker"}]}},
-    }).encode()
-    prepared = json.dumps({
-        "format": "umf.app.local-postgres/1",
-        "sourceSha256": pin("example.app", source)["sha256"],
-        "operations": [action["id"] for action in actions],
-    }).encode()
-    worker = b"original worker"
-    manifest = json.dumps({
-        "format": "batten.bundle/2",
-        "application": {**pin("example.app", source), "path": "application.umf.json"},
-        "prepared": {
-            "prepared.json": pin("p", prepared)["sha256"],
-            "worker.mjs": pin("w", worker)["sha256"],
-        },
-    })
-    archive = tmp_path / "app.bab"
-    with ZipFile(archive, "w") as bundle:
-        bundle.writestr("manifest.json", manifest)
-        bundle.writestr("application.umf.json", source)
-        bundle.writestr("prepared.json", prepared)
-        bundle.writestr("worker.mjs", worker)
-    for name in ("worker.mjs", "app.js", "app.css"):
-        (tmp_path / name).write_bytes(f"hosted {name}".encode())
+    archive = release_archive(tmp_path, actions)
     people_file = tmp_path / "identities.json"
     people_file.write_text(json.dumps(people))
     jobs_file = None
@@ -112,11 +83,11 @@ def build(
         capabilities_file.write_text(json.dumps(capabilities))
     with (
         patch.object(
-            prepare_databricks_app,
+            _preparation,
             "compile_install_statements",
             return_value=["SELECT 1"],
         ),
-        patch.object(app_install, "published_wheels", published),
+        patch.object(_install, "published_wheels", published),
     ):
         approval = prepare(
             archive,
@@ -127,6 +98,7 @@ def build(
             capabilities_file,
             mode=mode,
             source=tmp_path,
+            authors=authors,
         )
     return archive, tmp_path, approval
 
@@ -226,12 +198,12 @@ async def test_the_service_principal_cannot_sign_in_over_http(
     from starlette.requests import Request
 
     deployment = admitted[0]
-    http = DatabricksIdentities(deployment)
+    http = DatabricksIdentities(deployment, platform=APPS_PLATFORM)
     headers = [
         (b"x-forwarded-email", b"worker@example.org"),
         (b"x-forwarded-user", SP_ID.encode()),
     ]
-    assert http.resolve(Request({"type": "http", "headers": headers})) is None
+    assert await http.resolve(Request({"type": "http", "headers": headers})) is None
     assert deployment.jobs is not None
     service = JobIdentity(deployment, deployment.jobs).actor()
     assert service.kind == "batch"

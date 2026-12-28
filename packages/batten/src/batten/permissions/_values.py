@@ -22,6 +22,7 @@ CODES = frozenset({
     "unknown_request",
     "invalid_request",
 })
+IDENTITIES = ("workspace", "headers", "policy")
 RISKS = ("routine", "external", "data", "standing", "credential")
 KEY = re.compile(r"[a-z][a-z0-9-]*/[a-z][a-z0-9-]*/[^\s]+")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}")
@@ -92,6 +93,7 @@ class Decision:
     conditions: Mapping[str, object] = field(default_factory=dict)
     expires_at: str | None = None
     note: str = ""
+    identity: str = "policy"
 
 
 @dataclass(frozen=True)
@@ -120,6 +122,7 @@ class Event:
 class Approver:
     subject: str
     roles: frozenset[str] = frozenset()
+    identity: str = "policy"
 
 
 def make_request(
@@ -176,3 +179,19 @@ def narrows(params: Mapping[str, object], conditions: Mapping[str, object]) -> b
         elif value != before:
             return False
     return True
+
+
+def check_conditions(
+    allowed: frozenset[str],
+    current: Mapping[str, object],
+    conditions: Mapping[str, object],
+) -> None:
+    if not set(conditions) <= allowed:
+        raise PermissionsError("invalid_request", "condition is not enforced")
+    if not narrows(current, conditions):
+        raise PermissionsError("invalid_request", "conditions widen the request")
+    rate = conditions.get("per_minute", 1)
+    if type(rate) is not int or rate < 1:
+        raise PermissionsError(
+            "invalid_request", "per_minute must be a positive integer"
+        )

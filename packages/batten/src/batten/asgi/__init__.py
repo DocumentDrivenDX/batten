@@ -16,7 +16,7 @@ from starlette.staticfiles import StaticFiles
 from ._denials import IngressDenials
 from ._identities import LocalIdentities
 from ._operations import OperationIngress
-from ._options import OptionsAnswer
+from ._options import CorsPolicy, OptionsAnswer, cors_from_environment
 from ._ports import LocalSessions
 from ._registry import AppListing, registry_app
 from ._routes import Routes
@@ -93,12 +93,13 @@ def guarded(
         return response
 
     app.add_middleware(BaseHTTPMiddleware, dispatch=guard)
-    app.add_middleware(OptionsAnswer, log=log)
+    app.add_middleware(OptionsAnswer, log=log, policy=cors_from_environment())
     return app
 
 
 __all__ = [
     "AppListing",
+    "CorsPolicy",
     "IngressDenials",
     "LocalIdentities",
     "LocalSessions",
@@ -110,6 +111,7 @@ __all__ = [
     "TransferTokens",
     "Transfers",
     "create_app",
+    "cors_from_environment",
     "create_registry",
     "transfer_route",
 ]

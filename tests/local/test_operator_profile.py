@@ -33,7 +33,11 @@ def test_the_operator_lock_is_the_apps_lock_and_the_migration_runtime() -> None:
     found = {e["name"]: e["version"] for e in operator["distributions"]}
     assert {k: v for k, v in found.items() if k in apps} == apps
     assert set(found) - set(apps) == OPERATOR_ONLY
-    assert set(operator["targets"]) == {"linux-x86_64-py3.11", "darwin-arm64-py3.11"}
+    assert set(operator["targets"]) == {
+        "linux-x86_64-py3.11",
+        "linux-aarch64-py3.11",
+        "darwin-arm64-py3.11",
+    }
     assert all(
         e["targets"] == list(operator["targets"]) for e in operator["distributions"]
     )

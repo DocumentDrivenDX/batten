@@ -6,7 +6,7 @@ import time
 from collections.abc import Awaitable, Mapping
 from typing import Protocol
 from urllib.error import HTTPError
-from urllib.request import HTTPRedirectHandler, build_opener
+from urllib.request import HTTPRedirectHandler, OpenerDirector, build_opener
 from urllib.request import Request as HttpRequest
 
 from ._group_names import displays
@@ -23,7 +23,7 @@ class _NoRedirect(HTTPRedirectHandler):
         return None
 
 
-_OPENER = build_opener(_NoRedirect)
+_OPENER: OpenerDirector | None = None
 
 
 class WorkspaceMe:
@@ -48,7 +48,9 @@ class WorkspaceMe:
         stop = time.monotonic() + self._deadline
         body = b""
         try:
-            with _OPENER.open(request, timeout=self._timeout) as response:
+            with (_OPENER or build_opener(_NoRedirect)).open(
+                request, timeout=self._timeout
+            ) as response:
                 while len(body) <= self._limit and time.monotonic() < stop:
                     chunk = response.read1(4096)
                     if not chunk:

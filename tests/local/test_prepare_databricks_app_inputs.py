@@ -6,8 +6,8 @@ from pathlib import Path
 import pytest
 from batten.hosting.databricks import _deployment
 from batten.hosting.databricks._deployment import EMBEDDED, load
+from batten.hosting.databricks._preparation import prepare
 from batten.hosting.databricks._relational import HOSTED, DataBinding
-from prepare_databricks_app import prepare
 from table_deployment import AUTHORIZATION, RESOURCE, bundle, roster
 from test_databricks_jobs_deployment import JOBS, build, identities
 
@@ -42,6 +42,7 @@ def test_the_deployment_folder_is_created_when_it_is_missing(tmp_path: Path) -> 
         data=DataBinding(HOSTED),
         mode=EMBEDDED,
         source=tmp_path,
+        authors=("user:author@example.invalid",),
     )
     assert (folder / "application.umf.json").is_file()
     assert load(folder, archive, approval).data.tables

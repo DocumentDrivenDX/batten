@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import prepare_databricks_app
 import pytest
 from batten.capabilities import Context, Proceed
 from batten.contracts import (
@@ -14,10 +13,11 @@ from batten.contracts import (
     OperationOutcome,
 )
 from batten.governed.databricks import DatabricksSql
-from batten.hosting.databricks import _deployment
+from batten.hosting.databricks import _deployment, _preparation
 from batten.hosting.databricks._capabilities import DatabricksBindings
 from batten.hosting.databricks._composition import hosted_execution
 from batten.hosting.databricks._deployment import Deployment, load
+from batten.hosting.databricks._platforms import APPS_PLATFORM
 from batten.hosting.databricks._routes import call_in_scope
 from batten.hosting.databricks.identity import DatabricksIdentities
 from batten.hosting.local.artifacts import LocalObservations
@@ -31,7 +31,6 @@ from test_databricks_capabilities import (
     DurableStore,
     Provider,
     approve,
-    request_for,
 )
 from test_databricks_jobs_deployment import JOBS, SP, USER, build, identities
 
@@ -42,7 +41,7 @@ KIM = "user:kim@example.org"
 def cohort(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_deployment, "installed", _deployment.locked)
     monkeypatch.setattr(
-        prepare_databricks_app,
+        _preparation,
         "compile_install_statements",
         lambda _command: ["SELECT 1"],
     )
@@ -145,7 +144,7 @@ async def _start(
 async def _call(host, identity, steps, actor, token, action, warehouse, key):
     steps.action, steps.warehouse = action, warehouse
     call = OperationCall("submit", {}, actor, key)
-    with identity.bind(actor, request_for(token)):
+    with identity.vault.hold(actor, token):
         return await call_in_scope(host, call, True)
 
 
@@ -188,7 +187,7 @@ async def test_people_choose_a_warehouse_through_the_deployed_host(
     deployment = _deployment_for(directory)
     choices = SqliteSettings(directory / "settings.sqlite3", deployment.artifact.id)
     ledger, api, steps = DurableStore(), Api(), _Steps()
-    identity = DatabricksIdentities(deployment)
+    identity = DatabricksIdentities(deployment, platform=APPS_PLATFORM)
     ready = _ready(_sql(api, choices, "wh-1", "wh-2", "wh-3"), ledger, steps)
     await _admit(directory, deployment, ready, identity)
     person, kim = Actor(USER, session="123@456"), Actor(KIM, session="789@012")
