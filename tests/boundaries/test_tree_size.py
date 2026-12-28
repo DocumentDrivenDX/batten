@@ -10,14 +10,18 @@ def test_small_tree_passes_and_code_is_not_data() -> None:
 
 
 def test_data_total_at_limit_passes_and_over_limit_reports_largest_files() -> None:
-    at_limit = {f"data/{index}.bin": 250_000 for index in range(6)}
+    chunk = MAX_FILE_BYTES
+    count, remainder = divmod(MAX_DATA_BYTES, chunk)
+    at_limit = {f"data/{index}.bin": chunk for index in range(count)}
+    if remainder:
+        at_limit["data/rest.bin"] = remainder
     assert problems(at_limit) == []
     over_limit = {**at_limit, "data/extra.bin": 1}
     messages = problems(over_limit)
     message = next(text for text in messages if "tracked data files total" in text)
-    assert "1500001 bytes" in message
-    assert "limit is 1500000" in message
-    assert "data/0.bin (250000 bytes)" in message
+    assert f"{MAX_DATA_BYTES + 1} bytes" in message
+    assert f"limit is {MAX_DATA_BYTES}" in message
+    assert f"data/0.bin ({chunk} bytes)" in message
 
 
 def test_unknown_type_counts_as_data() -> None:

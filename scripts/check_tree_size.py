@@ -6,7 +6,7 @@ import subprocess
 from pathlib import Path
 
 MAX_FILE_BYTES = 250_000
-MAX_DATA_BYTES = 1_500_000
+MAX_DATA_BYTES = 1_600_000
 CODE_AND_TEXT_SUFFIXES = {
     ".py",
     ".ts",
