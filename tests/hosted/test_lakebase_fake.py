@@ -189,13 +189,20 @@ def test_the_platform_roles_are_made_as_the_platform_makes_them(
     assert attributes(fake, PROVISIONER) == (False, True, True, True, False)
     assert attributes(fake, SUPERUSER) == (False, False, True, True, False)
     assert attributes(fake, PLATFORM_OWNER)[:2] == (True, True)
+    with fake.database():
+        assert fake.project_owner() == PROJECT_OWNER
+        owner_roles = project_owner_memberships(fake)
+    assert owner_roles == [("databricks_superuser",), ("pg_read_all_data",)]
+
+
+def project_owner_memberships(fake: LakebaseFake) -> list[tuple[object, ...]]:
     with psycopg.connect(fake.admin) as db:
         owner_member_of = db.execute(
             "SELECT g.rolname FROM pg_auth_members m JOIN pg_roles g ON g.oid = m.roleid"
             " JOIN pg_roles r ON r.oid = m.member WHERE r.rolname = %s ORDER BY 1",
             (PROJECT_OWNER,),
         ).fetchall()
-    assert owner_member_of == [("databricks_superuser",), ("pg_read_all_data",)]
+    return owner_member_of
 
 
 def test_databricks_create_role_makes_a_bare_login_and_says_so(

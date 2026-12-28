@@ -150,11 +150,8 @@ class LakebaseFake:
             role = APP if principal.startswith("projects/") else principal
         self.mints += 1
         password = secrets.token_urlsafe(24)
-        until = (
-            "infinity"
-            if lifetime is None
-            else (datetime.now(UTC) + timedelta(seconds=lifetime)).isoformat()
-        )
+        expiry = datetime.now(UTC) + timedelta(seconds=lifetime or 0)
+        until = "infinity" if lifetime is None else expiry.isoformat()
         with psycopg.connect(self.admin, autocommit=True) as db:
             db.execute(
                 sql.SQL("ALTER ROLE {} PASSWORD {} VALID UNTIL {}").format(
@@ -167,14 +164,11 @@ class LakebaseFake:
         self, client_id: str, database: str = "postgres"
     ) -> dict[str, str]:
         with psycopg.connect(self.admin + " dbname=" + database, autocommit=True) as db:
-            exists = db.execute(
-                "SELECT 1 FROM pg_roles WHERE rolname = %s", (client_id,)
-            ).fetchone()
-            if exists is None:
-                db.execute(
-                    "SELECT databricks_create_role(%s, 'SERVICE_PRINCIPAL')",
-                    (client_id,),
-                )
+            db.execute(
+                "SELECT databricks_create_role(%s, 'SERVICE_PRINCIPAL') WHERE NOT EXISTS"
+                " (SELECT 1 FROM pg_roles WHERE rolname = %s)",
+                (client_id, client_id),
+            )
             db.execute(
                 sql.SQL("ALTER ROLE {} REPLICATION").format(sql.Identifier(client_id))
             )
@@ -186,6 +180,19 @@ class LakebaseFake:
             "PGSSLMODE": "verify-full",
             "PGSSLROOTCERT": str(self.ca),
         }
+
+    def project_owner(self) -> str:
+        with psycopg.connect(self.admin, autocommit=True) as db:
+            db.execute(
+                sql.SQL(
+                    "CREATE ROLE {} LOGIN PASSWORD {} IN ROLE {}, pg_read_all_data"
+                ).format(
+                    sql.Identifier(PROJECT_OWNER),
+                    sql.Literal(secrets.token_urlsafe(8)),
+                    sql.Identifier(SUPERUSER),
+                )
+            )
+        return PROJECT_OWNER
 
     def platform_connection(
         self, database: str
@@ -390,15 +397,6 @@ def start(root: Path) -> LakebaseFake:
                 sql.Identifier(PLATFORM_OWNER)
             )
         )
-        db.execute(
-            sql.SQL(
-                "CREATE ROLE {} LOGIN PASSWORD {} IN ROLE {}, pg_read_all_data"
-            ).format(
-                sql.Identifier(PROJECT_OWNER),
-                sql.Literal(secrets.token_urlsafe(8)),
-                sql.Identifier(SUPERUSER),
-            )
-        )
         db.execute("CREATE EXTENSION databricks_auth")
         fake.baseline = {r for (r,) in db.execute("SELECT rolname FROM pg_roles")}
     return fake
@@ -430,6 +428,7 @@ def up(state: Path) -> int:
                     sql.Identifier(PROVISIONER)
                 )
             )
+        fake.project_owner()
         (state / "pid").write_text(str(os.getpid()))
         lines = "".join(
             f"{key}={shlex.quote(value)}\n"
@@ -441,8 +440,8 @@ def up(state: Path) -> int:
         stopping.wait()
     finally:
         fake.close()
-        (state / "env").unlink(missing_ok=True)
-        (state / "pid").unlink(missing_ok=True)
+        for name in ("env", "pid"):
+            (state / name).unlink(missing_ok=True)
         shutil.rmtree(root, ignore_errors=True)
     return 0
 
@@ -456,11 +455,10 @@ def down(state: Path) -> int:
         os.kill(pid, signal.SIGTERM)
     except ProcessLookupError:
         pid_file.unlink(missing_ok=True)
-        (state / "env").unlink(missing_ok=True)
-        return 0
     deadline = time.monotonic() + 30
     while pid_file.exists() and time.monotonic() < deadline:
         time.sleep(0.1)
+    (state / "env").unlink(missing_ok=True)
     return 0 if not pid_file.exists() else 1
 
 
