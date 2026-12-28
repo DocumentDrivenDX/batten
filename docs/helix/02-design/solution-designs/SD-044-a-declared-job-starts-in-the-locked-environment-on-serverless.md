@@ -370,6 +370,20 @@ becomes a PostgreSQL component of the application's own database, the way the pe
 messaging already are (ADR-021, `batten.postgres.messaging`). ADR-018 decision 3 already says
 "a PostgreSQL `Store` can implement the same port later".
 
+**ADR-018 decision 3's two reasons for SQLite locally.** The text on main: "SQLite, not the
+application's PostgreSQL: that schema is UMF-managed with guard roles, and a job queue there would
+need its own migration and grants. SQLite is stdlib, transactional, and shared safely between
+processes on one machine."
+- *The application's schema is UMF-managed, and a queue there would need its own migration and
+  grants.* B does not put the queue there. It uses a component in the batten store schema of ADR-021
+  (`batten_store`, made by `stores-migrate`, with its own owner and runtime role), as the ledger and
+  audit do. So the reason is met by design, and what is left of it is the one new migration and
+  grants of that component, which is question 3.
+- *SQLite is stdlib, transactional and shared by processes on one machine.* That is a reason for a
+  laptop. An App's disk does not outlive it (ADR-021's reason for putting the audit in PostgreSQL),
+  so a SQLite file would lose every run record at a redeploy and could not be shared by two
+  instances. It does not carry over.
+
 **Identity.** The batch actor of the host's own service identity, in the process that already runs as
 the App's service principal. No second process signs in, nothing checks who the process is, and no
 role on the principal is granted to anyone. Access is rechecked at every firing, as the local host
@@ -389,8 +403,20 @@ does (`access_lost` suspends a schedule), which Databricks Jobs do not do (CONTR
 
 **Cost and latency.** No install, no second start, no extra billed compute. A due run starts within
 one tick (15 s by default). The work shares the App's compute and its connection budget (ADR-021:
-one budget per process), so a heavy job slows requests unless the application declares a concurrency
-limit and a timeout. The local host's `job_limit` and `max_concurrency` already do both.
+one budget per process).
+
+**The limits the App host has today, and what B adds.** The App's serving host is built with
+`max_concurrency` 4 and a 30 s call limit, and no `max_job_seconds` (`Serving.running` in
+`_serving.py`). Through that host, a batch actor gets the ordinary 30 s (`call_limit` gives a batch
+actor more only when `max_job_seconds` is set), and a job would take one of the four slots that
+serve people, so four long jobs would refuse requests. Today's jobs avoid both because `run_job`
+builds its own host from `Deployment.job_config` (concurrency 1, the binding's `maxSeconds` as the
+ceiling). B does the same inside the App's process: **a second host, with its own concurrency (one
+by default, settable in the binding) and the `maxSeconds` ceiling, that only the executor uses.**
+Requests then cannot be refused by jobs. What stays shared is the CPU, memory and the database
+connection budget (8 store connections), which a limit cannot separate. The recommendation is the
+separate pool, and to accept the shared CPU and connections; an application with heavy jobs sizes
+the App for them.
 
 **Needs built.**
 - a PostgreSQL `Store` as a component under ADR-021, run against the same shared store tests as the
@@ -398,8 +424,10 @@ limit and a timeout. The local host's `job_limit` and `max_concurrency` already 
   (`tests/lakebase/lakebase_fake.py`);
 - the host starts the supervisor with its serving lifecycle, with `recover` first, and a bounded
   drain on shutdown;
-- a binding provider for the host document, with the settings `runAs`, `maxSeconds` and a
-  concurrency limit.
+- a second host for jobs in the same process (own concurrency, `maxSeconds` ceiling);
+- a failure notice through the bound notify channel to the binding's `alertTo` recipients;
+- a binding provider for the host document, with the settings `runAs`, `maxSeconds`, a concurrency
+  limit and `alertTo`.
 
 **Records that change.** Section 7. It reverses ADR-018 decision 2, and it removes more than it
 adds: the `job` command, `job-definitions`, the job entry, the Databricks backend's use, the
@@ -486,7 +514,8 @@ The host starts the supervisor in its serving lifecycle, in the App's process:
 - at start, `recover` fails any run an earlier process left `running`, as `interrupted`;
 - then a task ticks every 15 s: fires due schedules, cancels flagged runs, claims queued runs;
 - each claimed run is one declared operation, invoked as the host's batch identity, under
-  `jobs/run-as/<function>` (CONTRACT-027), with `job_limit` as its deadline;
+  `jobs/run-as/<function>` (CONTRACT-027), on the second host of section 5 (own concurrency, the
+  `maxSeconds` ceiling) with `job_limit` as its deadline;
 - on `SIGTERM` the supervisor stops claiming, waits a short bound for running work, and leaves what
   is still running to be `interrupted` by the next start.
 
@@ -515,6 +544,44 @@ store (`StoreBackend`). A hook that starts a job inserts a queued run; the super
 - Access is rechecked at every firing: a schedule whose function the identity can no longer call is
   suspended as `access_lost`.
 
+**What role runs the job, and what grants it needs.** Nothing new is granted for the run itself:
+- **The actor.** `JobIdentity` builds a `batch` actor for the one `service-principal:` identity of
+  the host document. It may call only the declared job functions (and `joined`, if invitations are
+  declared) that its roles are granted by the deployment's `grants` (`may_call`), and the permission
+  ledger must hold the standing `jobs/run-as/<function>` approval.
+- **The database login.** The App's own, the principal's. For the run store it needs only the runtime
+  role of ADR-021 that the ledger already uses; `stores-migrate` grants it with the new component.
+- **UMF tables.** An application with tables needs the installation's batch role, once:
+  `tables-migrate BUNDLE DEPLOYMENT --login ROLE --grant-batch` (`grant_batch` grants the
+  installation's `batchRole` to the login, `WITH SET TRUE, INHERIT FALSE`). A job as the same
+  principal needed it before, so B adds no grant and removes none. Without it a job over tables is
+  refused, as today.
+- **What B removes.** The user role on the App's principal, `CAN_MANAGE_RUN` on each job and
+  `CAN_READ` on a source folder, which existed only so a separate job could run as the principal.
+
+**What happens to a missed firing: the default is `none`.** A schedule's `catch_up` defaults to
+`none` (jobs guide). While the App is down nothing fires. On return the supervisor skips every firing
+it missed, except one that fell due within the last 60 s. `latest` fires the most recent missed one
+once, never a storm. A firing refused because the job is at its concurrency limit is offered again at
+each tick: under `none` for 60 s, then it counts as missed. So under the default an App down over a
+nightly firing runs nothing that night, and nothing reports it by itself (next point).
+
+**What alerts when a run fails, and to whom.** Databricks Jobs sent `email_notifications` that the
+operator put in the task template. B has no Databricks job, so that goes. Today batten raises no
+alert of its own; a failed or `interrupted` run is a run record and an audit entry. B adds one thing:
+- **The jobs binding may name `alertTo`, a list of roster recipients.** When a scheduled or started
+  run ends `failed` or `interrupted`, the host sends one notice per run through the application's
+  bound notify channel (`batten.notify`, with the roster directory the Databricks host already
+  builds, `RosterDirectory`), to those recipients. It names the job, the run id, the state and the
+  code, never the inputs. It is sent by the host with the batch identity's rights to `notify`, so
+  the application must declare and be granted `notify`; the notify limits apply.
+- **No channel, or no `alertTo`:** nothing is sent, and the failure is visible in `history` and the
+  audit only. The record says so plainly in the guide.
+- **What cannot alert:** a firing missed while the App is down, and a run interrupted by a stop.
+  The second is reported at the next start (the supervisor knows it just failed them); the first
+  leaves no trace at all, which is the cost question 2 accepts. An operator who needs more watches
+  the App's own state outside batten.
+
 ### Decision 4. What a job is, on the Databricks host (design)
 
 A declared job is a function of the application, run inside the host. It is therefore in the same
@@ -532,7 +599,8 @@ batten job; batten neither creates nor starts them.
 ### Decision 6. The binding (design)
 
 The host document's jobs binding keeps `runAs` (now only the name of the service identity) and the
-optional `maxSeconds`, and gains a concurrency limit. Its provider names the PostgreSQL store instead
+optional `maxSeconds`, and gains a concurrency limit (default 1) for the jobs' own host and an
+optional `alertTo` (Decision 3). Its provider names the PostgreSQL store instead
 of `batten.jobs.databricks`. Preparation writes it from the same `--jobs FILE` (jobs, schedules,
 resource) with no `prefix`.
 
@@ -656,8 +724,9 @@ None needs a workspace sign-in. Each merges on local evidence.
    - the instance and heartbeat columns, and `interrupt_running` changed on all three stores;
    - the shared store tests run against the local database stand-in.
 2. **The host runs the supervisor.** About 200 lines and 200 of tests.
-   - the supervisor in the Databricks host's serving lifecycle, with `recover`, the executor over the
-     live host, the access check and the bounded drain;
+   - the supervisor in the Databricks host's serving lifecycle, with `recover`, the executor over a
+     second host with its own concurrency and ceiling, the access check and the bounded drain;
+   - the failure notice to `alertTo` through the bound notify channel;
    - the binding provider and `--jobs FILE` preparation;
    - a case on the local stand-in: a schedule fires, a run succeeds, the process is killed and the
      run is `interrupted`, a second process makes no second run.
@@ -704,7 +773,9 @@ batten's scheduler, instead of through Databricks Jobs?**
 
 **Question 2. Do you accept that a schedule fires only while the App runs, so a firing missed while
 it is down is skipped or fired once on return, as the schedule's own `catch_up` says?**
-- **Yes costs:** a missed firing raises no alert. It shows only in batten's history of the schedule.
+- **Yes costs:** a firing missed while the App is down is skipped under the default `catch_up: none`
+  and leaves no trace; a run that fails or is interrupted alerts only the `alertTo` recipients
+  (Decision 3, section 6), and only if a notify channel is bound.
 - **No costs:** Option A, with its platform run to fail and notify.
 - **Recommendation: yes.** The app's own `catch_up` already says what a missed firing means, and an
   operator can read `history`. Batten should say so in the guide.
