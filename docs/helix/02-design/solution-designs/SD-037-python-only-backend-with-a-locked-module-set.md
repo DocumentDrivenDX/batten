@@ -51,6 +51,22 @@ documents edited with it and the ones that still need an edit.
    application's page files as static assets. The repository's build and test tools (Bun,
    and Node in CI for the browser tests) are not hosts and are not affected.
 
+### Addendum: no out-of-process secondary runtimes (owner decision)
+
+The owner has ruled that Node on the server is a non-starter, and rules the same of every
+other secondary runtime beside a host:
+
+7. **Hooks are Python, in the host's process,** and they interface with the rest of the
+   stack only through the scope-bound context the host gives them: declared operations,
+   entitlements, the permission ledger, audit and limits. A hook is not a second entry point
+   into the platform.
+8. **A host runs no secondary runtime or server process beside itself.** An application's
+   own server does not run as a companion process in the host's container: SD-023 and its
+   build (#168) are ruled out, and their token-and-socket boundary adds a supervised-by-nothing
+   process whose egress the hooks never see. Any future mechanism that gives application code
+   its own process goes through the proposed `batten.workers` (transport, signed authority
+   envelope, process supervision and limits, see `ROADMAP.md`) and a decision record first.
+
 ## 2. Rulings
 
 | Subject | Ruling |
@@ -130,8 +146,9 @@ Edited with this record:
 
 Still to be brought in line, by their authors: the open designs that assume a worker or
 hook code in a release. They are one host serving many draft apps, UMF validation a hook
-can call, reads a TypeScript hook answers, and an application's own server as a
-companion.
+can call, reads a TypeScript hook answers, and an application's own server as a companion.
+The last two are ruled out by the addendum above until rebuilt under it: reads are answered
+by Python hooks in the host's process, and a companion server is not built.
 
 ## 7. Open questions
 
