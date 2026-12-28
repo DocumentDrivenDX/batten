@@ -57,8 +57,9 @@ A person row's `subject` is the person's permanent id, the string the host puts 
 person an invitation admits, and `local:<32 hex>` for a fixture person on the local host. It is never
 the sign-in name. A row whose `subject` is not of that form, such as `user:<email>` or a bare login,
 matches nobody, and a deny written that way would let its person in, so the host refuses every
-call on the resource it names (`entitlement_unavailable`) and refuses to start while the record
-holds one. Name people through `call.person_id` (the caller), the map of installed people that
+call on the resource it names (`entitlement_unavailable`). The local host and a Databricks host serving UMF tables
+with an `execution` also refuse to start while the record holds one; a prepared release and the
+bundled-app runner refuse only at the call. Name people through `call.person_id` (the caller), the map of installed people that
 `execution(tables, people)` receives (each native role's `InstalledPerson`, with `id` and `login`,
 on an installation with a database role per person), or, on the local host, `runtime.person_id(login)`
 after `open`. A local seed set cannot hold a person row, because no id exists yet; write it after

@@ -164,9 +164,11 @@ A `person` row whose `subject` is not of a permanent id's form (a login, `user:<
 that way must not fail open, so every call on a resource it names is refused
 `entitlement_unavailable`. A well-formed id that no installed person holds is accepted and matches
 nobody. UMF's check expressions (0.10.24) cannot state a pattern, so the record cannot refuse such a
-row at the write; the host does it when a call reads the row, and at start a host that declares
-entitlements reads the record as its batch identity and refuses to start while any `person` row has a
-malformed `subject`, naming the count (SD-042 section 7).
+row at the write; the host does it when a call reads the row, and at start the local host and a
+Databricks host serving UMF tables with an application `execution` read the record as their batch
+identity and refuse to start while any `person` row has a malformed `subject`, naming the count
+(SD-042 section 7). A prepared release's worker and the bundled-app runner have no such start check
+and refuse only at decision time.
 
 A seed set cannot hold a `person` row: it is installed before any person's id exists. The local
 host refuses it when it initializes the installation; an application writes its person rows after
