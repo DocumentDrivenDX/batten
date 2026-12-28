@@ -30,7 +30,7 @@ ddx:
 
 # SD-039: Sign-in through operator-registered OIDC issuers
 
-**Status**: Proposed. Nothing is built. This record is written for the host without Databricks (accepted design
+**Status**: Accepted. Nothing is built. This record is written for the host without Databricks (accepted design
 `batten-outside-databricks.md`, 2026-12-25; SD-047) and holds for a host connected to a workspace as well. It does
 not depend on SD-038 or SD-040, which remain proposals; passages that only concern a host connected to a Databricks
 workspace are marked **Proposed (connected host only)**. On 2026-12-25 the owner allowed Batten to keep an encrypted
