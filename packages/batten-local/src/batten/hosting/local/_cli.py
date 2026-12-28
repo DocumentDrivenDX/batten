@@ -21,6 +21,7 @@ from . import LocalApplication, LocalRuntime, LocalSettings
 from ._app_cli import run_bundled_app
 from ._arguments import ArgumentParser
 from ._bundle import Bundle, archive_files, load_bundle, parse_json, read_application
+from ._mcp import serve_mcp
 from ._prepared_cli import run_prepared
 from ._server import GRACE_SECONDS, ReadyServer
 
@@ -128,10 +129,35 @@ def _refuse_worker_options(args: argparse.Namespace) -> None:
             raise ValueError(f"{flag} applies only to a bundle with a prepared worker")
 
 
+def _refuse_mcp_options(args: argparse.Namespace, files: set[str]) -> None:
+    other = (
+        "worker.mjs" in files
+        or args.readmit
+        or args.prepared is not None
+        or args.operation
+    )
+    if args.mcp_catalog is not None and other:
+        raise ValueError(
+            "--mcp-catalog serves a bundle without a worker; it takes no "
+            "--prepared, --readmit or --operation"
+        )
+
+
+async def _run_open(
+    runtime: LocalRuntime, args: argparse.Namespace, inputs: dict[str, object]
+) -> int:
+    if args.mcp_catalog is not None:
+        return await serve_mcp(runtime, args.mcp_catalog, _SUBJECT)
+    if args.operation is not None:
+        return await _call(runtime, args, inputs)
+    return await _serve(runtime)
+
+
 async def _run(args: argparse.Namespace) -> int:
     files = archive_files(args.bundle)
     prepared = "worker.mjs" in files or args.prepared is not None
     _check_install_args(args, prepared=prepared)
+    _refuse_mcp_options(args, set(files))
     if "worker.mjs" in files or args.readmit:
         return await run_bundled_app(args, files)
     _refuse_worker_options(args)
@@ -170,9 +196,7 @@ async def _run(args: argparse.Namespace) -> int:
             await runtime.initialize(shared=args.shared)
         await runtime.open()
         try:
-            if args.operation is not None:
-                return await _call(runtime, args, inputs)
-            return await _serve(runtime)
+            return await _run_open(runtime, args, inputs)
         finally:
             await runtime.aclose()
 
@@ -268,6 +292,12 @@ def main() -> None:
         metavar="BYTES",
         help="largest operation request body a bundled app takes "
         "(default 16384, at most 1048576)",
+    )
+    run.add_argument(
+        "--mcp-catalog",
+        type=Path,
+        help="serve the bundle's operations as MCP tools on stdio, as the local person "
+        "(needs the mcp extra; the file is a batten.mcp/1 catalog)",
     )
     run.add_argument("--actor")
     run.add_argument("--operation")

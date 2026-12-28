@@ -28,7 +28,6 @@ from ._environment import (
     admit,
     admit_operator,
     audit_from_environment,
-    authors_from_environment,
     identity_key_from_environment,
     key_from_environment,
     material_from_environment,
@@ -37,6 +36,7 @@ from ._environment import (
     verifier_from_environment,
 )
 from ._gate import RequestGate, answer_options
+from ._installation import Mode, operator_session, record_release
 from ._job import check_entry, own_entry, wheel_task
 from ._job_command import job_command
 from ._job_principal import application_id
@@ -44,6 +44,7 @@ from ._job_settings import for_definition
 from ._permissions_cli import permissions_command
 from ._person_cli import person_release_command
 from ._platform_cli import platform_command
+from ._platforms import APPS_PLATFORM
 from ._realtime import host_built_route, realtime_route
 from ._receipts_cli import receipts_prune_command
 from ._relational import ConnectionBudget, connection_for, provisioning_connection
@@ -149,7 +150,6 @@ def create_app(
     realtime_keepalive: float = 15.0,
     verifier: TokenVerifier | None = None,
     ledger_key: bytes | None = None,
-    authors: tuple[str, ...] = (),
     store_connections: int = 8,
     agent_connections: int = 4,
     token_seconds: float = CEILING_SECONDS,
@@ -159,7 +159,9 @@ def create_app(
     hostname = hostname_of(origin)
     if deployment.mode != STANDALONE:
         raise ValueError("an embedded deployment is served by its own application")
-    identities = DatabricksIdentities(deployment, verifier, token_ceiling=token_seconds)
+    identities = DatabricksIdentities(
+        deployment, verifier, token_ceiling=token_seconds, platform=APPS_PLATFORM
+    )
     serving = Serving(
         deployment,
         database,
@@ -167,7 +169,6 @@ def create_app(
         identities,
         bindings,
         ledger_key,
-        authors,
         Limits(store_connections, agent_connections, token_seconds=token_seconds),
         host_material,
         identity_key,
@@ -224,16 +225,23 @@ def create_app(
 def stores_migrate_command(argv: list[str]) -> int:
     args = migrate_arguments(argv)
     try:
-        admitted = admit_operator(args.bundle, args.deployment)
+        session = operator_session(
+            args.bundle,
+            args.deployment,
+            admit_operator,
+            lambda admitted: provisioning_connection(admitted.data),
+            Mode.INSTALL,
+        )
         done = asyncio.run(
             provision_stores(
-                admitted,
-                provisioning_connection(admitted.data),
+                session.admitted,
+                session.connection,
                 args.login,
                 adopt_roles=args.adopt_roles,
                 platform_extensions=args.platform_extension,
             )
         )
+        record_release(session, args.login)
         print(json.dumps(done, sort_keys=True))
         return 0
     except (KeyError, OSError, ValueError) as error:
@@ -322,7 +330,6 @@ def main() -> None:
                 audit_from_environment(),
                 verifier=verifier_from_environment(),
                 ledger_key=key_from_environment(admitted),
-                authors=authors_from_environment(),
                 store_connections=budget.stores,
                 agent_connections=budget.agents,
                 token_seconds=token_seconds_from_environment(),

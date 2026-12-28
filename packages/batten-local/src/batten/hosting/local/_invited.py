@@ -50,6 +50,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import BaseRoute, Route
 
 from ._bundle import TABLES
+from ._cookie import CookieSource
 
 if TYPE_CHECKING:
     from ._application import LocalApplication, LocalInvitations
@@ -148,6 +149,12 @@ class LocalPeople(LocalIdentities):
             return None if found is None else (found, "development")
         held = self._held(actor.subject)
         return None if held is None else (str(held["key"]), "invitation")
+
+    def permanent_id(self, actor: Actor) -> str | None:
+        if self.first_admissions is None:
+            return None
+        found = self.permanent(actor)
+        return None if found is None else found[0]
 
     def person(self, actor: Actor) -> str:
         if actor.subject not in self.outside:
@@ -298,7 +305,7 @@ class LocalInvited:
             raise ValueError("the job subject may not call `joined`")
         door.runner = gate.runner(plan.declaration.joined, actor, seconds)
 
-    def routes(self, host: Host) -> tuple[BaseRoute, ...]:
+    def routes(self, host: Host, source: CookieSource) -> tuple[BaseRoute, ...]:
         people = self._people
         if people.door is None:
             return ()
@@ -321,7 +328,7 @@ class LocalInvited:
             return Response(found, media_type="text/javascript", headers=STATIC)
 
         async def joining(request: Request) -> Response:
-            actor = people.resolve(request.cookies.get("batten_local"))
+            actor = source.actor(request)
             door = people.door
             if actor is None or actor.kind != "person" or door is None:
                 return await refuse("no_session")

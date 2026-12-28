@@ -99,6 +99,8 @@ async def test_the_command_refuses_an_author_in_other_capitals(
     (item,) = await found.listing()
     approve = cli.parser().parse_args([
         "approve",
+        "app.bab",
+        "deployment",
         item.request.id,
         "--as",
         "user:AUTHOR@example.com",

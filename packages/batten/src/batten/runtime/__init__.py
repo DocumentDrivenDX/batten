@@ -37,7 +37,7 @@ from batten.runtime._selected_session import (
     record_result,
 )
 from batten.runtime._selection import selection_failure, valid_selection
-from batten.runtime._standing import still_admitted
+from batten.runtime._standing import permanent_person, still_admitted
 
 
 class _MutationAuthorityRevoked(Exception):
@@ -356,6 +356,9 @@ class Host:
     async def _invoke(
         self, call: OperationCall, selection: Selection | None
     ) -> OperationOutcome:
+        call = replace(
+            call, person_id=permanent_person(self.services.identity, call.actor)
+        )
         invocation = call.key or uuid.uuid4().hex
         if selection is not None and not valid_selection(selection):
             return await self._refuse(call, invocation, "invalid", "invalid_selection")

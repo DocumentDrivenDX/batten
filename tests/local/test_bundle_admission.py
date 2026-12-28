@@ -86,6 +86,7 @@ def namespace(**given: Any) -> argparse.Namespace:
         issued_at=None,
         cursor=None,
         data=None,
+        mcp_catalog=None,
     )
     return argparse.Namespace(**{**values, **given})
 

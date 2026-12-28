@@ -205,6 +205,12 @@ An embedding application supplies services through Batten's public API. It can l
 
 An application can be the root of a Databricks App and keep its own pages and routes:
 
+Start it through Batten's Apps launcher, which names the platform and then runs your script or
+module as `__main__`: `command: [python, -P, -m, batten.hosting.databricks.apps, app.py]`.
+`EmbeddedHost.from_environment` refuses to start when no launcher named the platform. An
+application with an entry module of its own calls `batten.hosting.databricks.apps.run(main)`.
+The deployment's `platform` (`apps`, written by the preparation) must agree with the launcher.
+
 ```python
 from batten.hosting.databricks.embedded import EmbeddedHost
 
@@ -229,8 +235,12 @@ batten.serve(app)
   in front of the whole application. If you run the server yourself, give it `batten.front(app)`
   and not `app`: the host does not open when its lifespan did not pass through the front layer.
   Answers are counted in one audit row a minute (`ingress:options`, with `answered`), never one
-  row per request. There is no cross-origin policy: a browser on another origin cannot call the
-  host with a preflight.
+  row per request. The default is no cross-origin policy. The operator may let a
+  browser on another origin read: set `BATTEN_CORS_ORIGINS` (in the App's `app.yaml` environment) to a comma-separated list of exact `https` origins, for example
+  `https://reader.example.org`; a wildcard, `http`, `null` or a path stops the host at start. The
+  host then answers that origin's preflight for `GET` or `HEAD` itself, still without calling your
+  code. It never allows cookies or other credentials, so the call arrives without a signed-in
+  person. It has not been run on a workspace.
 - **Your own routes** call an operation with
   `await batten.invoke(request, "submit", {...}, key=<a UUID>)`. An action that changes data needs the
   key; the same key again returns the first result. They use a declared capability with `async with batten.capabilities(request) as context:`. Both act as
@@ -245,7 +255,11 @@ batten.serve(app)
   host can record the next call, and answers 503 when it cannot. With UMF tables it also answers 503,
   with `tables` set to `changed`, when the installed tables are no longer the ones the host started
   with, as after an [upgrade](#upgrade-umf-tables): restart the App then.
-- **Prepare** the deployment with `scripts/prepare_databricks_app.py --embedded`. It needs no
+  `/readyz` answers a probe without a person: 200 or 503 with `{"ready": true|false}` and nothing
+  else. Ready means open, not draining, the host running, the audit store ready, the tables ready
+  or absent, and the identity source ready.
+- **Prepare** the deployment with `scripts/prepare_databricks_app.py --embedded`, and name the
+  release's authors with `--authors` (or `--no-authors`). It needs no
   renderer files. The stores binding must list `audit`, or the host refuses the deployment.
 - **Provision** with the standalone host's `--provision` command before you deploy. The embedded
   host reads the same environment variables and never migrates.
@@ -784,6 +798,37 @@ Lakebase deployment includes `databricks-sdk` (`pip install novirhyza-batten-loc
 - **No permission key.** Nothing here can be requested by an application; minting a credential
   is host plumbing and the endpoint is approved by pinning the host document.
 
+### The installation marker
+
+A database says which installation it is. `batten_installation.marker` holds one row: an
+`installation` UUID minted at the first install, the documents' PostgreSQL `resource`, the
+`database` name, the `store_schema` and the permission `ledger` name. `batten_installation.releases`
+holds one row for each (application, revision, environment digest) an installation was moved to.
+The provisioning role writes them; the commands that write them grant read access to the `--login` roles (or the `--provision` role) they were given.
+
+Every operator command that reaches a database admits the documents, connects as they say, and
+compares them with the marker before it reads or writes anything else. It refuses with:
+
+- `installation_unmarked`: the database holds no marker. Run `stores-migrate`, `tables-migrate
+  --install` or `--provision` against it with the documents of the installation it belongs to.
+- `installation_mismatch: <field>`: `resource`, `database`, `store_schema` or `ledger` differs from
+  what the documents (or, for `permissions`, `--schema` and `--ledger`) say, or the release of the
+  documents is not in `releases` (`release`). Nothing was read or written.
+
+The commands that move an installation to a release write the marker when it is absent, refuse when it
+names another resource, database, store schema or ledger, and record the release when they succeed:
+`stores-migrate`, `tables-migrate` with `--install` or a prepared upgrade, and `--provision` (not
+`--provision --check`). The others only check: `permissions` (every subcommand), `platform`,
+`receipts-prune`, `person-release`, `tables-migrate` with `--add-person`, `--add-key`,
+`--remove-key` or `--grant-batch` (these also require the release), and `tables-migrate` planning
+(marker only). `tables-prepare` and `job-definitions` reach no database and check nothing;
+`lakebase-probe` and the host's own start are the App's profile. A database that holds an installation
+from before the marker gets one the next time `stores-migrate`, `tables-migrate` or `--provision`
+runs against it.
+
+Two empty databases installed from the same documents each get a marker with the same resource name:
+the marker tells a database from another installation's, not two installations of one set of documents.
+
 ### The operator environment
 
 The App and the operator's commands check different locks ([ADR-025](../../02-design/adr/ADR-025-operator-commands-run-in-a-locked-operator-profile.md)).
@@ -791,8 +836,10 @@ The App, an embedding application, `job` and `lakebase-probe` check `databricks-
 `tables-prepare`, `tables-migrate`, `stores-migrate`, `job-definitions`, `platform`,
 `receipts-prune`, `person-release`, `permissions approve-release` and `--provision` check `databricks-operator`: the App's set
 plus the `umf-migration-runtime` release wheel (the App's set already carries `umf-codegen` and
-`umf-weft`, which serving tables imports), on Linux x86_64 or
-macOS arm64 with Python 3.11. Neither environment passes the other's check, and the application's
+`umf-weft`, which serving tables imports), on Linux x86_64, Linux aarch64 or
+macOS arm64 with Python 3.11. The App's lock covers Linux x86_64 and Linux aarch64, so `job` and the
+operator's commands install and pass their check on either machine type that serverless compute
+picks. Neither environment passes the other's check, and the application's
 own wheel is refused in the operator's.
 
 1. Give the preparation `--operator-install FILE`, a path outside the App source directory. It
@@ -817,7 +864,9 @@ own wheel is refused in the operator's.
 both from the admitted release. It reaches no database and reads no credential, so it can run on
 another machine than the install.
 
-1. Prepare the deployment with `scripts/prepare_databricks_app.py`. Every `batten-databricks` command
+1. Prepare the deployment with `scripts/prepare_databricks_app.py`, naming the release's authors
+   with `--authors user:<address>` (`--no-authors` for none: the stop on an author approving their
+   own release is then off). Every `batten-databricks` command
    that takes `BUNDLE DEPLOYMENT` admits the release again, and needs the same two variables as the
    App. Without one, it is refused and names the variable.
 
@@ -1281,7 +1330,7 @@ host takes, in an installed module, and the roles file says who may call each:
 uv run python scripts/prepare_databricks_app.py app.bab deployment identities.json \
   postgres:example/app --embedded --data-binding data.json --capabilities capabilities.json \
   --operations approval_desk.operations:DECLARED --operation-roles roles.json \
-  --entitlements approval_desk.operations:ENTITLEMENTS
+  --entitlements approval_desk.operations:ENTITLEMENTS --authors user:author@example.com
 ```
 
 ```json

@@ -8,7 +8,7 @@ from email.message import Message
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
-from batten.hosting.databricks import _platform_cli
+from batten.hosting.databricks import _platform_cli, _signin
 
 
 def test_rest_over_cli_refuses_redirects_while_sending_the_operator_token(
@@ -49,7 +49,7 @@ def test_rest_over_cli_refuses_redirects_while_sending_the_operator_token(
 
         monkeypatch.setattr(_platform_cli, "_OPENER", Refusing())
         monkeypatch.setattr(
-            _platform_cli,
+            _signin,
             "run_cli",
             lambda argv, cwd: json.dumps({"access_token": "FAKE-TOKEN"}),
         )

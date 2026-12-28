@@ -43,6 +43,7 @@ from ._application import LocalApplication as LocalApplication
 from ._application import LocalInvitations
 from ._audiences import AUDIENCES_FILE, read_audiences, write_audiences
 from ._closing import Closing
+from ._cookie import CookieSource
 from ._directory import people_directory
 from ._graphql_guard import MIN_RESPONSE_BYTES
 from ._graphql_route import graphql_routes
@@ -86,6 +87,7 @@ class LocalRuntime:
             roles=application.roles,
             memberships=application.memberships,
         )
+        self.cookies = CookieSource(self.identities)
         self.observations = LocalObservations(
             settings.data,
             application.artifact.id,
@@ -361,10 +363,10 @@ class LocalRuntime:
         return (
             *self._realtime_routes(),
             *self._transfer_routes(),
-            *self._invited.routes(self.host),
+            *self._invited.routes(self.host, self.cookies),
             *graphql_routes(
                 self.host,
-                self.identities,
+                self.cookies,
                 self.application.graphql,
                 self.settings.max_body_bytes,
             ),
@@ -377,18 +379,17 @@ class LocalRuntime:
             return ()
 
         def person(request: Request) -> Actor | None:
-            return self.identities.resolve(request.cookies.get("batten_local"))
+            return self.cookies.actor(request)
 
         return (transfer_route(given, self.host, person, stores),)
 
     def _realtime_routes(self) -> tuple[BaseRoute, ...]:
         if self._broker is None:
             return ()
-        identities = self.identities
         return (
             events_route(
                 self._broker,
-                lambda request: identities.resolve(request.cookies.get("batten_local")),
+                self.cookies.actor,
                 keepalive=self.application.realtime_keepalive,
                 audit=audit_to(self.observations),
             ),

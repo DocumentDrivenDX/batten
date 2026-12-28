@@ -36,7 +36,7 @@ from psycopg.conninfo import conninfo_to_dict
 @pytest.fixture(autouse=True)
 def published_batten(monkeypatch: pytest.MonkeyPatch) -> None:
     """Preparation without wheels pins Batten's own from PyPI; tests use fabricated pins."""
-    module = sys.modules.get("app_install")
+    module = sys.modules.get("batten.hosting.databricks._install")
     if module is not None:
         monkeypatch.setattr(
             module,
@@ -192,3 +192,11 @@ async def store_source(store_database: str) -> AsyncIterator[ConnectionSource]:
 @pytest.fixture
 async def store_family(store_source: ConnectionSource) -> StoreFamily:
     return StoreFamily(store_source, "test-app")
+
+
+@pytest.fixture(autouse=True)
+def host_process_state(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A launcher sets process-wide platform state once; no test leaves it for the next."""
+    from batten.hosting.databricks import _platforms
+
+    monkeypatch.setattr(_platforms, "_STARTED", [])

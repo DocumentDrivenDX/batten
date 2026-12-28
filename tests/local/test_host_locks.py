@@ -109,7 +109,7 @@ def test_the_committed_lock_its_install_file_and_its_decision_agree(
     profile: str,
 ) -> None:
     raw = _lock.read(profile)
-    install = (_lock.LOCKS / f"{profile}.txt").read_text()
+    install = host_locks.committed_install(profile, raw)
     assert host_locks.problems(profile, raw, json.loads(raw), install) == []
 
 
@@ -447,6 +447,7 @@ def test_a_module_that_cannot_be_located_is_refused(
     "path",
     [
         "examples/time-tracker/databricks/app.yaml",
+        "examples/embedded-host/app.yaml",
         "examples/time-tracker/databricks/databricks.yml",
         "scripts/workspace_host_build.py",
     ],

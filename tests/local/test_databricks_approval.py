@@ -240,3 +240,32 @@ async def test_the_forwarded_email_equals_the_login_exactly(tmp_path: Path) -> N
     }
     assert await identify(request(**sent)) is None
     assert await identify(request(**{**sent, "x_forwarded_email": "ana@example.com"}))
+
+
+@pytest.mark.parametrize(
+    ("verified", "recorded"), [(False, "headers"), (True, "workspace")]
+)
+def test_the_app_records_how_its_mode_identified_the_approver(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, verified: bool, recorded: str
+) -> None:
+    from batten.hosting.databricks import approval
+
+    seen: dict[str, object] = {}
+
+    def capture(*args: object, **kwargs: object) -> object:
+        seen.update(kwargs)
+        return object()
+
+    async def me(token: str) -> tuple[str, str] | None:
+        return None
+
+    monkeypatch.setattr(approval, "approval_app", capture)
+    approval.create_approval_app(
+        load_approvers(*written(tmp_path)),
+        "host=x",
+        f"https://{HOST}",
+        tmp_path / "audit",
+        LedgerKeys(b"k" * 32),
+        verifier=me if verified else None,
+    )
+    assert seen["identity"] == recorded

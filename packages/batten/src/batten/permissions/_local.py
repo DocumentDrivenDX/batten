@@ -15,7 +15,9 @@ from ._policy import DEFAULT_RULES, Policy, Rule
 from ._values import Approver, Draft, PermissionsError
 from ._view import GrantSet
 
-LOCAL_APPROVER = Approver("local-default", frozenset({"operator", "local-default"}))
+LOCAL_APPROVER = Approver(
+    "local-default", frozenset({"operator", "local-default"}), "policy"
+)
 REQUESTER = "local-application"
 
 LOCAL_POLICY = Policy({
