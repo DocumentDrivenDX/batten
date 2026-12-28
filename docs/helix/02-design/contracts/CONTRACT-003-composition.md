@@ -124,9 +124,9 @@ Effects still require declared operations and scoped host services.
 
 Hooks are Python and run in the host's process
 ([SD-037](../solution-designs/SD-037-python-only-backend-with-a-locked-module-set.md)). A
-hook reaches capabilities only through the scope-bound context the host binds to the call,
-so declared operations, authorization, entitlements, the permission ledger, audit and limits
-apply exactly as they do to any other execution; the deployment names hooks by operation and
+hook MUST reach capabilities only through the scope-bound context the host binds to the
+call, so declared operations, authorization, entitlements, the permission ledger, audit and
+limits apply exactly as they do to any other execution; the deployment names hooks by operation and
 the operator installs them as reviewed code, because a deployed host never takes hook code
 from a bundle. A host MUST NOT run a TypeScript or JavaScript hook, MUST NOT start an
 interpreter of another language, and MUST NOT run a secondary runtime or serve an

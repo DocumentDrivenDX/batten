@@ -69,7 +69,8 @@ other secondary runtime beside a host:
    `umf` executable, `batten.tether`). Any future mechanism that gives application code
    its own process goes through the proposed `batten.workers` (transport, signed authority
    envelope, process supervision and limits, see `ROADMAP.md`) and a decision record that
-   accepts a design in that slot first.
+   accepts a design in that slot first. The §4 exception for the transitional Node code
+   stands as it was; the addendum neither widens nor narrows it.
 
 ## 2. Rulings
 
