@@ -39,10 +39,14 @@ it.
   record and its two readings of accepted sentences: ADR-024 decision 6, as amended by ADR-025, and
   ADR-023 decision 4;
 - question 2, a lost firing;
-- question 3, the user role on the App's principal.
+- question 3, the user role on the App's principal;
+- question 4, whether SD-037 rules 1 and 8 allow the launcher process and its token server beside
+  the host child.
 
-**One owner decision is written in.** On 2026-12-25 the owner answered that the Linux aarch64
-builds go into both locks ("Yes, both locks (recommended)"). Decision 8 follows from it.
+**One owner decision is written in, and it has landed.** On 2026-12-25 the owner answered that the
+Linux aarch64 builds go into both locks ("Yes, both locks (recommended)"). That change is on main:
+both locks list Linux aarch64 and Linux x86_64 (`LINUX_ARM` in `scripts/host_locks.py`; the digest
+paragraphs of ADR-024 and ADR-025). Decision 8 follows from it.
 
 Everything else in section 4 is design. Decisions taken by the coordinator of this work, from the
 owner's stated rules, are marked **coordinator's decision**. They are not the owner's own answers,
@@ -73,22 +77,22 @@ environment on serverless job compute? No lock is widened, and the start check i
 ## 2. What happens today
 
 **The definitions.** `job-definitions` prints a `python_wheel_task`
-(`packages/batten-local/src/batten/hosting/databricks/_job.py:165-205`), built from:
+(`wheel_task` in `packages/batten-local/src/batten/hosting/databricks/_job.py`), built from:
 - the `--task-template`;
 - package `novirhyza-batten-local` with entry `batten-databricks job`, or the application's
   `--entry-point PACKAGE:NAME`;
 - the bundle and deployment paths;
 - the approved non-secret settings as `--setting=NAME=VALUE` parameters (`for_definition`,
   `_job_settings.py:45`);
-- `run_as` set to the host document's `runAs` principal (`__main__.py:277`).
+- `run_as` set to the host document's `runAs` principal (`__main__.py:285`).
 
 It writes no `environments`, no retry settings and no queue setting.
 
-**The job command.** It calls `admit` first (`_job_command.py:130`). `admit` compares what is
+**The job command.** It calls `admit` first (`_job_command.py:128`). `admit` compares what is
 installed with the lock and the declared wheels (`installed` and `differences` in `_lock.py`). It
 also requires `-P`, and a `sys.path` that holds only the standard library and the environment's
 `site-packages` (`path_problems` and `safe_path` in `_lock.py`). The principal check comes after it
-(`_job_command.py:143`).
+(`_job_command.py:141`).
 
 **History of the check.**
 - The job command has called `admit` since 2026-12-15, when jobs and the embedded host were added
@@ -125,7 +129,7 @@ operator's install file, a cleaned environment, then `python -P -m batten.hostin
 - **The operator path.** `job-definitions` prints the definitions, and the operator creates the
   jobs.
 - **Through the host.** `DatabricksBindings.jobs_task`, a public field, builds a `DatabricksJobs`
-  backend for the App's and the job's jobs client (`_jobs`, `_capabilities.py:448-457`).
+  backend for the App's and the job's jobs client (`_jobs`, `_capabilities.py:399-411`).
   - The client offers start, status, cancel, pause and history. It has no `declare`, and the host
     never calls `declare`.
   - The task factory is used only by `DatabricksJobs.declare`, which creates or resets each job with
@@ -137,7 +141,7 @@ operator's install file, a cleaned environment, then `python -P -m batten.hostin
 - **Who passes `jobs_task` in batten's tree.** No example application passes it.
   - The jobs guide's embedded example passes it (`jobs_api=..., jobs_task=...`), and the guide
     requires it ("needs `jobs_api` and `jobs_task` in its bindings here too").
-  - The job command refuses a run without it (`_job_command.py:145-146`).
+  - The job command refuses a run without it (`_job_command.py:143-144`).
   - Seven test modules pass `lambda _name, _function: {}`.
   - The probe application on the workspace-run branch of pull request 330 does the same.
   - Applications outside the tree are not visible from it.
@@ -247,7 +251,7 @@ How this reads:
   - Neither is promised. The documentation says auto-optimization "can retry a failed task in
     addition to the retries in your retry policy", that `max_retries: 0` means never retry, and that
     serverless compute does not guarantee a CPU architecture.
-  - With the Linux aarch64 builds in the locks (owner's decision), the machine no longer matters
+  - With the Linux aarch64 builds in the locks (landed, decision 8), the machine no longer matters
     for the install. The two fields stay for one attempt (decision 8).
 - **Read-back.** The independent run found that `max_retries: 0` is stored and read back only when
   `disable_auto_optimization` is also sent.
@@ -281,8 +285,10 @@ Whether to pay it is the owner's question 1 (section 13).
 ### Decision 2. The launcher is a stdlib file written by preparation, with the one environment builder (coordinator's decision)
 
 **The file.** The launcher's source is a module of `novirhyza-batten-local`, `_job_launch.py`, in
-the standard library. `prepare_databricks_app.py` copies it, byte for byte, into the deployment
-folder as `launch.py`. It is the same file for every deployment of one batten release.
+the standard library. Preparation copies it, byte for byte, into the deployment
+folder as `launch.py`. Preparation is the installed module `_preparation.py` (with `_install.py` and
+`_installation.py`; SD-043 decision 10), which `scripts/prepare_databricks_app.py` only wraps, so the
+copy and the `launcher: {path, sha256}` declaration below belong in that module. It is the same file for every deployment of one batten release.
 
 **Its interface.**
 
@@ -301,8 +307,9 @@ runs pip with `--require-hashes --only-binary :all:` in the install file's folde
 builder of a locked environment from a declared install file. Its callers:
 - the launcher, on the job's machine;
 - `scripts/apps_profile.py`, which today installs the Apps profile in CI with its own pip call;
-- the Apps runtime stand-in of the stand-ins plan (P4, L3), whose process mode builds a fresh
-  environment with `pip --require-hashes`.
+- the Apps runtime stand-in, whose process mode would build a fresh environment with
+  `pip --require-hashes` (not built; section 11 lists what this record needs from the local
+  stand-ins).
 
 So the job's build and the local stand-in of the App's build are one code path. The Apps platform's
 own build stays the platform's.
@@ -332,11 +339,12 @@ What is bounded, and what is not:
   undocumented one with the same trust.
 
 **What verifies it, on this machine and in CI.** The launcher runs against a fabricated deployment
-on the one local stand-in of the workspace, not a stand-in of its own: the plan's job execution
-(L4, row 11 of its slices), whose jobs routes run the printed task in a subprocess.
-- **The machine.** The lock lists linux-x86_64 today, so the case runs natively on Linux CI
-  (Ubuntu x86_64, Python 3.11), and on a Mac inside a `linux/amd64` container. Once the locks list
-  Linux aarch64, a `linux/arm64` container runs the aarch64 target too.
+on one local stand-in of the workspace, not a stand-in of its own: a workspace stand-in whose jobs
+routes run the printed task in a subprocess. That stand-in is not in the repository; section 11
+says what it must do and what exists.
+- **The machine.** Both locks list linux-x86_64 and linux-aarch64, so the case runs natively on
+  Linux CI (Ubuntu x86_64, Python 3.11), and on a Mac inside a `linux/amd64` container, and a
+  `linux/arm64` container runs the aarch64 target too.
 - **The sign-in.** The fake signs in the launcher by M2M (`DATABRICKS_CLIENT_ID` and
   `DATABRICKS_CLIENT_SECRET`, with `REQUESTS_CA_BUNDLE` for its certificate). The launcher's own
   token server answers the child, as on serverless. The fake's tokens live 60 to 90 s, and the case
@@ -374,7 +382,7 @@ One source of packages per installation: where the App can install from, the job
 
 **Not chosen:** a folder of every locked wheel, installed with `--no-index`.
 - It is a second source beside the App's.
-- It holds the 61 locked wheels for each target, and with the aarch64 builds, two targets.
+- It holds the 61 locked wheels for each target, and the locks list two Linux targets.
 - It must be refreshed with every lock change.
 
 ### Decision 4. The sign-in reaches the job process through the launcher (design)
@@ -408,8 +416,8 @@ Why this rule:
 - **The short fixed bound** limits how long the child holds a token the launcher can no longer vouch
   for. With renewal 40 s before expiry, the child asks about every 20 s, which costs nothing.
 - **The cap** means the child never holds a token past its issuer's stated expiry, where the issuer
-  states one. That is the stand-in plan's request (c), and on the local stand-in's M2M sign-in it
-  holds exactly.
+  states one. That is a requirement of the local workspace stand-in (section 11), and on its M2M
+  sign-in it holds exactly.
 - **Where the sign-in exposes no expiry**, as with the platform's `runtime` sign-in, the bound
   alone applies. A token that expires underneath the child can be used for at most about 20 s, until
   the child's next renewal returns a fresh one from the platform's client. A call in that window
@@ -625,7 +633,7 @@ writes a job definition.
   decision 2).
 - This record adds no refusal of its own. Its slices 1 and 2 come after SD-043's slice 4
   (section 11), so `jobs_task` is already gone when they land, and with it the job command's check
-  that requires it (`_job_command.py:145-146`).
+  that requires it (`_job_command.py:143-144`).
 - **Code that builds `DatabricksJobs` itself** and calls `declare` with its own task is outside the
   host. It replaces the launcher, as editing the job definition does (section 9). On the Databricks
   host, definitions come only from `job-definitions`, and no new public factory is added.
@@ -666,27 +674,33 @@ already says. That includes a job that a job starts.
 
 **Not tied to the App's principal.** Batten's design does not require the job to run as the App's
 principal. `runAs` is the one `service-principal:` identity in the host document
-(`_deployment.py:464-476`). Another principal would need its own database role, read access to the
+(`_jobs_plan` in `_deployment.py`). Another principal would need its own database role, read access to the
 scope, and the folder grant. Nothing in batten provisions those.
 
 ### Decision 8. The CPU architecture, and every stop before the host (design, with the owner's lock decision)
 
 **The locks list Linux aarch64.** The owner decided on 2026-12-25 that the Linux aarch64 builds go
-into both locks ("Yes, both locks (recommended)"). The lock change is its own work under ADR-024
-and ADR-025, not a slice of this record. Once it lands, the launcher installs whichever of the two
-Linux targets the machine is, and no observed serverless machine stops on its architecture.
+into both locks ("Yes, both locks (recommended)"), and the change has landed: ADR-024 and ADR-025
+carry the new digests and a paragraph recording the acceptance, `scripts/host_locks.py` resolves
+`linux-aarch64-py3.11`, and the jobs guide says both locks list both Linux targets. The launcher
+installs whichever of the two Linux targets the machine is, and no observed serverless machine
+stops on its architecture. ADR-024 decision 1 still reads "defined only for CPython 3.11 on Linux
+x86_64"; the lock change did not amend it. This record edits no ADR (section 10), so amending
+decision 1 and ADR-025's matching sentences is a separate change to those records, which this
+record does not make and does not schedule.
 
 **The check stays.** Before it creates anything, the launcher compares the machine (`sys.platform`,
 `platform.machine()`, Python major and minor) with `--targets`.
 - **The lock lists the machine's target.** The launcher installs it. The install file carries every
   locked hash for every target, so pip picks the matching wheels.
-- **It does not** (an aarch64 machine before the lock change lands, or any other machine). The
+- **It does not** (a machine that is neither listed Linux target, such as another operating system,
+  architecture or Python minor version). The
   launcher stops before it creates the venv or starts any of the application, with a plain reason:
-  "this machine is linux-aarch64-py3.11; the lock lists only linux-x86_64-py3.11; nothing of the
-  application ran". The task fails, and the reason is in the run's output.
+  "this machine is linux-riscv64-py3.11; the lock lists only linux-x86_64-py3.11 and
+  linux-aarch64-py3.11; nothing of the application ran". The task fails, and the reason is in the run's output.
 
 **What a stop before the host means.** The same follows from every stop before the host starts:
-- no listed target;
+- no listed target (now a machine of neither Linux target, which no observed serverless machine is);
 - an unreachable package source;
 - a failed venv;
 - a platform sign-in that cannot mint the first token (decision 4);
@@ -763,7 +777,8 @@ lists each sentence that comes near the launcher, with the reading this record t
 **ADR-024**
 - **Decision 1:** "defined only for CPython 3.11 on Linux x86_64 with glibc 2.34 or later … The host
   refuses any other interpreter minor version." Unchanged by this record. The child is 3.11.10 on
-  glibc 2.35. The owner's decision to add the Linux aarch64 builds changes this sentence in the lock change's pull request, not here.
+  glibc 2.35. The Linux aarch64 lock change has landed but did not amend this sentence, which
+  still says x86_64 only. Amending it is a separate change to ADR-024, not this record's.
 - **Decision 3:** "pip records that hash … (decision 4; checked with pip 24.0)". Unchanged. The job
   uses the job environment's pip 24.2, and the check passed with declared archive hashes.
 - **Decision 4:** "The App installs exactly the declared install file." It speaks of the App. The
@@ -793,8 +808,8 @@ lists each sentence that comes near the launcher, with the reading this record t
 - **Problem**, "serverless environment version 2 (Python 3.11.10, x86_64) is the only compute there
   that matches", and **decision 1**, "That covers serverless environment version 2 and the
   operator's Mac". The documentation says version 2 machines may be aarch64, so these sentences hold
-  only on x86_64 machines until the locks list Linux aarch64. The owner decided on 2026-12-25 that
-  they will; the lock change amends these sentences, not this record.
+  only on x86_64 machines as written. The locks now list Linux aarch64 (landed, decision 8), but the
+  lock change did not amend these sentences, and this record does not.
 - **Decision 4:** "`databricks-apps`: the App …, an embedding application (`embedded`), `job` …"
   and "No setting, variable or document selects a profile; each entry point names its own."
   Unchanged.
@@ -816,13 +831,29 @@ install at start."
 - **Accepting this record is accepting that cost for jobs**, as the App pays it at its build.
 
 **SD-037.**
-- Rules 1, 3 and 4 hold:
-  - the host is one Python process, the child;
-  - the launcher runs no batten module, answers no application request, and starts no interpreter
-    of another language. Its one server answers its own child's sign-in (decision 4);
-  - the set installed is the lock, unchanged.
+- Rules 3 and 4 hold: the launcher starts no interpreter of another language, and the set installed
+  is the lock, unchanged.
+- **Rule 1** ("A Batten host is one Python process … the Databricks hosts and their jobs") and
+  **rule 8** ("A host runs no secondary runtime or application server process beside itself", added
+  by #359) are the open point. The host is the child: it is the one process that runs batten's code
+  and the application's. But the launcher is a second Python process, alive for the whole run, and
+  it runs an HTTP server (decision 4) beside the host. So this record does not claim that rules 1
+  and 8 are untouched. It reads them as allowing it, and asks (question 4, section 13), because
+  - the launcher is batten's own pinned standard-library file, the same for every deployment of a
+    release;
+  - it loads no application code and no batten module;
+  - its one server binds the container's address, answers only its own child's sign-in, and serves
+    no application request.
+
+  That is a reading of an accepted rule, like the two of question 1. The launcher process is
+  neither a secondary runtime nor an application server, but rule 8's text does not say so, and a
+  launcher is not named in it.
 - Section 5, item 1 ("file hashes are checked when the install file is installed") fits: for jobs,
   the launcher is that installation.
+
+**SD-038.** It also uses the word "launcher", for a container platform's start-up. The two are
+unrelated: this launcher belongs to the job path alone (`job_main` selects its platform through
+`platform_named(deployment.platform)`), and does not touch SD-038's.
 
 **SD-043 (accepted), decision 5:** "In a job it is the compute's ambient identity." Unchanged. The
 child's sign-in is the compute's own: the launcher serves tokens that the platform's runtime
@@ -897,7 +928,8 @@ to them.
 - **the two sentences this record reads anew:** ADR-024 decision 6, as amended by ADR-025, and
   ADR-023 decision 4;
 - **ADR-024 decision 1 and ADR-025's "covers serverless environment version 2"**, which the lock
-  change for Linux aarch64 amends, by the owner's decision of 2026-12-25.
+  change for Linux aarch64 did not amend. This record does not amend them either; their
+  amendment is a separate change to those records (decision 8).
 
 **SD-043 (accepted).** No sentence changes (section 7).
 
@@ -917,7 +949,7 @@ Add a consequence:
 
 > A firing that stops before the host starts is lost and not repeated, because `max_retries: 0`
 > with `disable_auto_optimization: true` keeps every run to one attempt and nothing of the
-> application ran. Such stops are a machine the lock does not list, an unreachable package source,
+> application ran. Such stops are a machine neither locked Linux target covers, an unreachable package source,
 > or a platform abort. `catch_up` does not recover it.
 
 **Jobs guide (`docs/helix/guide/developer/jobs.md`).**
@@ -934,9 +966,14 @@ Add a consequence:
   > serverless environment version 2, with `max_retries: 0`, `disable_auto_optimization: true`,
   > one concurrent run and queueing on
 
-- **"Jobs of a release with hooks", the item that begins "Print the definitions with".** Replace
-  the text from "List your wheel in the task template's libraries or environment." to the end of
-  that item ("… to the printed JSON before you create the job.") with:
+- **"Jobs of a release with hooks", the item that begins "Print the definitions with".** On main
+  that item now also discusses the two Linux targets and the retry choices. Keep those two
+  discussions (the architecture paragraph, which no longer needs a machine-type caveat in the
+  launcher's text, and the retry paragraph from "Choose retries for the job itself" to the
+  read-back sentence). Replace the sentence "List your wheel in the task template's libraries or
+  environment." and the last sentence, "`job-definitions` does not print the job's `environments`;
+  add the environment with the `dependencies` of your install to the printed JSON before you
+  create the job.", with:
 
   > The launcher installs your wheel from the deployed source with the rest of the declared install
   > file, and starts your console script in that environment after checking that it belongs to the
@@ -962,7 +999,7 @@ Add a consequence:
   > that index or mirror. A workspace with restricted outbound access needs the same allowance for
   > serverless job compute. The launcher serves the run's own sign-in to the job process through an
   > address on the machine. The job process holds no token and no client secret, and nothing of the
-  > sign-in is in parameters. On a machine whose architecture the lock does not list, it stops
+  > sign-in is in parameters. On a machine that neither Linux target of the lock covers, it stops
   > before anything of your application runs and says why. The job keeps the machine's `PATH`.
   > Batten promises no executable there.
 
@@ -996,8 +1033,9 @@ Add a consequence:
 
   Add:
 
-  > Serverless compute does not promise a CPU architecture. A run on a machine the lock does not
-  > list stops before the job starts.
+  > Serverless compute does not promise a CPU architecture. Both locks list Linux x86_64 and Linux
+  > aarch64, so either machine installs and passes the start check. A run on a machine neither
+  > target covers stops before the job starts.
 
   Add:
 
@@ -1012,15 +1050,40 @@ runs.
 
 ## 11. Slices, order and size
 
+**What this record needs from the local stand-ins, and what exists.** There is no written plan
+for the workspace stand-in in the repository, so the dependencies are stated here in words. On
+main there is:
+- the one local database stand-in, `tests/lakebase/lakebase_fake.py`, merged in #350 and described
+  in `AGENTS.md`;
+- the catalogue of recorded workspace answers in `tests/stand_in/` (#348), which holds the shapes
+  of the jobs routes (`create`, `get`, `list`, `run-now`, `runs/get`, `runs/get-output` in
+  `shapes_jobs.py`) and tests that the locked SDK parses them;
+- `FakeWorkspace` in `tests/platform_assets/fake_workspace.py`, which has job runs and fault
+  injection for the bundle provider but **no jobs routes**;
+- SD-043's `batten.testing.FakeWorkspace`, which is a design only: its jobs part (slice 4) records
+  calls and refuses definitions.
+
+Not on main, and not owned by this record, so every slice below waits for it:
+1. **A workspace stand-in that answers the jobs routes** from the recorded shapes, and signs in
+   the launcher by M2M with tokens that live 60 to 90 s, records each token's use against its
+   expiry, and can stop issuing on demand (decision 4).
+2. **Job execution on that stand-in.** First it runs today's stock job entry in a subprocess; after
+   this record's slices 1 and 2 it runs the printed launcher task instead.
+3. **An Apps runtime stand-in with a process mode** that builds a fresh environment with
+   `pip --require-hashes`, and calls the one builder of decision 2.
+4. **`scripts/installation_run.py --workspace local`**, which does not exist, and the move of
+   `scripts/workspace_host.py embedded-job` onto it.
+
+If that work is renamed, split or not done, these slices wait. This record asks for no change to
+it beyond the four items.
+
 **The order** is one chain, with no cycle:
-1. SD-043 slice 1a, with `FakeWorkspace` (S1 of the stand-ins plan).
-2. The jobs routes of the stand-in (P8, row 10), built with SD-043's slice 4, which removes
-   `jobs_api` and `jobs_task`.
-3. The stand-in's job execution, running today's stock job entry (row 11, L4).
-4. This record's slices 1 and 2, together. L4 then runs the printed launcher task instead of the
-   stock entry.
-5. This record's slice 3, on `scripts/installation_run.py --workspace local` (L5, and L6, which
-   moves `workspace_host.py embedded-job` onto it).
+1. SD-043's slices up to its slice 4, which removes `jobs_api` and `jobs_task`.
+2. Item 1 above, built with SD-043's slice 4.
+3. Item 2 above, running today's stock job entry.
+4. This record's slices 1 and 2, together. The stand-in then runs the printed launcher task instead
+   of the stock entry.
+5. This record's slice 3, on item 4 above, with item 3 moved onto the one builder.
 
 Slice 3 is the last slice. Every slice merges on local evidence, and none needs a workspace
 sign-in.
@@ -1028,12 +1091,12 @@ sign-in.
 **The slices.**
 1. **The launcher, its pin and the one builder.** About 150 lines of code and 200 of tests.
    - `_job_launch.py` with the interface of decision 2 and its install function;
-   - `scripts/apps_profile.py` and the Apps runtime stand-in (L3) call that function;
-   - preparation writes `launch.py` and declares `launcher`;
+   - `scripts/apps_profile.py` and the Apps runtime stand-in (item 3 above) call that function;
+   - preparation (`_preparation.py`, with `_install.py`) writes `launch.py` and declares `launcher`;
    - `load` compares it;
    - the token server, its refusals, its bind address and its `expires_on` rule, and the allow-list
      environment;
-   - the CI case on L4 (decision 2): Linux natively, a Mac in a `linux/amd64` container, the
+   - the CI case on the job execution of item 2 above (decision 2): Linux natively, a Mac in a `linux/amd64` container, the
      launcher signed in by M2M, the assertion that the child holds no credential.
 2. **The printed definition and the entry module.** About 110 lines of code and 150 of tests.
    - `job-definitions` prints the script task, the version 2 environment, the retry settings, the
@@ -1083,8 +1146,9 @@ that run shows.
   with its application check, and the token server's refusals. The experiments used `-c`.
 - **Restricted egress.** A workspace whose serverless network policy restricts outbound access, with
   an allowance or a mirror.
-- **aarch64.** A run of the aarch64 target on an aarch64 machine, after the lock change. None has
-  run.
+- **aarch64.** A run of the aarch64 target on an aarch64 machine. The locks list it, and the jobs
+  guide records it installed in a `linux/arm64` container on 2026-12-25; no workspace job has
+  installed the lock on an aarch64 attempt.
 - **Another operator.** The user role on an App's principal for someone who did not create the App.
 - **psycopg's OpenSSL abort.** SD-035 records that serverless jobs aborted intermittently on an
   OpenSSL self-test inside psycopg's binary build, about half of them, at random. Neither experiment
@@ -1095,9 +1159,9 @@ that run shows.
 
 ## 13. The owner's questions
 
-**Decided by the owner, written in.** The Linux aarch64 builds go into both locks (2026-12-25, "Yes,
-both locks (recommended)"). The architecture stop then goes away for every observed serverless
-machine (decision 8). The lock change is its own work.
+**Decided by the owner, written in, and landed.** The Linux aarch64 builds go into both locks
+(2026-12-25, "Yes, both locks (recommended)"). The architecture stop is gone for every observed
+serverless machine (decision 8). The lock change is on main.
 
 **Question 1. Does a declared job on serverless job compute start through batten's launcher, which
 builds its locked environment at every start?**
@@ -1136,6 +1200,11 @@ edited.
 
 **Question 2. Do you accept that a scheduled firing that stops before the host starts is lost, not
 repeated?**
+- **What stops a firing now.** The aarch64 stop is gone. What remains is an unreachable package
+  index, a machine neither locked Linux target covers, or a platform abort. The likeliest in
+  practice is the psycopg OpenSSL abort (section 12): serverless jobs aborted intermittently on an
+  OpenSSL self-test inside psycopg's binary build, about half of them, at random, and neither
+  experiment hit it.
 - **Yes costs:** such a firing is visible only as a failed run whose output names the reason. Batten
   raises no alert of its own; the operator learns of it from the platform's notifications or the run
   list, and starts the run by hand if it matters.
@@ -1157,6 +1226,24 @@ repeated?**
 - **Recommendation: yes, for the App's named operators only, never the workspace `users` group.**
   An operator who can deploy the App can already change the code that runs as its principal, so the
   role adds no reach that operator lacks.
+
+**Question 4. Do SD-037 rule 1 ("a Batten host is one Python process", jobs included) and rule 8
+("no secondary runtime or application server process beside itself") allow a launcher process,
+with a small token server, to run beside the host child for the whole of a job?**
+
+In plain words: on serverless the job is two Python processes. The launcher is batten's own
+standard-library file. It builds the environment, starts the host as its child, and answers the
+child's sign-in requests on a local address, so the child holds no token. The host is the child.
+- **Yes costs:** a reading of accepted rules that name neither a launcher nor a token server, like
+  the two readings of question 1. The launcher is a second process with an HTTP server for as long as
+  the run; it is unpinned apart from its own digest (decision 2), and it sees the run's credential.
+- **No costs:** the child must sign in without the launcher, and every way found of doing that
+  holds a copy of a token that ends at its own expiry (experiment 3: Unauthenticated at 120 s) or
+  puts a token in a parameter, a file or a pipe (section 8). So the job does not run in the locked
+  environment on serverless, and question 1 is moot.
+- **Recommendation: yes.** The launcher is batten's own pinned file, runs no application code and
+  loads no batten module, and answers only its child. Rule 8 is aimed at a runtime or application
+  server that does the host's work, and this does none of it.
 
 **Open with the owner, not asked here:** operator commands in a job. The applications' own step
 launchers duplicate this mechanism. A later record settles them after the owner's answers on
