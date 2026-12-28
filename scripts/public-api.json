@@ -940,6 +940,7 @@
     "Event",
     "Grant",
     "GrantSet",
+    "IDENTITIES",
     "Item",
     "LOCAL_APPROVER",
     "LOCAL_POLICY",

@@ -11,6 +11,7 @@ from ._project import State, status_of
 from ._store import MemoryStore, Store
 from ._values import (
     CODES,
+    IDENTITIES,
     RISKS,
     Approver,
     Decision,
@@ -29,6 +30,7 @@ from ._view import GrantSet, Item, Listed, LiveGrants, Pending, StatusSource
 __all__ = [
     "CODES",
     "DEFAULT_RULES",
+    "IDENTITIES",
     "LOCAL_APPROVER",
     "LOCAL_POLICY",
     "RISKS",
