@@ -84,7 +84,8 @@ to the host.
    App's lock does not hold `umf-migration-runtime`, so an App
    environment fails the operator check, and an operator environment fails the App's. An
    operator command therefore cannot run inside an App, and an App cannot start in an
-   operator environment.
+   operator environment. The local bridge command `mcp-bridge` (SD-046) names no profile and may run in a
+   person's own environment.
 5. **Operator commands run as `python -P -m batten.hosting.databricks <command>`.** The `-P`
    rule of ADR-023 stays for both profiles. The refusal now names that command. The
    `batten-databricks` script stays for the local and development environments, where no

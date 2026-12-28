@@ -26,8 +26,11 @@ ddx:
 
 # SD-046: A local bridge from a person's own tools to a deployed App's MCP server
 
-**Status**: Proposed. The bridge is not built, and none of the owner questions in section 8 is decided. On
-2026-12-25 the owner decided that Batten builds the bridge for every Batten application, rather than one
+**Status**: Accepted by the owner on 2026-12-28 (item 176). The bridge is not built. The owner answered yes
+to each of the four questions of section 8: A (the App's name and creator are printed at start, and the
+guide warns), B (the bridge command may run outside both locked environments, in the person's own; one
+sentence is added to ADR-025), C (the shim reads a settings file and answers a second call) and D (a bridge
+for a host outside Databricks is a later record). On 2026-12-25 the owner decided that Batten builds the bridge for every Batten application, rather than one
 application building its own. This record says what the bridge is, what it trusts, how it is checked
 without a workspace, and the order it is built in. It reads Batten at `e99fe523` (main). Pull requests
 [#302](https://github.com/DocumentDrivenDX/batten/pull/302) (the `mcp` extra and local MCP),
@@ -275,10 +278,10 @@ the command is not in an App's start path, which ADR-024's admission governs, an
 App lacks. A refusal by name in a locked environment would be a new rule, and this record does not ask for
 one. The entry point that would own it is `mcp-bridge`'s own module, which names no profile.
 
-ADR-025's text does not settle this. Its sentence "each entry point names its own" reads as covering every
-entry point of the module, and `mcp-bridge` would be the first that names none. This record does not edit
-ADR-025. Whether the bridge may run outside both profiles is owner question B. If the owner agrees, one
-sentence in decision 4 says so, written as an edit to ADR-025 that the owner approves.
+ADR-025's text did not settle this. Its sentence "each entry point names its own" reads as covering every
+entry point of the module, and `mcp-bridge` is the first that names none. The owner answered yes to owner
+question B, and approved one sentence in decision 4 of ADR-025, which says that the local bridge command
+names no profile and may run in a person's own environment. Nothing else in ADR-025 changed.
 
 **No lock moves.** The `databricks-apps`, `databricks-apps-mcp`, `databricks-operator` and `local` locks,
 their install files and their digests stay the same. No dependency is added: the SDK and its HTTP client
@@ -430,7 +433,8 @@ corrects the record and the guide to match what it showed. It is not a slice, an
 
 ## 8. Questions for the owner
 
-None of these is decided.
+The owner answered yes to all four on 2026-12-28 (item 176); the answers are in the status line. The
+questions and their options are kept as asked.
 
 **A. The token the App receives.** The bridge sends your full workspace sign-in token, not a token scoped
 to one App, to the Apps proxy of whichever App you name. That includes Apps that other people own. Do you
