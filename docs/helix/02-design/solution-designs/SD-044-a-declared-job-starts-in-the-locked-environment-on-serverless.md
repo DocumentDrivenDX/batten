@@ -34,9 +34,22 @@ ddx:
 
 # SD-044: A declared job on Databricks runs in a locked environment batten controls
 
-**Status**: Proposed, revised 2026-12-28. Nothing is built. This record changes no code and no other
-record. Section 7 lists the sentences of other records that the recommendation would change; it
-edits none of them.
+**Status**: Accepted by the owner, 2026-12-28. Nothing is built. This record changes no code and no
+other record. (The file name still says "starts in the locked environment on serverless", the
+first proposal's title; it is kept because renaming a decision record's file was not asked for, and
+this title line is the current one.)
+
+**The owner's decisions, 2026-12-28.**
+1. **Yes:** the Databricks host runs an application's scheduled jobs inside the App itself, with
+   batten's own scheduler, instead of as Databricks Jobs.
+2. **Yes:** a firing missed while the App is down is not made up, and no platform alert is raised.
+   An optional notice goes through the App's notify channel.
+3. **Yes:** the run records live in a new component of the application's own database.
+
+**What accepting this record does not do.** It does not make any of the sentence changes that
+section 7 lists in ADR-018, ADR-024, ADR-025, CONTRACT-020, CONTRACT-021, SD-043 and SD-045. Those
+records are not edited here. Each change needs the owner's word when the build slice that causes it
+comes (section 9), and is made in that slice's pull request.
 
 **The first proposal was rejected.** It had a batten starter file build the locked environment at
 every job run (35 to 72 s each, from a package source the job's compute must reach). The owner
@@ -55,8 +68,8 @@ already-installed environment, as the App's own identity. The one thing it needs
 is a PostgreSQL store for the run records. Section 5 compares the options; section 6 describes this
 one.
 
-**What goes to the owner** (section 11), three questions, none of which needs a workspace run or a
-credential:
+**Asked of the owner and answered** (section 11), three questions, none of which needed a workspace
+run or a credential:
 1. whether the Databricks host runs jobs and schedules in its own process instead of through
    Databricks Jobs;
 2. whether a firing missed while the App is down is skipped or fired once, as its schedule says;
@@ -530,7 +543,9 @@ store (`StoreBackend`). A hook that starts a job inserts a queued run; the super
 - It implements the `Store` port of `batten.jobs` and passes the same shared tests as the memory and
   SQLite stores.
 - A run records the claiming instance and a heartbeat, so `interrupt_running` fails only runs whose
-  instance stopped. That changes the port's one method, and the other two stores follow.
+  instance stopped. That changes the port's one method, and the other two stores follow. The method
+  returns the ids of the runs it failed, not a count, because the failure notice of Decision 3 and the
+  report at start name each interrupted run; `Supervisor.recover` returns them too.
 - The key of a run is unchanged: `schedule:<id>:<UTC instant>` for a firing, the caller's key for a
   start. A key is inserted once.
 
@@ -606,7 +621,9 @@ resource) with no `prefix`.
 
 ## 7. Records that change
 
-Each change is made in the pull request of the slice that builds it. This record edits none of them.
+Each change is made in the pull request of the slice that builds it, and **needs the owner's word
+when that slice comes**. None is made by this record or by its acceptance, and none of these files
+is edited here.
 
 **ADR-018** (proposed; its acceptance is question 1).
 - Decision 2, "Databricks schedules and runs on Databricks Jobs. Batten does not run its own clock on
@@ -721,7 +738,7 @@ installing dependencies or needing to modify the locks."
 None needs a workspace sign-in. Each merges on local evidence.
 1. **The PostgreSQL run store.** About 300 lines and 300 of tests.
    - the `Store` port's PostgreSQL component under ADR-021, with its migration;
-   - the instance and heartbeat columns, and `interrupt_running` changed on all three stores;
+   - the instance and heartbeat columns, and `interrupt_running` changed on all three stores to return the interrupted run ids;
    - the shared store tests run against the local database stand-in.
 2. **The host runs the supervisor.** About 200 lines and 200 of tests.
    - the supervisor in the Databricks host's serving lifecycle, with `recover`, the executor over a
@@ -756,10 +773,18 @@ schedule shows the points of section 10. It gates nothing here.
 - **Operator commands in a serverless job** still install the operator's own file. Outside this
   record.
 
-## 11. The owner's questions
+## 11. The owner's questions, and the answers
 
 **The first proposal's questions 1 to 4 are closed.** The owner rejected the first; the others
 depended on it.
+
+**The owner's answers, 2026-12-28: yes to questions 1, 2 and 3.** The questions and the costs the
+owner accepted are kept below.
+- **Answer to question 2, in plain words:** a firing missed while the App is down is not made up, and
+  there is no platform alert. An optional notice goes through the App's notify channel. A schedule's
+  own `catch_up: latest` remains in CONTRACT-020 as the application's explicit choice; this answer
+  does not remove it, and whether the Databricks host keeps offering it is for the owner's word at
+  slice 2.
 
 **Question 1. Does the Databricks host run declared jobs and schedules in its own process, with
 batten's scheduler, instead of through Databricks Jobs?**
