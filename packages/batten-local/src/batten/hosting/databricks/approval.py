@@ -183,6 +183,7 @@ def create_approval_app(
         approvers.roles,
         origin,
         log,
+        identity="headers" if verifier is None else "workspace",
         lifespan=lifespan,
     )
 

@@ -127,6 +127,11 @@ def _grant(item: Listed) -> dict[str, object]:
         "risk": r.risk,
         "valid_until": item.valid_until,
         "unenforced": list(item.unenforced),
+        "approvals": [
+            {"approver": d.approver, "identity": d.identity}
+            for d in item.decisions
+            if d.outcome == "approve"
+        ],
     }
 
 
@@ -138,8 +143,10 @@ class ApprovalApp:
         roles: RoleSource,
         origin: str,
         audit: Observations | None,
+        identity: str = "headers",
     ) -> None:
         self._ledger, self._identify, self._roles = ledger, identify, roles
+        self._identity = identity
         self._origin, self._audit = origin, audit
 
     async def _record(
@@ -165,7 +172,7 @@ class ApprovalApp:
                 subject or "unauthenticated", "permissions:denied", "unknown", False
             )
             return None
-        return Approver(subject, roles)
+        return Approver(subject, roles, self._identity)
 
     def handler(
         self,
@@ -261,9 +268,10 @@ def approval_app(
     origin: str,
     audit: Observations | None = None,
     *,
+    identity: str = "headers",
     lifespan: Lifespan[Starlette] | None = None,
 ) -> Starlette:
-    app = ApprovalApp(ledger, identify, roles, origin, audit)
+    app = ApprovalApp(ledger, identify, roles, origin, audit, identity)
     return Starlette(
         lifespan=lifespan,
         routes=[

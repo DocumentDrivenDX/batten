@@ -28,7 +28,7 @@
     "decision": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "request", "outcome", "approver", "role", "decided_at", "expected_version"],
+      "required": ["id", "request", "outcome", "approver", "role", "decided_at", "expected_version", "identity"],
       "properties": {
         "id": {"$ref": "#/$defs/name"},
         "request": {"$ref": "#/$defs/sha256"},
@@ -39,7 +39,8 @@
         "conditions": {"type": "object"},
         "expires_at": {"type": "string", "format": "date-time"},
         "note": {"type": "string", "maxLength": 1000},
-        "expected_version": {"type": "integer", "minimum": 0}
+        "expected_version": {"type": "integer", "minimum": 0},
+        "identity": {"enum": ["workspace", "headers", "policy"]}
       }
     },
     "grant": {

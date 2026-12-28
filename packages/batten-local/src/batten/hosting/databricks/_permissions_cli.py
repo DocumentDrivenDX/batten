@@ -104,6 +104,10 @@ def row(item: Listed) -> dict[str, object]:
         "valid_until": item.valid_until,
         "unenforced": list(item.unenforced),
         "requested_by": r.requested_by,
+        "decisions": [
+            {"approver": d.approver, "role": d.role, "identity": d.identity}
+            for d in item.decisions
+        ],
     }
 
 
@@ -140,7 +144,7 @@ def check(items: Sequence[Listed], expected: set[str]) -> list[dict[str, object]
 def operator(person: str) -> Approver:
     if principal_problem(person) is not None:
         raise ValueError("--as must name a person, such as user:ana@example.com")
-    return Approver(person, frozenset({"operator"}))
+    return Approver(person, frozenset({"operator"}), "policy")
 
 
 async def find(ledger: Ledger, reference: str, *, grants: bool = False) -> Listed:
