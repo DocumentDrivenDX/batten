@@ -36,6 +36,14 @@ without a workspace, and the order it is built in. It reads Batten at `e99fe523`
 for the Databricks workspace is not in this checkout, so its slice names (S1, P2, P4, T1, P7) are as the
 earlier draft of this record gave them and are not checked here.
 
+**In one sentence:** the App's `/mcp` route is neither built nor designed, it is the next record (section
+6), and until it exists the bridge reaches nothing.
+
+**Scope and stated limits.** The bridge serves only a person who has a Databricks workspace CLI sign-in on
+their own machine (`databricks auth login`). A person who reaches the application through another identity
+is not covered. Unattended use, such as scheduled authoring with no person present, is not covered either:
+there is no person to hold a CLI sign-in, and a job's credential is its run-as identity, not a person.
+
 ## 1. The question
 
 A person works with a coding assistant, or another MCP client, on their own laptop. The application they
@@ -78,8 +86,9 @@ batten-databricks mcp-bridge --profile <cli-profile> --app <app-name>
 
 The person's MCP client starts it as a local stdio server, the same way it starts `batten run ...
 --mcp-catalog` against the local host. So the client sees one shape on every host: a command on stdio.
-A non-interactive program, such as a script that submits work, may start it as its stdio child in the
-same way. The bridge never prompts and never opens a browser. If the sign-in is missing, it answers with
+A non-interactive program that the signed-in person runs on their own machine may start it as its stdio
+child in the same way. That is not unattended use: the person's CLI sign-in must exist, and nothing here
+covers a run with no person. The bridge never prompts and never opens a browser. If the sign-in is missing, it answers with
 an error and exits.
 
 - **Client side: stdio.** The SDK's stdio server transport, on the process's stdin and stdout. Nothing
@@ -359,6 +368,8 @@ it:
 - **The token at the App.** This is the trust of 3.2, and owner question A.
 - **Prompt injection through results.** This is CONTRACT-039's risk, unchanged: the bridge relays what the
   App answers.
+- **Who is not covered.** A person with no CLI sign-in on their machine, a person who reaches the
+  application through another identity, and unattended runs (see the scope at the top).
 - **A token sent somewhere else.** The origin comes from the workspace the profile names, once. It must be
   `https`, with no path or userinfo, and nothing follows a redirect.
 
@@ -387,7 +398,8 @@ and must decide:
 7. **`GET /mcp` answers `405`.**
 8. **The body limit, the result limit and the call timeout,** with their defaults and how a deployment
    raises them. The first two exist (`max_body_bytes` on `McpHttp`, `max_result_bytes` on `McpServer`). A
-   call timeout does not exist in either today, so it is new work for this record.
+   call timeout does not exist in either today, so the route's record must add one, sized for long calls
+   that carry files of up to 12 MiB, and must say how a deployment raises it.
 9. **The `databricks-apps-mcp` lock (ADR-027) holds `mcp`,** so an App prepared under it starts. This is on
    main already.
 
