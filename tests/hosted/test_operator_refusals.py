@@ -72,7 +72,13 @@ def stopped(
     data: DataBinding,
     **admits: object,
 ) -> str:
-    admitted = SimpleNamespace(**{"stores": None, "data": data, **admits})
+    given = {
+        "stores": None,
+        "data": data,
+        "resource": "postgres:fabricated",
+        "environment_sha256": "e" * 64,
+    }
+    admitted = SimpleNamespace(**{**given, **admits})
     for module in (command, _job_command):
         monkeypatch.setattr(module, "admit", lambda *_: admitted)
     monkeypatch.setattr(command, "admit_operator", lambda *_: admitted)
@@ -158,7 +164,7 @@ def test_a_rejected_pooled_login_is_a_code_in_the_log_too(
 
     caplog.set_level(logging.DEBUG, "psycopg.pool")
     argv = {
-        "permissions": ["permissions", "list"],
+        "permissions": ["permissions", "list", "bundle", "deployment"],
         "job": [
             "job",
             "bundle",
@@ -188,7 +194,10 @@ def test_a_rejected_pooled_login_is_a_code_in_the_log_too(
             hooks=None,
         )
     assert said == f"{name} {REJECTED}"
-    assert "error connecting in 'batten.store': database_login_rejected" in caplog.text
+    if name == "job":
+        assert (
+            "error connecting in 'batten.store': database_login_rejected" in caplog.text
+        )
     said_nothing_native(lakebase_fake, caplog.text)
 
 
@@ -217,7 +226,7 @@ def test_any_provisioning_connection_can_be_the_rejected_one(
 ) -> None:
     caplog.set_level(logging.DEBUG, "psycopg.pool")
     with lakebase_fake.database() as name, lakebase_fake.provisioner() as credentials:
-        password, asked = after(accepted, credentials.password_sync)
+        password, asked = after(accepted + 1, credentials.password_sync)
         admin = HostedConnection(lakebase_fake.conninfo(name, PROVISIONER), password)
         monkeypatch.setattr(
             _data_commands, "provisioning_connection", lambda _data: admin

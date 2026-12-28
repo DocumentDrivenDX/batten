@@ -201,6 +201,7 @@ class Deployment:
     authors: tuple[str, ...] = ()
     profile: str = LOCK
     platform: str = field(kw_only=True)
+    environment_sha256: str = ""
 
     def __post_init__(self) -> None:
         for function in sorted(self.jobs.functions if self.jobs else ()):
@@ -440,6 +441,7 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
         _declared.declared_install(app.get("install"), directory),
         check_authors(env["authors"]),
         cohort_profile(host["cohort"]) or LOCK,
+        approved_environment,
         platform=host["platform"],
     )
 
