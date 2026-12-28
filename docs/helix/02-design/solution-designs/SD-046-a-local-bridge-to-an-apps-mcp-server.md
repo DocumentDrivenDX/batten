@@ -32,7 +32,7 @@ application building its own. This record says what the bridge is, what it trust
 without a workspace, and the order it is built in. It reads Batten at `e99fe523` (main). Pull requests
 [#302](https://github.com/DocumentDrivenDX/batten/pull/302) (the `mcp` extra and local MCP),
 [#309](https://github.com/DocumentDrivenDX/batten/pull/309) (ADR-027) and
-[#305](https://github.com/DocumentDrivenDX/batten/pull/305) (SD-039) are merged. The local stand-ins plan
+[#305](https://github.com/DocumentDrivenDX/batten/pull/305) (the SD-039 record, a held proposal that nothing here builds on) are merged. The local stand-ins plan
 for the Databricks workspace is not in this checkout, so its slice names (S1, P2, P4, T1, P7) are as the
 earlier draft of this record gave them and are not checked here.
 
@@ -61,7 +61,7 @@ any sooner than the order of section 7 gives.
 | The `/mcp` route of the Databricks host | Not built, and no record designs it yet (CONTRACT-039, "Not built"; `ROADMAP.md`, "MCP served by the hosts") | The App end of the relay. Section 6 lists what its record must decide |
 | The Databricks gate (`hosting/databricks/_gate.py`, `_platforms.py`, `identity.py`, SD-022) | On main. The Apps proxy signs the person in and forwards `X-Forwarded-Email`, `-User`, `-Host`, and, with user authorization, `-Access-Token`. The gate checks the host name, and the `Origin` on every method but `GET` and `HEAD`. It resolves the person from the headers and in `token` mode reads SCIM `Me` (`WorkspaceMe`) with the person's own token. For the Apps platform it removes one header before the application sees the request: `x-forwarded-access-token` (`strip=apps_private_header`). Other forwarded headers reach the application as the proxy sent them. It refuses with `403 {"status": "denied", "code": "denied"}` | Nothing changes. It is the only verifier the bridge relies on |
 | `hosting/databricks/_signin.py` | On main. One function, `cli_token(profile)`, which `_platform_cli.py` uses (`rest_over_cli`). It runs `databricks auth token --profile P --output json` through `_bundle.run_cli` and returns only `access_token`. So it has **no expiry**, it passes the **whole environment** to the child (no `DATABRICKS_*` cleaning), it fails with the fixed text "databricks CLI failed" after a 900-second timeout, and it has no `apps get` | The person's token, through this one helper. Slice 1a changes it (3.1, section 7) |
-| `batten.testing.FakeWorkspace`, `_scim.py` and the `databricks` shim (`batten/testing/_shim.py`) | On main. The fake answers the person's read (`Me`) and the service principal's sign-in. The shim answers `auth token` only, signs in at the fake with a **client-credentials** grant, prints `expires_in` rather than `expiry`, and reads `DATABRICKS_HOST`, `DATABRICKS_CLIENT_ID`, `DATABRICKS_CLIENT_SECRET` and `SSL_CERT_FILE` from its environment | The bridge's local tests (section 4). The shim changes, as 3.1 and section 4 say |
+| `batten.testing.FakeWorkspace`, `_scim.py` and the `databricks` shim (`batten/testing/_shim.py`) | On main. The fake answers the person's read (`Me`) and signs a **service principal** in (client credentials); it has no sign-in for a person. The shim answers `auth token` only, signs in at the fake with a **client-credentials** grant, prints `expires_in` rather than `expiry`, and reads `DATABRICKS_HOST`, `DATABRICKS_CLIENT_ID`, `DATABRICKS_CLIENT_SECRET` and `SSL_CERT_FILE` from its environment | The bridge's local tests (section 4). The shim changes, as 3.1 and section 4 say |
 | `batten.testing.apps` (the Apps proxy) and an apps route of the fake | Not built | Slice 1a adds the route and the proxy's bearer path (section 4) |
 | The container host (SD-038, a proposal) and a host without Databricks (SD-047, accepted 2026-12-25) | Nothing is built. SD-047 decides the host without Databricks and how its people sign in | Nothing yet (3.4) |
 
@@ -226,7 +226,7 @@ A host without Databricks has its own sign-in, which [SD-047](SD-047-a-host-with
 (accepted 2026-12-25) decides. A program outside a browser has no way to hold a browser session, so
 reaching such a host needs its own door, and that door belongs to the record that follows SD-047's sign-in
 once it is built. **It is not designed here, and nothing in this record builds on SD-038, SD-039 or SD-040,
-which SD-047 keeps as proposals.** The authoring application's first release does not need it. Whether this
+which are held proposals (SD-047 keeps them so).** The authoring application's first release does not need it. Whether this
 waits for a later record is owner question D.
 
 ### 3.5 Where it ships, and which profile it runs under
@@ -297,8 +297,8 @@ stand-in of the local stand-ins plan and adds to it. It does not build a second 
 
 | Stand-in | What the bridge uses or adds | State |
 | --- | --- | --- |
-| `batten.testing.FakeWorkspace`, the HTTPS server, with its `trustme` CA and `ws.env()` | Users with tokens and expiries on the fake's clock, `Me` over HTTPS for `token` mode, and a `GET /api/2.0/apps/{name}` answer (an apps route module) giving the App's `url` as `https://127.0.0.1:<port>` | The fake is on main; the apps route is added by slice 1a |
-| The `databricks` shim (`batten/testing/_shim.py`) | **It changes.** Today it reads `DATABRICKS_HOST`, `DATABRICKS_CLIENT_ID`, `DATABRICKS_CLIENT_SECRET` and `SSL_CERT_FILE` from its environment, which the cleaned child environment of 3.1 removes, so the shim could not run. `write_shim` instead writes a small JSON file next to the shim with the fake's address, the client id and secret, and the CA path, and the shim reads that file. It keeps the client-credentials grant it has (the fake issues a token for the person that way, and a refresh-token grant is not what the fake offers today). It prints `expiry` (an RFC 3339 time computed from the fake's `expires_in`) beside `access_token`. **A second call, `apps get NAME --profile P --output json`, answered by calling the fake's real apps route over TLS.** The shim also records its own arguments and environment to a file, so tests can inspect them. **Which field the real CLI prints for the expiry is not checked** (this record and the shim assume `expiry`); a run on a workspace shows it | On main with one call. The file, `expiry`, the second call and the record are slice 1a; the second call needs owner question C, decided together with this change |
+| `batten.testing.FakeWorkspace`, the HTTPS server, with its `trustme` CA and `ws.env()` | Tokens with expiries on the fake's clock, issued to a service principal that stands in for a person, `Me` over HTTPS for `token` mode, and a `GET /api/2.0/apps/{name}` answer (an apps route module) giving the App's `url` as `https://127.0.0.1:<port>` | The fake is on main; the apps route is added by slice 1a |
+| The `databricks` shim (`batten/testing/_shim.py`) | **It changes.** Today it reads `DATABRICKS_HOST`, `DATABRICKS_CLIENT_ID`, `DATABRICKS_CLIENT_SECRET` and `SSL_CERT_FILE` from its environment, which the cleaned child environment of 3.1 removes, so the shim could not run. `write_shim` instead writes a small JSON file next to the shim with the fake's address, the client id and secret, and the CA path, and the shim reads that file. It keeps the client-credentials grant it has (the fake signs a service principal in this way and offers no refresh-token grant for a person today, so the token the bridge's tests use stands in for a person's, and the tests say so; whether the real CLI's token differs is for a workspace run). It prints `expiry` (an RFC 3339 time computed from the fake's `expires_in`) beside `access_token`. **A second call, `apps get NAME --profile P --output json`, answered by calling the fake's real apps route over TLS.** The shim also records its own arguments and environment to a file, so tests can inspect them. **Which field the real CLI prints for the expiry is not checked** (this record and the shim assume `expiry`); a run on a workspace shows it | On main with one call. The file, `expiry`, the second call and the record are slice 1a; the second call needs owner question C, decided together with this change |
 | `batten.testing.apps`, the one Apps proxy | **A bearer path:** a token the fake issued becomes `x-forwarded-email`, `-user`, `-host` and `-access-token`; any other or expired token gets a `401`, or a redirect to a sign-in page (the test chooses which); `Authorization` is removed; forwarded headers sent by the caller are overwritten. The proxy wraps any ASGI app. Its overwriting is by construction, so no test of it shows what the real proxy does | Not built. Slice 1a |
 | The App | In slice 1a, an `McpHttp` with a fabricated catalog, with `origins` holding the stand-in's origin, and whose `person` reads the forwarded email the proxy set. In slice 1b, the real Databricks host with its `/mcp` route, on PostgreSQL from pgserver | 1b, in process around `batten.testing.embedded_host` |
 | The client | The official SDK's `mcp.Client` over stdio, to a `batten-databricks mcp-bridge` child process with `ws.env()` | none |
@@ -427,7 +427,7 @@ accept that, with the App's name and creator printed at start, and a plain warni
   call, and the guide tells people to name only an App they would trust with their workspace identity.
 - If no: the bridge would need a token scoped to one App, which the CLI cannot make today, so the bridge
   waits until it can.
-- Recommendation (the reviewer's): yes, with the name and creator printed. A warning in a guide alone is
+- Recommendation: yes, with the name and creator printed. A warning in a guide alone is
   not enough. The route's dropping `Authorization` is a promise about a route that is not built, so it is
   not a reason.
 
@@ -441,7 +441,7 @@ holds no authority the App lacks.
   which admits no documents, reaches no database and decides nothing names no profile. No lock changes.
 - If no: the bridge needs a third locked profile for a person's tool, which is a new lock to resolve and
   approve, or it moves out of `batten.hosting.databricks`.
-- Recommendation (the reviewer's): yes, now that the claim that an App refuses it is gone. Decision 5
+- Recommendation: yes, now that the claim that an App refuses it is gone. Decision 5
   already keeps the script for environments where no lock is checked.
 
 **C. A second call in the test shim, and the shim's change.** The `databricks` shim in `batten.testing`
@@ -454,11 +454,11 @@ real apps route?
 - If no: the bridge reads the App over REST with the person's token. It then needs the workspace host from
   a third CLI call (`auth env`) or from a second reader of `~/.databrickscfg`, which is more code in the
   product rather than in the test stand-in, and the shim still needs the file.
-- Recommendation (the reviewer's): yes. It is decided together with the shim change.
+- Recommendation: yes. It is decided together with the shim change.
 
 **D. A host without Databricks.** Is the bridge for a host without Databricks a later record, written
 after the sign-in that [SD-047](SD-047-a-host-without-databricks.md) decides is built?
 - If yes: nothing more now. This record covers the Databricks App only, and the authoring application's
   first release needs nothing more.
 - If no: this record grows a new door in that sign-in, designed before it exists.
-- Recommendation (the reviewer's): yes. SD-047 now decides how a host without Databricks signs people in.
+- Recommendation: yes. SD-047 now decides how a host without Databricks signs people in.
