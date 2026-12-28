@@ -41,6 +41,48 @@ class Actor:
 WORKSPACE_PERSON = "workspace-user:"
 INVITED_PERSON = "invited:"
 LOCAL_PERSON = "local:"
+UNAVAILABLE_REASONS = frozenset({
+    "needs_databricks",
+    "needs_person_in_databricks",
+    "no_provider_configured",
+    "not_built",
+    "system_not_supported",
+})
+
+
+@dataclass(frozen=True)
+class CapabilityRefusal:
+    """Named refusal for an unavailable capability requirement (SD-047, SD-048)."""
+
+    capability: str
+    name: str
+    reason: str
+    code: str = "capability_unavailable"
+
+    def __post_init__(self) -> None:
+        if type(self.capability) is not str or not self.capability:
+            raise ValueError("capability refusal requires a capability id")
+        if type(self.name) is not str or not self.name:
+            raise ValueError("capability refusal requires a requirement name")
+        if type(self.reason) is not str or self.reason not in UNAVAILABLE_REASONS:
+            raise ValueError("unknown capability unavailability reason")
+        if self.code != "capability_unavailable":
+            raise ValueError("capability refusal code must be capability_unavailable")
+
+
+class CapabilityUnavailableError(RuntimeError):
+    """Raised when an unavailable optional capability is used at runtime (SD-047)."""
+
+    def __init__(self, capability: str, name: str, reason: str) -> None:
+        refusal = CapabilityRefusal(capability, name, reason)
+        super().__init__(
+            f"{refusal.code}: {refusal.capability}/{refusal.name} ({refusal.reason})"
+        )
+        self.code = refusal.code
+        self.capability = refusal.capability
+        self.name = refusal.name
+        self.reason = refusal.reason
+        self.refusal = refusal
 
 
 @dataclass(frozen=True)
@@ -321,8 +363,11 @@ class ShutdownReport:
 
 __all__ = [
     "Actor",
+    "CapabilityRefusal",
+    "CapabilityUnavailableError",
     "INVITED_PERSON",
     "LOCAL_PERSON",
+    "UNAVAILABLE_REASONS",
     "WORKSPACE_PERSON",
     "ArtifactRef",
     "AuditFacts",
