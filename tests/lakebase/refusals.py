@@ -8,7 +8,7 @@ from lakebase_fake import APP, LakebaseFake
 WRONG = " password=fabricated-wrong"
 REJECTED = "refused: database_login_rejected\n"
 STORES = StoresPlan("batten_store", ("permissions",), agent_schema="batten_agent")
-ARTIFACT = SimpleNamespace(id="example.app")
+ARTIFACT = SimpleNamespace(id="example.app", digest="r1")
 
 
 def said_nothing_native(fake: LakebaseFake, shown: str, user: str = APP) -> None:

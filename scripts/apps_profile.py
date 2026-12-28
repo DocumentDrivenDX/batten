@@ -12,8 +12,8 @@ overwrites a file of `fastapi`, and two published wheels repacked and taken with
 `opentelemetry-api` and adds `opentelemetry/six.py`; then a `sniffio` whose
 `.data/scripts/python3` replaces the interpreter's name, and a sourceless `sniffio/evil.pyc`
 placed as install-time code would. It is also refused with an install file other than the
-declared one, and with none declared. Runs only on the lock's target, Linux x86_64 with
-Python 3.11.
+declared one, and with none declared. Runs only on the lock's targets, Linux x86_64 or
+aarch64 with Python 3.11.
 """
 
 from __future__ import annotations
@@ -26,6 +26,7 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -39,7 +40,9 @@ from pathlib import Path
 from batten.hosting.databricks import _declared, _deployment
 wheels, pinned = json.loads(sys.argv[1]), json.loads(sys.argv[2])
 install = _declared.Install(Path(pinned[0]), pinned[1]) if pinned else None
-_deployment.check_installed(tuple(_declared.Wheel(*item) for item in wheels), install)
+_deployment.check_installed(
+    tuple(_declared.Wheel(*item) for item in wheels), install, sys.argv[3]
+)
 """
 
 
@@ -114,12 +117,16 @@ class Environment:
 
 
 def check(
-    env: Environment, wheels: list[Path], *, install: bool = True
+    env: Environment,
+    wheels: list[Path],
+    *,
+    install: bool = True,
+    profile: str = "databricks-apps",
 ) -> subprocess.CompletedProcess[str]:
     declared = json.dumps([declaration(path) for path in wheels])
     pinned = json.dumps([str(env.install), env.sha256] if install else None)
     return subprocess.run(
-        [str(env.python), "-P", "-c", CHECK, declared, pinned],
+        [str(env.python), "-P", "-c", CHECK, declared, pinned, profile],
         capture_output=True,
         text=True,
     )
@@ -232,10 +239,10 @@ def outside_and_bytecode(env: Environment, root: Path, wheels: list[Path]) -> No
 
 
 def installed_app(
-    root: Path, lock: dict[str, object]
+    root: Path, lock: dict[str, object], own: Iterable[str] = OWN.values()
 ) -> tuple[Environment, list[Path]]:
     wheels = root / "wheels"
-    for package in OWN.values():
+    for package in own:
         subprocess.run(
             ["uv", "build", "--wheel", str(ROOT / package), "--out-dir", str(wheels)],
             check=True,
@@ -285,12 +292,12 @@ def declarations(env: Environment, root: Path, own: list[Path], app: Path) -> No
 
 
 def main() -> None:
-    if (sys.platform, platform.machine(), sys.version_info[:2]) != (
-        "linux",
-        "x86_64",
-        (3, 11),
+    if (
+        sys.platform != "linux"
+        or platform.machine() not in {"x86_64", "aarch64"}
+        or sys.version_info[:2] != (3, 11)
     ):
-        sys.exit("apps_profile: runs only on Linux x86_64 with Python 3.11")
+        sys.exit("apps_profile: runs only on Linux x86_64 or aarch64 with Python 3.11")
     lock = json.loads((LOCKS / "databricks-apps.json").read_bytes())
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)

@@ -3,7 +3,9 @@
 `write` resolves each profile from the packages' metadata, constrained to the
 development lock, and writes `<profile>.json` and its hash-checked install file
 `<profile>.txt`. `check` resolves again and fails when the result, the install
-file, or the decision record differs from what is committed.
+file, or the decision record differs from what is committed. Every locked distribution
+must have a wheel for every target of its profile; the Databricks profiles include
+Linux aarch64, where serverless jobs also run.
 
 The host's start check (`batten.hosting.databricks._lock.differences`) compares
 names and versions, and the digest of each installed RECORD with the `records`
@@ -29,7 +31,7 @@ import sys
 import tempfile
 import tomllib
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -50,7 +52,9 @@ OWN = {
     "novirhyza-batten-local": "packages/batten-local",
     "novirhyza-batten-tether": "packages/batten-tether",
 }
+MCP = {"novirhyza-batten-mcp": "packages/batten-mcp"}
 LINUX = {f"linux-x86_64-py{PYTHON}": "x86_64-manylinux_2_34"}
+LINUX_ARM = {f"linux-aarch64-py{PYTHON}": "aarch64-manylinux_2_34"}
 MACOS = {f"darwin-arm64-py{PYTHON}": "aarch64-apple-darwin"}
 HOOKS = {"typing-extensions": ("typing_extensions",)}
 TOOLING = {"pip": "24.0", "setuptools": "79.0.1"}
@@ -62,11 +66,12 @@ PLATFORMS = {
         "manylinux1_x86_64",
         "linux_x86_64",
     ],
+    "linux-aarch64": [
+        *(f"manylinux_2_{minor}_aarch64" for minor in range(34, 16, -1)),
+        "manylinux2014_aarch64",
+        "linux_aarch64",
+    ],
     "darwin-arm64": list(mac_platforms((14, 0), "arm64")),
-}
-MARKERS = {
-    "linux-x86_64": "sys_platform == 'linux' and platform_machine == 'x86_64'",
-    "darwin-arm64": "sys_platform == 'darwin' and platform_machine == 'arm64'",
 }
 
 
@@ -86,6 +91,9 @@ class Profile:
     seeded: tuple[tuple[str, str], ...] = ()
     released: tuple[Released, ...] = ()
     application: bool = True
+    own: dict[str, str] = field(default_factory=dict)
+    decision: str = DECISION
+    tracked_install: bool = True
 
 
 UMF_RUNTIME = Released(
@@ -97,24 +105,31 @@ UMF_RUNTIME = Released(
 )
 
 
-PROFILES = {
-    "databricks-apps": Profile(
-        ("lakebase", "serving"),
-        tuple(
-            ("authoring", name) for name in ("umf-access", "umf-codegen", "umf-weft")
-        ),
-        LINUX,
+APPS = Profile(
+    ("lakebase", "serving"),
+    tuple(("authoring", name) for name in ("umf-access", "umf-codegen", "umf-weft")),
+    {**LINUX, **LINUX_ARM},
+    (
         (
-            (
-                "pip",
-                "sha256:a4facfe5ccfe447eb3d111dfda112da1fde132e712ef9837cd661177b2b9c380",
-            ),
+            "pip",
+            "sha256:a4facfe5ccfe447eb3d111dfda112da1fde132e712ef9837cd661177b2b9c380",
         ),
+    ),
+)
+
+PROFILES = {
+    "databricks-apps": APPS,
+    "databricks-apps-mcp": replace(
+        APPS,
+        extras=tuple(sorted((*APPS.extras, "mcp"))),
+        own=MCP,
+        decision="ADR-027",
+        tracked_install=False,
     ),
     "databricks-operator": Profile(
         ("authoring", "lakebase", "serving"),
         (),
-        {**MACOS, **LINUX},
+        {**MACOS, **LINUX, **LINUX_ARM},
         released=(UMF_RUNTIME,),
         application=False,
     ),
@@ -144,7 +159,7 @@ def roots(profile: Profile) -> list[str]:
 def requirements_in(profile: Profile) -> str:
     own = [
         str(ROOT / path)
-        for name, path in OWN.items()
+        for name, path in {**OWN, **profile.own}.items()
         if name != "novirhyza-batten-local"
     ]
     local = str(ROOT / OWN["novirhyza-batten-local"])
@@ -291,6 +306,10 @@ def merge(
         for item in parse_compiled(text).values():
             if wheels is not None:
                 item["hashes"] = installable(item, where, wheels)
+                if not item["hashes"]:
+                    raise ValueError(
+                        f"{item['name']} {item['version']} publishes no wheel for {where}"
+                    )
             key = (item["name"], item["version"])
             entry = entries.setdefault(
                 key, {"name": key[0], "version": key[1], "targets": [], "hashes": set()}
@@ -313,7 +332,7 @@ def merge(
         "excludeNewer": EXCLUDE_NEWER,
         "roots": roots(profile),
         "targets": profile.targets,
-        "own": sorted(OWN),
+        "own": sorted({**OWN, **profile.own}),
         "distributions": distributions,
     }
 
@@ -326,7 +345,7 @@ def resolve(name: str, profile: Profile, decision: str = DECISION) -> dict[str, 
             for where, platform in profile.targets.items()
         }
     lock = merge(name, profile, compiled, development_wheels(), decision)
-    annotate(lock, OWN)
+    annotate(lock, {**OWN, **profile.own})
     if profile.released:
         lock["distributions"] = sorted(
             [
@@ -349,34 +368,29 @@ def encode(lock: dict[str, Any]) -> bytes:
     return (json.dumps(lock, indent=2) + "\n").encode()
 
 
-def marker(lock: dict[str, Any], entry: dict[str, Any]) -> str:
-    if len(entry["targets"]) == len(lock["targets"]):
-        return ""
-    found = sorted({MARKERS[where.rsplit("-py", 1)[0]] for where in entry["targets"]})
-    return " ; " + " or ".join(f"({item})" for item in found)
-
-
 def install_file(
     lock: dict[str, Any], wheels: Path | None = None, published: Sequence[str] = ()
 ) -> str:
-    """`wheels` are installed from files; `published` are lines for wheels on PyPI.
-    A profile without an application takes only Batten's own wheels from `wheels`."""
-    lines = ["--only-binary :all:", "--require-hashes"]
-    own = {name.replace("-", "_") for name in OWN}
-    for path in sorted(wheels.glob("*.whl")) if wheels else ():
-        profile = PROFILES.get(lock["profile"])
-        if profile and not profile.application and path.name.split("-")[0] not in own:
-            continue
-        lines.append(
-            f"./wheels/{path.name} --hash=sha256:{hashlib.sha256(path.read_bytes()).hexdigest()}"
-        )
-    lines.extend(published)
-    for entry in lock["distributions"]:
-        hashes = "".join(f" \\\n    --hash={item}" for item in entry["hashes"])
-        lines.append(
-            f"{entry['name']}=={entry['version']}{marker(lock, entry)}{hashes}"
-        )
-    return "\n".join(lines) + "\n"
+    source = str(ROOT / OWN["novirhyza-batten-local"] / "src")
+    if source not in sys.path:
+        sys.path.append(source)
+    from batten.hosting.databricks._install_file import install_file as install_text
+
+    profile = PROFILES.get(lock["profile"])
+    return install_text(
+        lock,
+        wheels,
+        published,
+        application=profile is None or profile.application,
+    )
+
+
+def committed_install(name: str, raw: bytes) -> str:
+    """The tracked install file, or for a profile that tracks none (its file is generated by
+    `requirements` and by the preparation), the file the lock yields."""
+    if PROFILES[name].tracked_install:
+        return (LOCKS / f"{name}.txt").read_text()
+    return install_file(json.loads(raw))
 
 
 def recorded(lock: dict[str, Any], raw: bytes, records: Path = RECORDS) -> bool:
@@ -429,16 +443,19 @@ def main() -> None:
     for name, profile in PROFILES.items():
         path = LOCKS / f"{name}.json"
         decision = (
-            json.loads(path.read_bytes())["decision"] if path.exists() else DECISION
+            json.loads(path.read_bytes())["decision"]
+            if path.exists()
+            else profile.decision
         )
         fresh = resolve(name, profile, decision)
         if args.command == "write":
             (LOCKS / f"{name}.json").write_bytes(encode(fresh))
-            (LOCKS / f"{name}.txt").write_text(install_file(fresh))
+            if profile.tracked_install:
+                (LOCKS / f"{name}.txt").write_text(install_file(fresh))
             print(f"`{name}` sha256:{hashlib.sha256(encode(fresh)).hexdigest()}")
             continue
         raw = (LOCKS / f"{name}.json").read_bytes()
-        errors += problems(name, raw, fresh, (LOCKS / f"{name}.txt").read_text())
+        errors += problems(name, raw, fresh, committed_install(name, raw))
     if errors:
         sys.exit("\n".join(errors))
 

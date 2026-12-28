@@ -18,9 +18,10 @@ from batten.hosting.local.artifacts import parse_json, warn_refused
 from batten.postgres import StoreFamily
 from batten.runtime import create_host
 
-from ._capabilities import DatabricksBindings, effective_bindings
+from ._capabilities import DatabricksBindings, default_bindings
 from ._composition import hosted_execution
 from ._deployment import EMBEDDED, Deployment
+from ._platforms import platform_named
 from ._stage import entitlement_source
 from .identity import DatabricksIdentities
 
@@ -95,7 +96,7 @@ def check_entry(deployment: Deployment, own: bool) -> None:
         if deployment.mode != EMBEDDED:
             raise ValueError("the deployment was not prepared for an embedded host")
     elif deployment.own_operations or (
-        deployment.composed and effective_bindings(deployment, None) is None
+        deployment.composed and default_bindings(deployment, None) is None
     ):
         raise ValueError(
             "the release declares hooks, capabilities or operations of its own, which need"
@@ -121,7 +122,8 @@ async def run_job(
         raise ValueError("function is not declared as a job or schedule")
     warn_refused(deployment.operation_names, deployment.grants)
     identity = DatabricksIdentities(
-        replace(deployment, group_roles={}, admitting=frozenset(), group_names=None)
+        replace(deployment, group_roles={}, admitting=frozenset(), group_names=None),
+        platform=platform_named(deployment.platform),
     )
     execution, gate = await hosted_execution(
         deployment, bindings, identity.credentials, observations, provider, family

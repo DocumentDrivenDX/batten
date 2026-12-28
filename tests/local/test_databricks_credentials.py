@@ -16,6 +16,7 @@ from batten.contracts import Actor
 from batten.hosting.databricks._credentials import covers, read_claims
 from batten.hosting.databricks._environment import token_seconds_from_environment
 from batten.hosting.databricks._gate import RequestGate
+from batten.hosting.databricks._platforms import APPS_PLATFORM
 from batten.hosting.databricks._serving import person_purposes
 from batten.hosting.databricks.identity import (
     DatabricksPersonIdentities,
@@ -125,7 +126,9 @@ async def test_work_that_outlives_the_request_loses_the_token() -> None:
 
 
 def gated(app: Any, clock: Clock) -> RequestGate:
-    identities = DatabricksPersonIdentities(PEOPLE, {}, clock=clock)
+    identities = DatabricksPersonIdentities(
+        PEOPLE, {}, clock=clock, platform=APPS_PLATFORM
+    )
     return RequestGate(app, identities, HOST, f"https://{HOST}", lambda: None, {})
 
 

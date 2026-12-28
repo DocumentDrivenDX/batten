@@ -67,8 +67,13 @@ uses the same runtime cohort as the deployed service plus the authoring extra.
 ```sh
 python scripts/prepare_databricks_app.py "$APP_SOURCE/time-tracker.bab" \
   "$APP_SOURCE/deployment" identities.json postgres:example/time-tracker \
-  --wheels "$APP_SOURCE/wheels"
+  --wheels "$APP_SOURCE/wheels" --authors user:author@example.com
 ```
+
+`--authors` names who wrote or published the release, as `user:<sign-in address>`, comma
+separated. An author cannot approve the release. `--no-authors` is the explicit form for none, for
+one person rehearsing: the stop is then off for the deployment, and the script says so next to the
+digest.
 
 The script compiles PostgreSQL schema statements into `postgres-install.json`
 and writes three UMF deployment documents under `deployment/`.
@@ -214,14 +219,14 @@ declared in the bundle:
 ```sh
 export BATTEN_DATABASE_URL=...   # the runtime login, TLS
 export BATTEN_LEDGER_KEY=...
-batten-databricks permissions --schema batten_stores list --status pending
-batten-databricks permissions --schema batten_stores approve REQUEST --as user:operator@example.org
+batten-databricks permissions --schema batten_stores list BUNDLE DEPLOYMENT --status pending
+batten-databricks permissions --schema batten_stores approve BUNDLE DEPLOYMENT REQUEST --as user:operator@example.org
 ```
 
 Verify the ledger against the file, before serving or in CI, without deciding anything:
 
 ```sh
-batten-databricks permissions --schema batten_stores check --manifest permissions.json \
+batten-databricks permissions --schema batten_stores check BUNDLE DEPLOYMENT --manifest permissions.json \
   --application RELEASE_ID --resource reminders
 ```
 
@@ -232,7 +237,7 @@ A release that stages messages in an action's transaction needs `messaging/resou
 `messaging/stage/<resource>`. Revoking the stage grant refuses the next staging call
 (`permission_revoked`) without writing a receipt or a row. A new revision of the release submits new
 requests. The ledger rules hold: the approver is never the host or an author of the release
-(`BATTEN_MANIFEST_AUTHORS`).
+(the authors in the environment document).
 
 ## Messaging releases
 

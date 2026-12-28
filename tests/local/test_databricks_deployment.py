@@ -4,12 +4,12 @@ import json
 from pathlib import Path
 from zipfile import ZipFile
 
-import prepare_databricks_app
 import pytest
-from batten.hosting.databricks import _deployment
+from batten.hosting.databricks import _deployment, _preparation
 from batten.hosting.databricks._deployment import load, pin
+from batten.hosting.databricks._platforms import APPS_PLATFORM
+from batten.hosting.databricks._preparation import prepare
 from batten.hosting.databricks.identity import DatabricksIdentities
-from prepare_databricks_app import prepare
 from starlette.requests import Request
 
 POLICY = {"kind": "policy", "profile": "p", "resources": []}
@@ -19,7 +19,7 @@ POLICY = {"kind": "policy", "profile": "p", "resources": []}
 def release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, str]:
     monkeypatch.setattr(_deployment, "installed", _deployment.locked)
     monkeypatch.setattr(
-        prepare_databricks_app,
+        _preparation,
         "compile_install_statements",
         lambda _command: ["SELECT 1"],
     )
@@ -77,7 +77,12 @@ def release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, str]
         })
     )
     return archive, prepare(
-        archive, directory, identities, "postgres:example/app", source=directory
+        archive,
+        directory,
+        identities,
+        "postgres:example/app",
+        source=directory,
+        authors=("user:author@example.invalid",),
     )
 
 
@@ -102,22 +107,28 @@ async def test_identity_requires_exact_forwarded_email_and_subject(
     tmp_path: Path, release: tuple[Path, str]
 ) -> None:
     archive, approval = release
-    identity = DatabricksIdentities(load(tmp_path, archive, approval))
+    identity = DatabricksIdentities(
+        load(tmp_path, archive, approval), platform=APPS_PLATFORM
+    )
     email = (b"x-forwarded-email", b"person@example.org")
     subject = (b"x-forwarded-user", b"123@456")
 
-    assert identity.resolve(Request({"type": "http", "headers": [email]})) is None
+    assert await identity.resolve(Request({"type": "http", "headers": [email]})) is None
     assert (
-        identity.resolve(
+        await identity.resolve(
             Request({"type": "http", "headers": [email, subject, subject]})
         )
         is None
     )
     bad_subject = (b"x-forwarded-user", b"987@456")
     assert (
-        identity.resolve(Request({"type": "http", "headers": [email, bad_subject]}))
+        await identity.resolve(
+            Request({"type": "http", "headers": [email, bad_subject]})
+        )
         is None
     )
-    actor = identity.resolve(Request({"type": "http", "headers": [email, subject]}))
+    actor = await identity.resolve(
+        Request({"type": "http", "headers": [email, subject]})
+    )
     assert actor is not None and await identity.check(actor, "submit")
     assert identity.people[actor.subject]["roles"] == ["member"]

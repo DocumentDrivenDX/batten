@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import importlib.util
 from collections.abc import AsyncGenerator, Callable, Generator
 from contextlib import asynccontextmanager, contextmanager
@@ -14,13 +15,13 @@ import pytest
 from _stream import free_port, serving
 from batten.hosting.databricks import __main__ as standalone
 from batten.hosting.databricks import _deployment, _serving
-from batten.hosting.databricks._deployment import load
+from batten.hosting.databricks._platforms import APPS_PLATFORM
 from batten.hosting.databricks._server import DrainingServer
 from batten.hosting.databricks.embedded import EmbeddedHost
-from batten.hosting.databricks.identity import Verified
 from batten.permissions import PermissionsError
 from batten.postgres import ConnectionSource, SourceSettings
 from batten.postgres.permissions import LedgerKeys, PostgresEventStore
+from batten.testing import FakeWorkspace, Me, embedded_host
 from pgsupport import LOGIN, PgServer, q
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -71,20 +72,19 @@ def cohort(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_deployment, "installed", _deployment.locked)
 
 
-async def workspace_says(token: str) -> Verified | None:
-    return ("123", "person@example.org") if token == TOKEN else None
-
-
 class Place:
-    def __init__(self, tmp_path: Path, server: PgServer, database: str) -> None:
+    def __init__(
+        self, tmp_path: Path, server: PgServer, database: str, workspace: FakeWorkspace
+    ) -> None:
         self.path, self.server, self.database = tmp_path, server, database
+        self.workspace = workspace
         self.worker = Provider()
 
     def host(
         self,
         capabilities: object | None = None,
         actions: tuple[dict[str, object], ...] = (SUBMIT,),
-        **more: Any,
+        signed_in: bool = False,
     ) -> EmbeddedHost:
         archive, directory, approval = build(
             self.path,
@@ -94,14 +94,15 @@ class Place:
             actions,
             "embedded",
         )
-        return EmbeddedHost(
-            load(directory, archive, approval),
-            self.server.conninfo(LOGIN, self.database),
+        return embedded_host(
+            archive,
+            directory,
+            approval,
+            workspace=self.workspace,
+            database=self.server.conninfo(LOGIN, self.database),
             origin=ORIGIN,
             audit=self.path / "audit",
-            verifier=more.pop("verifier", None),
-            ledger_key=KEY,
-            **more,
+            identity="token" if signed_in else "headers",
         )
 
     def sql(self, statement: str) -> list[tuple[Any, ...]]:
@@ -123,8 +124,20 @@ def place(
     monkeypatch: pytest.MonkeyPatch,
     pg_server: PgServer,
     new_database: Callable[[bool], str],
+) -> Generator[Place]:
+    monkeypatch.setenv("BATTEN_LEDGER_KEY", base64.urlsafe_b64encode(KEY).decode())
+    with FakeWorkspace(people={TOKEN: Me("123", "person@example.org")}) as workspace:
+        yield staged(tmp_path, monkeypatch, pg_server, new_database(True), workspace)
+
+
+def staged(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    pg_server: PgServer,
+    database: str,
+    workspace: FakeWorkspace,
 ) -> Place:
-    found = Place(tmp_path, pg_server, new_database(True))
+    found = Place(tmp_path, pg_server, database, workspace)
 
     @contextmanager
     def stage(*_: object) -> Generator[tuple[Provider, Path]]:
@@ -190,6 +203,23 @@ def test_liveness_needs_nobody_and_says_nothing(place: Place) -> None:
         assert nobody.get("/api/readiness").status_code == 403
 
 
+def test_the_probe_needs_nobody_and_says_only_whether_the_host_is_ready(
+    place: Place,
+) -> None:
+    app = mounted(place.host())
+    closed = TestClient(app, base_url=ORIGIN).get("/readyz")
+    assert (closed.status_code, closed.json()) == (503, {"ready": False})
+    with TestClient(app, base_url=ORIGIN) as nobody:
+        ready = nobody.get("/readyz")
+        assert (ready.status_code, ready.json()) == (200, {"ready": True})
+        assert nobody.post("/readyz").status_code == 403
+        place.sql("ALTER TABLE batten_store.audit_events RENAME TO elsewhere")
+        lost = nobody.get("/readyz")
+        assert (lost.status_code, lost.json()) == (503, {"ready": False})
+        place.sql("ALTER TABLE batten_store.elsewhere RENAME TO audit_events")
+        assert nobody.get("/readyz").status_code == 200
+
+
 ANY = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
 
 
@@ -244,6 +274,41 @@ def test_a_signed_in_options_is_answered_the_same_way(place: Place) -> None:
             found = signed_in.options(path)
             assert (found.status_code, found.content) == (204, b""), path
     assert seen == []
+
+
+def test_a_declared_cors_policy_answers_the_preflight_and_still_reaches_nothing(
+    place: Place, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[str] = []
+    listed = "https://reader.example.test"
+    monkeypatch.setenv("BATTEN_CORS_ORIGINS", listed)
+    host = place.host()
+    asked = {"origin": listed, "access-control-request-method": "GET"}
+    with TestClient(catching(host, seen), base_url=ORIGIN) as nobody:
+        for path in PATHS:
+            found = nobody.options(path, headers=asked)
+            assert (found.status_code, found.content) == (204, b""), path
+            assert found.headers["access-control-allow-origin"] == listed
+            assert "access-control-allow-credentials" not in found.headers
+        elsewhere = nobody.options(
+            "/data", headers={**asked, "origin": "https://x.test"}
+        )
+        assert "access-control-allow-origin" not in elsewhere.headers
+        write = nobody.options(
+            "/data", headers={**asked, "access-control-request-method": "POST"}
+        )
+        assert "access-control-allow-origin" not in write.headers
+    assert seen == []
+    assert place.worker.calls == []
+
+
+def test_a_bad_cors_setting_stops_the_embedded_host_at_start(
+    place: Place, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("BATTEN_CORS_ORIGINS", "*")
+    host = place.host()
+    with pytest.raises(ValueError, match="exact https origins"):
+        host.front(example().create_app(host))
 
 
 def test_the_host_does_not_open_unless_the_application_is_served_through_its_front(
@@ -318,7 +383,7 @@ def test_a_deployment_with_no_grants_serves_only_the_snapshot(place: Place) -> N
 
 
 def test_a_forged_header_without_the_persons_token_is_refused(place: Place) -> None:
-    app = mounted(place.host(verifier=workspace_says))
+    app = mounted(place.host(signed_in=True))
     with client(app) as signed_in:
         assert signed_in.get("/").status_code == 403
         token = {"x-forwarded-access-token": TOKEN}
@@ -362,12 +427,13 @@ def test_the_two_kinds_of_deployment_are_not_interchangeable(place: Place) -> No
     with pytest.raises(ValueError, match="served by its own application"):
         standalone.create_app(embedded, database, ORIGIN, place.path / "audit")
     with pytest.raises(ValueError, match="not prepared for an embedded host"):
-        EmbeddedHost(
+        EmbeddedHost._create(
             replace(embedded, mode="standalone"),
             database,
             origin=ORIGIN,
             audit=place.path / "audit",
             verifier=None,
+            platform=APPS_PLATFORM,
         )
     with pytest.raises(ValueError, match="stores binding to list audit"):
         place.host({"stores": {**AUDIT, "components": ["settings"]}})

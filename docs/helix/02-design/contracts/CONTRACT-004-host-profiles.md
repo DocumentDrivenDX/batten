@@ -143,6 +143,8 @@ and an embedded one refuses a standalone document.
 | Schemas | The provisioning identity migrates them before the deployment. The host never migrates, at startup or later |
 | Operations | The same admission, deny by default (CONTRACT-035 rule 7) and record as on the standalone host, through Batten's route or through `invoke` in the application's own code |
 | Capabilities | The application's own route opens the declared capabilities as the person who sent the request. Each call is checked against the permission ledger and recorded, as in a hook. The context ends with its block or at the host's time limit |
+| Construction | `EmbeddedHost.from_environment` is the one way to make the host; its constructor is private. A test uses the host entries of `batten.testing` (SD-043) |
+| Authors | The environment document carries `authors`, a required list of principals written by preparation (`--authors`, or `--no-authors` for none). The host records them with the release's first submit, and an author cannot approve that release. With an empty list the stop is off for the deployment. `BATTEN_MANIFEST_AUTHORS` is refused at start |
 | Application code | It is trusted: Batten does not record or limit what a route does without Batten |
 | Drain | The host takes no new request and ends its realtime streams. When the application's lifespan ends, running calls are cancelled and the host closes |
 

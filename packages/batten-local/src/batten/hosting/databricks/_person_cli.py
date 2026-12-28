@@ -11,19 +11,19 @@ from batten.postgres.identity import pinned, release
 
 from ._deployment import Deployment
 from ._documents import identity_form
+from ._installation import Session, operator_session
 from ._relational import provisioning_connection
 
 
-async def _run(
-    deployment: Deployment, login: str, user_id: str | None
-) -> dict[str, object]:
+async def _run(session: Session, login: str, user_id: str | None) -> dict[str, object]:
+    deployment = session.admitted
     plan = deployment.stores
     if plan is None or "identity" not in plan.components:
         raise ValueError("the stores binding does not list identity")
     subject = f"user:{login.removeprefix('user:')}"
     if not identity_form(subject, "0@0"):
         raise ValueError("expected a login, such as ana@example.com")
-    admin = provisioning_connection(deployment.data)
+    admin = session.connection
     where = (admin.conninfo, plan.schema, deployment.artifact.id, subject)
     found = await pinned(*where, password=admin.async_password)
     if found is None:
@@ -58,9 +58,13 @@ def person_release_command(
     )
     args = parser.parse_args(argv)
     try:
-        found = asyncio.run(
-            _run(admit(args.bundle, args.deployment), args.login, args.user_id)
+        session = operator_session(
+            args.bundle,
+            args.deployment,
+            admit,
+            lambda admitted: provisioning_connection(admitted.data),
         )
+        found = asyncio.run(_run(session, args.login, args.user_id))
         print(json.dumps(found, sort_keys=True))
         return 0
     except (KeyError, OSError, ValueError) as error:

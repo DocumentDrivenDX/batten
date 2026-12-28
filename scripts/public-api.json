@@ -195,6 +195,7 @@
   ],
   "batten.asgi": [
     "AppListing",
+    "CorsPolicy",
     "IngressDenials",
     "LocalIdentities",
     "LocalSessions",
@@ -205,6 +206,7 @@
     "TransferTicket",
     "TransferTokens",
     "Transfers",
+    "cors_from_environment",
     "create_app",
     "create_registry",
     "transfer_route"
@@ -255,7 +257,8 @@
     "create_approval_app",
     "forwarded_identify",
     "load_approvers",
-    "main"
+    "main",
+    "verified_approver"
   ],
   "batten.hosting.databricks.embedded": [
     "AgentOperator",
@@ -270,7 +273,6 @@
     "DatabricksIdentities",
     "DatabricksPersonIdentities",
     "EffectivePeople",
-    "ForwardedPeople",
     "JobIdentity",
     "TokenVault",
     "TokenVerifier",
@@ -287,6 +289,8 @@
     "Actor",
     "ArtifactRef",
     "AuditFacts",
+    "CapabilityRefusal",
+    "CapabilityUnavailableError",
     "EffectAuthority",
     "Execution",
     "ExecutionScope",
@@ -297,6 +301,7 @@
     "Operation",
     "OperationCall",
     "OperationOutcome",
+    "PersonIdentity",
     "PreparedSelectedExecution",
     "RequestScopedSelectedExecution",
     "SelectedCallSpec",
@@ -318,6 +323,7 @@
     "recorded",
     "running_authority",
     "Resource",
+    "UNAVAILABLE_REASONS",
     "resource_id",
     "INVITED_PERSON",
     "LOCAL_PERSON",
@@ -462,6 +468,7 @@
   "batten.capabilities": [
     "BatchTablesBindingConfig",
     "BrowserBindingConfig",
+    "CapabilityRequirement",
     "Capture",
     "Context",
     "ContextFactory",
@@ -485,6 +492,12 @@
     "PersonTokens",
     "PlatformBindingConfig",
     "Proceed",
+    "PROVIDER_SCOPES",
+    "ProviderDescriptor",
+    "ProviderEntry",
+    "ProviderRegistry",
+    "ProviderRegistryError",
+    "RIGHTS_MODES",
     "RealtimeBindingConfig",
     "Roster",
     "ScopeGate",
@@ -492,6 +505,7 @@
     "ServicesBindingConfig",
     "StorageBindingConfig",
     "VectorBindingConfig",
+    "capability_requirements",
     "permission_drafts",
     "provider_secrets",
     "with_hooks",
@@ -1282,5 +1296,27 @@
     "mcp_key",
     "parse_catalog",
     "serve_stdio"
+  ],
+  "batten.testing": [
+    "FakeWorkspace",
+    "Me",
+    "Prepared",
+    "approve",
+    "bindings",
+    "embedded_host",
+    "prepare",
+    "provision",
+    "run_job"
+  ],
+  "batten.testing.workspace": [
+    "main"
+  ],
+  "batten.hosting.sources": [
+    "IdentitySource",
+    "SignedIn"
+  ],
+  "batten.hosting.databricks.apps": [
+    "launch",
+    "run"
   ]
 }

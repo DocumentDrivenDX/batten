@@ -4,14 +4,14 @@ build-backend = "hatchling.build"
 
 [project]
 name = "novirhyza-batten-tether"
-version = "0.1.0a5"
+version = "0.1.0a6"
 description = "Batten binding for Tether agent sessions: model aliases, operation tools, workflow states"
 requires-python = ">=3.11"
 license = "MIT OR Apache-2.0"
 license-files = ["LICENSE-MIT", "LICENSE-APACHE", "NOTICE"]
 authors = [{name = "Synaptiq"}]
 dependencies = [
-  "novirhyza-batten==0.1.0a5",
+  "novirhyza-batten==0.1.0a6",
   "novirhiza-tether==0.4.2",
   "novirhiza-tether-web-api==0.4.2",
 ]

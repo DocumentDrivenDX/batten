@@ -3,15 +3,18 @@ from __future__ import annotations
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from typing import cast
 
 import pytest
 from batten.hosting.databricks import _receipts_cli as cli
 from batten.hosting.databricks._deployment import Deployment
+from batten.hosting.databricks._relational import DataBinding
+from installation_double import marked
 
 
 def admitted(bundle: Path, folder: Path) -> Deployment:
-    return cast(Deployment, object())
+    return cast(Deployment, SimpleNamespace(data=DataBinding()))
 
 
 DSN = "host=db.example.com dbname=app user=owner sslmode=verify-full"
@@ -39,6 +42,7 @@ def run(
         yield provider, Path()
 
     monkeypatch.setattr(cli, "stage", fake)
+    marked(monkeypatch)
     monkeypatch.setenv("BATTEN_PROVISION_DATABASE_URL", DSN)
     return cli.receipts_prune_command(["app.bab", "deployment"], admit)
 

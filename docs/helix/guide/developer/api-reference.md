@@ -97,6 +97,29 @@ def call_facts(slots: Slots, inputs: object) -> AuditFacts
 ```
 
 
+### `CapabilityRefusal`
+
+*frozen dataclass.* Immutable record naming an unavailable capability requirement, its local name, its closed reason from `UNAVAILABLE_REASONS`, and error code `capability_unavailable`.
+
+```python
+class CapabilityRefusal:
+    capability: str
+    name: str
+    reason: str
+    code: str = 'capability_unavailable'
+```
+
+
+### `CapabilityUnavailableError`
+
+*class.* Raised when an unavailable optional capability is called at runtime; carries `code`, `capability`, `name`, `reason`, and `refusal`.
+
+```python
+class CapabilityUnavailableError(RuntimeError):
+    def __init__(self, capability: str, name: str, reason: str) -> None
+```
+
+
 ### `connection_routes_digest`
 
 *function.* A SHA-256 hex digest of the `batten.connection-routes/1` preimage: the application id, application digest, API digest and artifact digest, plus one `(operation, ..., ..., sha256)` row per route, sorted. Raises `ValueError` for invalid text, a malformed row, a last field that is not a 64-digit hex digest, no routes or a repeated operation.
@@ -243,7 +266,7 @@ class Operation:
 
 ### `OperationCall`
 
-*frozen dataclass.* One request to run an operation: `operation`, `inputs`, `actor`, an optional idempotency `key`, a `phase` (default `invoke`), an optional `scope` and an optional `confirmation`. `snapshot()` returns a copy whose inputs are owned, bounded JSON transport data and raises on anything else.
+*frozen dataclass.* One request to run an operation: `operation`, `inputs`, `actor`, an optional idempotency `key`, a `phase` (default `invoke`), an optional `scope`, an optional `confirmation` and `person_id`, the caller's permanent person id on a shared installation (`None` for a batch or service actor, and on an installation with a database role per person until SD-042 slice 1). The host sets `person_id` for every call and replaces any value passed in. `snapshot()` returns a copy whose inputs are owned, bounded JSON transport data and raises on anything else.
 
 ```python
 class OperationCall:
@@ -257,6 +280,7 @@ class OperationCall:
     issued_at: str | None = None
     cursor: str | None = None
     presence: Mapping[str, object] | None = field(default=None, repr=False)
+    person_id: str | None = field(default=None, repr=False)
     def snapshot(self) -> OperationCall
 ```
 
@@ -289,6 +313,16 @@ def outcome_of(error: BaseException | None) -> str
 
 ```python
 def outgoing_traceparent() -> str | None
+```
+
+
+### `PersonIdentity`
+
+*protocol, runtime checkable.* An `Identity` that can also return a person's permanent id (`permanent_id(actor)`, or `None`), the string the host signs for the person's table work. It is `None` on an installation with a database role per person until SD-042 slice 1. The host fills `OperationCall.person_id` from it. The Databricks and local hosts' identity services have it; code compares the id by equality and never parses it.
+
+```python
+class PersonIdentity(Identity, Protocol):
+    def permanent_id(self, actor: Actor) -> str | None
 ```
 
 
@@ -451,6 +485,15 @@ class StandingIdentity(Identity, Protocol):
 ```python
 @contextmanager
 def surfaced(via: str, client: str | None=None) -> Generator[None]
+```
+
+
+### `UNAVAILABLE_REASONS`
+
+*constant.* The closed set of named reasons why a declared capability requirement is unavailable on a host (SD-047, SD-048): `needs_databricks`, `needs_person_in_databricks`, `no_provider_configured`, `not_built`, `system_not_supported`.
+
+```python
+UNAVAILABLE_REASONS = frozenset({'needs_databricks', 'needs_person_in_databricks', 'no_provider_configured', 'not_built', 'system_not_supported'})
 ```
 
 

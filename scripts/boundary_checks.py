@@ -37,8 +37,10 @@ def edge(source: str, target: str, symbol: str) -> None:
         if current != "tools" and destination != current:
             if destination not in ROOTS[current]:
                 raise ValueError(f"{source}: forbidden import {target}")
-            if any(p.startswith("_") for p in target.split(".")) or symbol.startswith(
-                "_"
+            inside = current == "testing" and destination == "hosting.databricks"
+            if not inside and (
+                any(p.startswith("_") for p in target.split("."))
+                or symbol.startswith("_")
             ):
                 raise ValueError(f"{source}: private export {target}.{symbol}")
     elif current != "tools":
@@ -66,6 +68,13 @@ def edge(source: str, target: str, symbol: str) -> None:
                     "PackagePath",
                 ),
                 ("batten.hosting.databricks._lock", "importlib.util", "find_spec"),
+                ("batten.hosting.databricks.apps", "runpy", "run_module"),
+                ("batten.hosting.databricks.apps", "runpy", "run_path"),
+                (
+                    "batten.hosting.databricks._install",
+                    "importlib.metadata",
+                    "version",
+                ),
                 # The operator's `databricks` CLI for bundle deploys: an argument list, no
                 # shell, no application input in it (reviewed with the platform CLI).
                 ("batten.hosting.databricks._bundle", "subprocess", "run"),
@@ -119,6 +128,7 @@ ENVIRONMENT_INPUTS = {
         "FIXTURE_WORKSPACE_HOST",
         "FIXTURE_WORKSPACE_ID",
     },
+    "batten.asgi._options": {"BATTEN_CORS_ORIGINS"},
     "batten.hosting.databricks.__main__": {"DATABRICKS_APP_PORT"},
     "batten.hosting.databricks.embedded": {"DATABRICKS_APP_PORT"},
     "batten.hosting.databricks._environment": {
@@ -185,6 +195,12 @@ WHOLE_ENVIRONMENT = {
     # own closed `NAMES` list from the task's parameters, once, before anything reads them.
     ("batten.hosting.databricks._job_settings", "os.environ"),
     ("skills.helix.scripts.check-comments", "os.environ"),
+    ("batten.testing._workspace", "os.environ"),
+    ("tests.local.test_batten_testing", "os.environ"),
+    ("tests.hosted.test_served_tables", "os.environ"),
+    ("tests.local.test_databricks_operations", "os.environ"),
+    ("tests.local._databricks_process", "os.environ"),
+    ("tests.local.test_batten_testing", "sys.path"),
     # ADR-023
     ("scripts.host_locks", "os.environ"),
     # ADR-024
@@ -248,6 +264,25 @@ def effects(tree: ast.AST, name: str) -> None:
                 raise ValueError(f"{name}: ambient configuration/path mutation")
 
 
+APPS_SOURCE = "batten.hosting.databricks._apps_headers"
+
+
+def _text(value: str | bytes) -> str:
+    return value if isinstance(value, str) else value.decode("latin-1")
+
+
+def platform_headers(tree: ast.AST, name: str) -> None:
+    if not name.startswith("batten.") or name == APPS_SOURCE:
+        return
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, (str, bytes))
+            and "x-forwarded-" in _text(node.value).lower()
+        ):
+            raise ValueError(f"{name}: a platform header outside the Apps source")
+
+
 def cycles(graph: dict[str, set[str]]) -> None:
     visited: set[str] = set()
     active: set[str] = set()
@@ -289,6 +324,7 @@ def inspect(root: Path, paths: list[Path], inventory: dict[str, list[str]]) -> N
         tree = trees[name]
         owner(name)
         effects(tree, name)
+        platform_headers(tree, name)
         graph[name] = set()
         for target, symbol in imports(tree, name, path.name == "__init__.py"):
             edge(name, target, symbol)
