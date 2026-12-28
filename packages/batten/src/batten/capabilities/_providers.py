@@ -199,11 +199,12 @@ class ProviderRegistry:
                 allow_person_in_databricks,
                 name,
             )
+        if hosted:
+            raise CapabilityUnavailableError(interface, name, "no_provider_configured")
         return self._resolve_implicit(
             interface,
             major,
             required_features,
-            hosted,
             allow_databricks,
             allow_person_in_databricks,
             name,
@@ -243,7 +244,6 @@ class ProviderRegistry:
         interface: str,
         major: int,
         required_features: frozenset[str],
-        hosted: bool,
         allow_databricks: bool,
         allow_person_in_databricks: bool,
         name: str,
@@ -256,7 +256,6 @@ class ProviderRegistry:
                 desc.interface != interface
                 or not desc.supports_major(major)
                 or not required_features <= desc.features
-                or (hosted and desc.is_local_or_test())
             ):
                 continue
             if (

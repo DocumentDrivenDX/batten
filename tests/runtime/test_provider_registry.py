@@ -236,12 +236,12 @@ def test_registry_resolution_handles_ambiguity_and_incompatibility() -> None:
     assert registry.resolve("batten.model", 1, provider_id=one.id).descriptor == one
     assert (
         registry.resolve(
-            "batten.model", 1, required_features=frozenset({"tools"})
+            "batten.model", 1, required_features=frozenset({"tools"}), hosted=False
         ).descriptor
         == one
     )
     with pytest.raises(ProviderRegistryError) as amb:
-        registry.resolve("batten.model", 1)
+        registry.resolve("batten.model", 1, hosted=False)
     assert amb.value.code == "provider_ambiguous"
     with pytest.raises(ProviderRegistryError) as incompat_major:
         registry.resolve("batten.model", 2, provider_id=one.id)
@@ -319,13 +319,21 @@ def test_databricks_reasons_are_reported_precisely() -> None:
 
     with pytest.raises(CapabilityUnavailableError) as exc1:
         registry.resolve(
-            "batten.platform.assets", 1, hosted=True, requirement_name="bundles"
+            "batten.platform.assets",
+            1,
+            provider_id=db_only.id,
+            hosted=True,
+            requirement_name="bundles",
         )
     assert exc1.value.reason == "needs_databricks"
     assert exc1.value.name == "bundles"
     assert (
         registry.resolve(
-            "batten.platform.assets", 1, hosted=True, allow_databricks=True
+            "batten.platform.assets",
+            1,
+            provider_id=db_only.id,
+            hosted=True,
+            allow_databricks=True,
         ).descriptor
         == db_only
     )
@@ -334,6 +342,7 @@ def test_databricks_reasons_are_reported_precisely() -> None:
         registry.resolve(
             "batten.governed",
             1,
+            provider_id=person_db.id,
             hosted=True,
             allow_databricks=True,
             allow_person_in_databricks=False,
@@ -357,9 +366,22 @@ def test_databricks_reasons_are_reported_precisely() -> None:
         registry.resolve(
             "batten.governed",
             1,
+            provider_id=person_db.id,
             hosted=True,
             allow_databricks=True,
             allow_person_in_databricks=True,
         ).descriptor
         == person_db
     )
+
+
+def test_hosted_resolution_requires_explicit_provider_even_when_unique() -> None:
+    desc = make_descriptor()
+    registry = ProviderRegistry([desc])
+    assert registry.for_interface(desc.interface, 1, hosted=True) == (desc,)
+    with pytest.raises(CapabilityUnavailableError) as exc:
+        registry.resolve(desc.interface, 1, requirement_name="summary")
+    assert exc.value.refusal == CapabilityRefusal(
+        desc.interface, "summary", "no_provider_configured"
+    )
+    assert registry.resolve(desc.interface, 1, provider_id=desc.id).descriptor == desc

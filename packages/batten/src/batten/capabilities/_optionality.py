@@ -8,9 +8,10 @@ from typing import Any, cast
 
 from batten.contracts import (
     UNAVAILABLE_REASONS,
-    CapabilityRefusal,
-    CapabilityUnavailableError,
 )
+
+from ._availability import Availability
+from ._availability import AvailabilityMixin as AvailabilityMixin
 
 SETTINGS_KEYS = frozenset({
     "secrets",
@@ -52,27 +53,6 @@ _NESTED = {
     "realtime": ("channels", "id"),
     "browser": ("sources", "id"),
     "executables": ("tools", "id"),
-}
-_ACCESSORS = {
-    "services": "service_binding",
-    "assets": "platform_assets",
-    "messaging": "messaging",
-    "browser": "browser",
-    "vectors": "vector_search",
-    "models": "model",
-    "catalog": "governed_data",
-    "realtime": "realtime",
-    "graph": "graph_data",
-    "notify": "channels",
-    "jobs": "jobs",
-    "ontology": "ontology",
-    "secrets": "secrets",
-    "egress": "connections",
-    "batch_tables": "batch_tables",
-    "directory": "directory",
-    "invitations": "invitations",
-    "executables": "executables",
-    "people": "people",
 }
 _SINGLE_KEYS = (
     "connections",
@@ -255,6 +235,12 @@ def _strip_mapping(
         and _all_optional_flags(cast(Sequence[object], copy["requirements"]))
     ):
         sections[key] = False
+    if key == "platform_assets" and _is_seq(copy.get("requirements")):
+        for entry in cast(Sequence[object], copy["requirements"]):
+            if isinstance(entry, Mapping) and isinstance(entry.get("id"), str):
+                items[(key, str(entry["id"]))] = (
+                    _bool_flag(entry, key) if "required" in entry else True
+                )
     nested = _NESTED.get(key)
     if nested is not None and nested[0] in copy and _is_seq(copy[nested[0]]):
         seq = cast(Sequence[object], copy[nested[0]])
@@ -293,83 +279,6 @@ def strip_optionality(
     return clean, Optionality(sections, items, reasons)
 
 
-class AvailabilityMixin:
-    _availability: Availability
-
-    def available(self, capability: str, name: str | None = None) -> bool:
-        return self._availability.available(capability, name)
-
-    def unavailable_reason(
-        self, capability: str, name: str | None = None
-    ) -> CapabilityRefusal | None:
-        return self._availability.unavailable_reason(capability, name)
-
-    def unavailable_capabilities(self) -> tuple[CapabilityRefusal, ...]:
-        return self._availability.all_refusals()
-
-
-class Availability:
-    def __init__(self) -> None:
-        self._declared: set[tuple[str, str]] = set()
-        self._whole: dict[str, CapabilityRefusal] = {}
-        self._items: dict[tuple[str, str], CapabilityRefusal] = {}
-
-    def mark_declared(self, capability: str, name: str) -> None:
-        self._declared.add((capability, name))
-
-    def mark_unavailable(
-        self, capability: str, name: str, reason: str, *, whole: bool = False
-    ) -> None:
-        refusal = CapabilityRefusal(capability, name, reason)
-        if whole:
-            self._whole[capability] = refusal
-        else:
-            self._items[(capability, name)] = refusal
-
-    def available(self, capability: str, name: str | None = None) -> bool:
-        if capability in self._whole:
-            return False
-        if name is not None:
-            return (capability, name) in self._declared and (
-                capability,
-                name,
-            ) not in self._items
-        return any(
-            cap == capability and (cap, n) not in self._items
-            for cap, n in self._declared
-        )
-
-    def unavailable_reason(
-        self, capability: str, name: str | None = None
-    ) -> CapabilityRefusal | None:
-        if name is not None and (capability, name) in self._items:
-            return self._items[(capability, name)]
-        return self._whole.get(capability)
-
-    def all_refusals(self) -> tuple[CapabilityRefusal, ...]:
-        seen = {
-            (r.capability, r.name, r.reason): r
-            for r in (*self._whole.values(), *self._items.values())
-        }
-        return tuple(seen[k] for k in sorted(seen))
-
-    def check_accessor(self, accessor_key: str) -> None:
-        if accessor_key.startswith("storage:"):
-            res = accessor_key.removeprefix("storage:assigned:").removeprefix(
-                "storage:"
-            )
-            refusal = self.unavailable_reason("storage", res)
-        else:
-            cap = _ACCESSORS.get(accessor_key)
-            refusal = None if cap is None else self._whole.get(cap)
-            if refusal is None and accessor_key == "jobs":
-                refusal = self._whole.get("schedules")
-        if refusal is not None:
-            raise CapabilityUnavailableError(
-                refusal.capability, refusal.name, refusal.reason
-            )
-
-
 def _item_id(cap: str, entry: object) -> str | None:
     if not isinstance(entry, Mapping):
         return None
@@ -392,18 +301,32 @@ def _channel_ok(entry: Mapping[str, object], bound: Mapping[str, Any]) -> bool:
     )
 
 
-def _mark_single(key: str, val: object, avail: Availability) -> None:
-    if key in _LIST_KEYS and _is_seq(val):
-        for entry in cast(Sequence[object], val):
-            name = _item_id(key, entry)
-            if name is not None:
-                avail.mark_declared(key, name)
-    elif key == "graph_data" and isinstance(val, Mapping):
-        avail.mark_declared(key, str(val.get("graph", key)))
-    elif key == "service_binding" and isinstance(val, Mapping):
-        avail.mark_declared(key, str(val.get("consumer", key)))
-    else:
-        avail.mark_declared(key, key)
+def _single_names(key: str, val: object) -> tuple[str, ...]:
+    entries = val
+    if key in _NESTED and isinstance(val, Mapping):
+        entries = val.get(_NESTED[key][0])
+    elif key == "platform_assets" and isinstance(val, Mapping):
+        entries = val.get("requirements")
+    if _is_seq(entries):
+        return tuple(
+            name
+            for entry in cast(Sequence[object], entries)
+            if (name := _item_id(key, entry)) is not None
+        )
+    if key == "graph_data" and isinstance(val, Mapping):
+        return (str(val.get("graph", key)),)
+    if key == "service_binding" and isinstance(val, Mapping):
+        return (str(val.get("consumer", key)),)
+    return (key,)
+
+
+def _mark_whole(
+    avail: Availability, opt: Optionality, cap: str, names: Sequence[str]
+) -> None:
+    for name in names:
+        avail.mark_unavailable(cap, name, opt.reason_for(cap, name))
+    name = names[0] if len(names) == 1 else cap
+    avail.mark_unavailable(cap, name, opt.reason_for(cap, name), whole=True)
 
 
 def prepare_optional_settings(
@@ -417,9 +340,16 @@ def prepare_optional_settings(
     for key in _SINGLE_KEYS:
         if key not in clean:
             continue
-        _mark_single(key, clean[key], avail)
-        if bindings.get(key) is None and not opt.is_required(key):
-            avail.mark_unavailable(key, key, opt.reason_for(key, key), whole=True)
+        names = _single_names(key, clean[key])
+        for name in names:
+            avail.mark_declared(key, name)
+        required = any(opt.is_required(key, name) for name in names)
+        if (
+            bindings.get(key) is None
+            and not required
+            and (names or not opt.is_required(key))
+        ):
+            _mark_whole(avail, opt, key, names)
             clean.pop(key, None)
     for cap, inner in (
         ("storage", "storage"),
@@ -492,7 +422,10 @@ def _filter_items(
         else:
             kept.append(entry)
     if not kept and items:
-        avail.mark_unavailable(cap, cap, opt.reason_for(cap, cap), whole=True)
+        names = tuple(
+            name for entry in items if (name := _item_id(cap, entry)) is not None
+        )
+        _mark_whole(avail, opt, cap, names)
         clean.pop(cap, None)
     else:
         clean[cap] = (

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from typing import Any, TypeVar
+from typing import Any, NoReturn, TypeVar, cast
 
 from batten.browser import Browser
 from batten.contracts import (
@@ -39,6 +39,7 @@ from batten.services import Services
 from batten.vector import CollectionSpec, VectorError, Vectors, create_vectors
 
 from ._authority import Capture, ScopeAuthority, ScopeGate
+from ._availability import Availability
 from ._bindings import (
     EgressBinding,
     GovernedBindingConfig,
@@ -59,6 +60,33 @@ UNAVAILABLE = "capability_unavailable"
 _T = TypeVar("_T")
 
 
+class _UnavailableNamedClient:
+    def __init__(self, availability: Availability, refusal: CapabilityRefusal) -> None:
+        self._availability, self._refusal = availability, refusal
+
+    def _refuse(self, id: str) -> NoReturn:
+        cap = self._refusal.capability
+        refusal = self._availability.unavailable_reason(cap, id) or self._refusal
+        raise CapabilityUnavailableError(cap, id, refusal.reason)
+
+    alias = source = statement = tool = collection = job = schedule = _refuse
+
+    def channel(self, id: str = "", *, resource: str = "") -> NoReturn:
+        self._refuse(id or resource)
+
+    def connection(self, ident: str) -> NoReturn:
+        self._refuse(ident)
+
+    async def resolve(self, purpose: str = "", *, requirement: str = "") -> NoReturn:
+        self._refuse(purpose or requirement)
+
+    def __getattr__(self, name: str) -> NoReturn:
+        refusal = self._refusal
+        raise CapabilityUnavailableError(
+            refusal.capability, refusal.name, refusal.reason
+        )
+
+
 class _ContextBase(ScopedClients[Any]):
     def __init__(self, owner: Any, scope: ExecutionScope) -> None:
         super().__init__(owner, scope)
@@ -72,7 +100,13 @@ class _ContextBase(ScopedClients[Any]):
         return self._owner.unavailable_reason(capability, name)
 
     def _once(self, name: str, build: Callable[[ExecutionScope], _T]) -> _T:
-        self._owner._availability.check_accessor(name)
+        availability: Availability = self._owner._availability
+        refusal = availability.multiple_refusals(name)
+        if refusal is not None:
+            return super()._once(
+                name, lambda _: cast(_T, _UnavailableNamedClient(availability, refusal))
+            )
+        availability.check_accessor(name)
         return super()._once(name, build)
 
     async def person(self, subject: str) -> Person | None:

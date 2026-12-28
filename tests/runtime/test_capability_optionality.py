@@ -5,10 +5,15 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
+from batten.browser import SourceBinding
 from batten.capabilities import (
+    BrowserBindingConfig,
     CapabilityRequirement,
+    ExecutablesBindingConfig,
+    GovernedBindingConfig,
     HostCapabilities,
     ModelBindingConfig,
+    RealtimeBindingConfig,
     SecretsBinding,
     StorageBindingConfig,
     capability_requirements,
@@ -21,8 +26,10 @@ from batten.contracts import (
     CapabilityUnavailableError,
     ExecutionScope,
 )
+from batten.executables import ToolBinding
 from batten.governed import GovernedError
 from batten.model import AliasBinding, Budget, Reply
+from batten.realtime import Broker
 from batten.secrets.cloudflare import CloudflareSecretSource
 from batten.storage import Limits, ProviderProfile, StorageProvider
 
@@ -144,212 +151,6 @@ def test_invalid_unavailability_reason_refuses_construction() -> None:
             {"directory": {"read": ["self"], "required": False}},
             unavailable={"directory": "maybe_later"},
         )
-
-
-@pytest.mark.parametrize(
-    ("capability", "section", "accessor", "reason"),
-    [
-        (
-            "governed_data",
-            {
-                "required": False,
-                "sources": [
-                    {"id": "orders", "table": "cat.sch.orders", "access": "read"}
-                ],
-            },
-            lambda ctx: ctx.catalog(),
-            "not_built",
-        ),
-        (
-            "graph_data",
-            {"required": False, "graph": "work", "node_types": {"person": {}}},
-            lambda ctx: ctx.graph(),
-            "no_provider_configured",
-        ),
-        (
-            "ontology",
-            {"required": False, "modules": ["orders"]},
-            lambda ctx: ctx.ontology(),
-            "no_provider_configured",
-        ),
-        (
-            "directory",
-            {"required": False, "read": ["self"]},
-            lambda ctx: ctx.directory(),
-            "needs_person_in_databricks",
-        ),
-        (
-            "realtime",
-            {
-                "required": False,
-                "channels": [{"id": "updates", "scope": "application"}],
-            },
-            lambda ctx: ctx.realtime(),
-            "no_provider_configured",
-        ),
-        (
-            "jobs",
-            [{"id": "sync", "function": "run_sync", "required": False}],
-            lambda ctx: ctx.jobs(),
-            "not_built",
-        ),
-        (
-            "vector_search",
-            [
-                {
-                    "id": "docs",
-                    "dimensions": 4,
-                    "metric": "cosine",
-                    "required": False,
-                }
-            ],
-            lambda ctx: ctx.vectors(),
-            "system_not_supported",
-        ),
-        (
-            "messaging",
-            [
-                {
-                    "resource": "events",
-                    "mode": "queue",
-                    "operations": ["publish"],
-                    "required": False,
-                }
-            ],
-            lambda ctx: ctx.messaging(),
-            "not_built",
-        ),
-        (
-            "connections",
-            [
-                {
-                    "id": "crm",
-                    "host": "api.example.com",
-                    "methods": ["GET"],
-                    "required": False,
-                }
-            ],
-            lambda ctx: ctx.egress(),
-            "no_provider_configured",
-        ),
-        (
-            "service_binding",
-            {"required": False, "consumer": "review-queue"},
-            lambda ctx: ctx.services(),
-            "no_provider_configured",
-        ),
-        (
-            "browser",
-            {
-                "required": False,
-                "formats": ["png"],
-                "max_pages": 1,
-                "sources": [{"id": "web", "connection": "crm"}],
-            },
-            lambda ctx: ctx.browser(),
-            "system_not_supported",
-        ),
-        (
-            "executables",
-            {
-                "required": False,
-                "tools": [{"id": "fmt", "args": [], "timeout_ms": 1000}],
-            },
-            lambda ctx: ctx.executables(),
-            "system_not_supported",
-        ),
-        (
-            "batch_tables",
-            {"required": False, "operations": ["create"]},
-            lambda ctx: ctx.batch_tables(),
-            "no_provider_configured",
-        ),
-        (
-            "invitations",
-            {"required": False, "roles": {}, "joined": "on_join"},
-            lambda ctx: ctx.invitations(),
-            "not_built",
-        ),
-        (
-            "model",
-            {"aliases": [{"id": "summary", "required": False}]},
-            lambda ctx: ctx.models(),
-            "no_provider_configured",
-        ),
-        (
-            "channels",
-            [
-                {
-                    "id": "alerts",
-                    "kind": "email",
-                    "templates": ["welcome"],
-                    "required": False,
-                }
-            ],
-            lambda ctx: ctx.notify(),
-            "no_provider_configured",
-        ),
-        (
-            "secrets",
-            [{"purpose": "extra", "description": "Optional", "required": False}],
-            lambda ctx: ctx.secrets(),
-            "no_provider_configured",
-        ),
-        (
-            "storage",
-            [
-                {
-                    "resource": "reports",
-                    "operations": ["read"],
-                    "features": [],
-                    "required": False,
-                }
-            ],
-            lambda ctx: ctx.storage("reports"),
-            "not_built",
-        ),
-        (
-            "platform_assets",
-            {
-                "required": False,
-                "kind": "platform-assets",
-                "requirement": "bundles",
-                "packages": [],
-                "requirements": [],
-            },
-            lambda ctx: ctx.assets(),
-            "needs_databricks",
-        ),
-    ],
-)
-def test_optional_missing_capability_gives_named_refusal_without_fallback(
-    capability: str,
-    section: object,
-    accessor: Callable[[Any], object],
-    reason: str,
-) -> None:
-    caps = HostCapabilities(
-        Gate(),
-        Capture(),
-        {capability: section},
-        unavailable={capability: reason},
-    )
-    assert not caps.available(capability)
-    refusal = caps.unavailable_reason(capability)
-    assert isinstance(refusal, CapabilityRefusal)
-    assert refusal.code == "capability_unavailable"
-    assert refusal.capability == capability
-    assert refusal.reason == reason
-    assert refusal in caps.unavailable_capabilities()
-
-    ctx = caps.context(make_scope())
-    assert not ctx.available(capability)
-    assert ctx.unavailable_reason(capability) == refusal
-    with pytest.raises(CapabilityUnavailableError) as exc:
-        accessor(ctx)
-    assert exc.value.code == "capability_unavailable"
-    assert exc.value.capability == capability
-    assert exc.value.reason == reason
 
 
 async def test_optional_people_capability_refuses_on_use() -> None:
@@ -486,3 +287,164 @@ async def test_optional_capability_works_normally_when_bound() -> None:
         .complete([{"role": "user", "content": "hi"}])
     )
     assert reply.text == "hello"
+
+
+@pytest.mark.parametrize(
+    ("capability", "section", "name", "accessor"),
+    [
+        (
+            "governed_data",
+            {
+                "required": False,
+                "sources": [
+                    {"id": "orders", "table": "cat.sch.orders", "access": "read"}
+                ],
+            },
+            "orders",
+            lambda ctx: ctx.catalog().source("orders"),
+        ),
+        (
+            "model",
+            {"aliases": [{"id": "summary", "required": False}]},
+            "summary",
+            lambda ctx: ctx.models().alias("summary"),
+        ),
+    ],
+)
+def test_whole_optional_capability_refuses_with_declared_name(
+    capability: str, section: object, name: str, accessor: Callable[[Any], object]
+) -> None:
+    caps = HostCapabilities(
+        Gate(),
+        Capture(),
+        {capability: section},
+        unavailable={f"{capability}/{name}": "not_built"},
+    )
+    expected = CapabilityRefusal(capability, name, "not_built")
+    assert caps.unavailable_reason(capability, name) == expected
+    assert caps.unavailable_reason(capability) == expected
+    with pytest.raises(CapabilityUnavailableError) as exc:
+        accessor(caps.context(make_scope()))
+    assert exc.value.refusal == expected
+
+
+@pytest.mark.parametrize(
+    ("capability", "section", "accessor"),
+    [
+        (
+            "model",
+            {
+                "aliases": [
+                    {"id": "summary", "required": False},
+                    {"id": "chat", "required": False},
+                ]
+            },
+            lambda ctx, name: ctx.models().alias(name),
+        ),
+        (
+            "governed_data",
+            {
+                "required": False,
+                "sources": [
+                    {"id": "summary", "table": "cat.sch.summary", "access": "read"},
+                    {"id": "chat", "table": "cat.sch.chat", "access": "read"},
+                ],
+            },
+            lambda ctx, name: ctx.catalog().source(name),
+        ),
+    ],
+)
+def test_all_missing_optional_items_preserve_individual_refusals(
+    capability: str, section: object, accessor: Callable[[Any, str], object]
+) -> None:
+    caps = HostCapabilities(
+        Gate(),
+        Capture(),
+        {capability: section},
+        unavailable={
+            f"{capability}/summary": "not_built",
+            f"{capability}/chat": "needs_databricks",
+        },
+    )
+    assert not caps.available(capability)
+    expected_refusals = []
+    for name, reason in (("summary", "not_built"), ("chat", "needs_databricks")):
+        expected = CapabilityRefusal(capability, name, reason)
+        expected_refusals.append(expected)
+        assert caps.unavailable_reason(capability, name) == expected
+        with pytest.raises(CapabilityUnavailableError) as exc:
+            accessor(caps.context(make_scope()), name)
+        assert exc.value.refusal == expected
+    assert set(caps.unavailable_capabilities()) == set(expected_refusals)
+
+
+def test_required_child_overrides_optional_section_at_admission() -> None:
+    settings = {
+        "governed_data": {
+            "required": False,
+            "sources": [
+                {
+                    "id": "orders",
+                    "table": "cat.sch.orders",
+                    "access": "read",
+                    "required": True,
+                }
+            ],
+        }
+    }
+    assert capability_requirements(settings) == (
+        CapabilityRequirement("governed_data", "orders", True),
+    )
+    with pytest.raises(GovernedError, match="capability_unavailable"):
+        HostCapabilities(Gate(), Capture(), settings)
+
+
+def test_bound_nested_requirements_are_available_by_name() -> None:
+    caps = HostCapabilities(
+        Gate(),
+        Capture(),
+        {
+            "governed_data": {
+                "sources": [
+                    {"id": "orders", "table": "cat.sch.orders", "access": "read"}
+                ]
+            },
+            "realtime": {
+                "channels": [
+                    {"id": "updates", "payload": "message", "scope": "application"}
+                ]
+            },
+            "browser": {"formats": ["png"], "max_pages": 1, "sources": [{"id": "web"}]},
+            "executables": {"tools": [{"id": "fmt", "args": [], "timeout_ms": 1000}]},
+        },
+        governed=GovernedBindingConfig(cast(Any, object()), cast(Any, object())),
+        realtime=RealtimeBindingConfig(Broker(cast(Any, object()))),
+        browser=BrowserBindingConfig({
+            "web": SourceBinding(
+                cast(Any, object()),
+                "sandbox",
+                "profile",
+                "proxy",
+                ("example.com",),
+                "alice",
+            )
+        }),
+        executables=ExecutablesBindingConfig({
+            "fmt": ToolBinding(
+                cast(Any, SimpleNamespace(network_denied=True)),
+                "/bin/fmt",
+                "a" * 64,
+                "alice",
+            )
+        }),
+    )
+    ctx = caps.context(make_scope())
+    for capability, name in (
+        ("governed_data", "orders"),
+        ("realtime", "updates"),
+        ("browser", "web"),
+        ("executables", "fmt"),
+    ):
+        assert caps.available(capability, name)
+        assert ctx.available(capability, name)
+        assert not ctx.available(capability, "unknown")
