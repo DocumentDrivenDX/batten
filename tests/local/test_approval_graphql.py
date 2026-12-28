@@ -13,10 +13,12 @@ from approval_desk.cli import application
 from approval_desk.exposure import API_DIGEST
 from approval_desk.operations import ApprovalOperations
 from batten.capabilities import Hook
-from batten.contracts import Actor, OperationCall
+from batten.contracts import Actor, InstalledPerson, OperationCall
 from batten.entitlements import EntitlementRow
 from batten.hosting.local import LocalRuntime, LocalSettings
 from starlette.testclient import TestClient
+
+from tests.fixture_people import installed
 
 ROOT = Path(__file__).resolve().parents[2]
 MODEL = ROOT / "examples/approval-desk/model/approval.umf.json"
@@ -130,7 +132,9 @@ async def _seeded_rows(*_: object) -> list[EntitlementRow]:
 
 
 def _execution(memory: Memory):
-    def execution(_tables: object, subjects: Mapping[str, str]) -> ApprovalOperations:
+    def execution(
+        _tables: object, subjects: Mapping[str, InstalledPerson]
+    ) -> ApprovalOperations:
         return ApprovalOperations(memory, subjects)
 
     return execution
@@ -318,7 +322,7 @@ def test_host_starts_when_the_lintel_extra_is_missing(tmp_path: Path) -> None:
 
 async def test_plain_string_results_stay_unwrapped() -> None:
     memory = Memory()
-    operations = ApprovalOperations(memory, {"approval_alex": "alex"})
+    operations = ApprovalOperations(memory, installed({"approval_alex": "alex"}))
     actor = Actor("alex")
     listed = await operations.invoke(OperationCall("list", {}, actor))
     submitted = await operations.invoke(

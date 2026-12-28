@@ -1066,8 +1066,9 @@ Without the flag nothing changes, and an existing data directory is never adopte
 
 - refuses to start if `identity-key` may be read or changed by anybody but its owner, or if the host login
   can reach the key table, and connects as that login;
-- gives each development identity a permanent id `local:<32 hex>` the first time it starts with it, kept in
-  `deployment.json`, and signs its table calls for it; an invited person signs as their `invited:` id;
+- gives each development identity a permanent id `local:<32 hex>` the first time it starts with it, on either
+  profile, kept in `deployment.json`; `LocalRuntime.person_id(login)` returns it after `open`, entitlement rows
+  and a realtime publish `to=` name it, and on a shared installation the host signs its table calls for it; an invited person signs as their `invited:` id;
 - keeps `audit` and `identity` in the `batten_store` schema of the local cluster, commits every audit
   frame there first, and records each first admission there at the person's first operation, where the
   Databricks host records it at the gate.

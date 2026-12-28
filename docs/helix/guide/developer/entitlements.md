@@ -52,6 +52,19 @@ open. A local host needs no grant, and for a prepared release that declares
 entitlements `--provision` gives it. A prepared release that adds them is a new release, and a
 database holds one: provision a new database for it. A host does not start on the old one.
 
+A person row's `subject` is the person's permanent id, the string the host puts in
+`call.person_id`: `workspace-user:<workspace user number>` on Databricks, `invited:<32 hex>` for a
+person an invitation admits, and `local:<32 hex>` for a fixture person on the local host. It is never
+the sign-in name. A row whose `subject` is not of that form, such as `user:<email>` or a bare login,
+matches nobody, and a deny written that way would let its person in, so the host refuses every
+call on the resource it names (`entitlement_unavailable`) and refuses to start while the record
+holds one. Name people through `call.person_id` (the caller), the map of installed people that
+`execution(tables, people)` receives (each native role's `InstalledPerson`, with `id` and `login`,
+on an installation with a database role per person), or, on the local host, `runtime.person_id(login)`
+after `open`. A local seed set cannot hold a person row, because no id exists yet; write it after
+the host opens. A person who is not installed has no id an application can find, so an exclusion
+for them cannot be written ahead of time.
+
 Put check constraints on the columns with fixed values. A row that names an undeclared kind,
 action or effect refuses every call it might apply to, because it may be an exclusion with a
 misspelled name.

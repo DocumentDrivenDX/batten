@@ -17,6 +17,7 @@ from ._values import (
     ANY,
     EXCLUDED,
     NOT_ENTITLED,
+    PERSON_ID,
     UNAVAILABLE,
     Decision,
     EntitlementRow,
@@ -100,6 +101,8 @@ class Entitlements:
         if groups is None:
             raise RuntimeError("the person's groups are not known")
         person = self._source.person(actor)
+        if person is None:
+            raise RuntimeError("the person's id is not known")
         subjects = {("person", person), *(("group", group) for group in groups)}
         rows = await self._source.rows(
             {subject for _, subject in subjects}, {ANY, *(id for _, id in chain)}
@@ -129,6 +132,10 @@ class Entitlements:
             or row.resource_kind not in self.settings.kinds
             or row.action not in {ANY, *self.settings.actions}
             or row.effect not in {"allow", "deny"}
+            or (
+                row.subject_kind == "person"
+                and PERSON_ID.fullmatch(row.subject) is None
+            )
         ):
             raise ValueError("an entitlement row names an undeclared value")
 

@@ -43,6 +43,7 @@ from ._stage import (
     ServedTables,
     check_execution,
     entitlement_source,
+    roster_ids,
     stage,
     stage_tables,
 )
@@ -207,6 +208,7 @@ class Serving:
                 added=None if shared else self.identities.admit_added,
                 identity_key=self._identity_key,
                 identify=signed_person(self.identities) if shared else None,
+                roster=roster_ids(self.identities.people),
             )
         return stage(self.deployment, hosted, self.identities.effective_people)
 

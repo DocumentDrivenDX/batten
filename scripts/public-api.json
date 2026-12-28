@@ -297,6 +297,7 @@
     "HostConfig",
     "HostServices",
     "Identity",
+    "InstalledPerson",
     "Observations",
     "Operation",
     "OperationCall",
@@ -1191,6 +1192,7 @@
     "tool_key"
   ],
   "batten.entitlements": [
+    "PERSON_ID",
     "Decision",
     "EntitlementRow",
     "EntitlementRows",

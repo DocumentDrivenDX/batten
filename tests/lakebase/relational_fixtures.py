@@ -10,6 +10,7 @@ import pytest
 from approval_desk.cli import application
 from approval_desk.operations import ApprovalOperations
 from batten.asgi import LocalIdentities
+from batten.contracts import InstalledPerson
 from batten.umf_postgres.hosted import HostedConnection
 from batten.umf_postgres.hosted_tables import HostedTables
 from batten.umf_postgres.local import LocalTables, initialize
@@ -18,17 +19,21 @@ from hosted_fixtures import lakebase_fake
 from lakebase_fake import APP, LakebaseFake
 from relational_backends import Backend
 
+from tests.fixture_people import installed
+
 ROOT = Path(__file__).resolve().parents[2]
 MODEL = ROOT / "examples/approval-desk/model/approval.umf.json"
 
 
-def _parts(tmp_path: Path) -> tuple[Any, LocalIdentities, dict[str, str]]:
+def _parts(
+    tmp_path: Path,
+) -> tuple[Any, LocalIdentities, dict[str, InstalledPerson]]:
     assets = tmp_path / "assets"
     assets.mkdir(exist_ok=True)
     (assets / "index.html").write_text("<h1>app</h1>")
     app = application(MODEL, assets)
     identities = LocalIdentities(app.people, max_sessions=32, ttl_seconds=600.0)
-    return app, identities, {r: s for s, r in app.native_people.items()}
+    return app, identities, installed({r: s for s, r in app.native_people.items()})
 
 
 @asynccontextmanager

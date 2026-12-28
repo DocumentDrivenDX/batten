@@ -224,6 +224,35 @@ async def test_sse_route_streams_to_the_session_viewer_and_refuses_others():
     await asyncio.wait_for(task, 2)
 
 
+async def test_a_subscription_is_delivered_by_the_permanent_id_and_audience_by_the_login():
+    broker = Broker(People())
+    broker.admit(parse_channels(SETTINGS["realtime"]["channels"]))
+    mine = await broker.subscribe("inbox", "sam", "workspace-user:1")
+    other = await broker.subscribe("inbox", "kim", "workspace-user:2")
+    spec = broker.spec("inbox")
+    assert broker.publish(spec, {"t": 0}, "sam") == 0
+    assert broker.publish(spec, {"t": 1}, "workspace-user:1") == 1
+    assert (await mine.receive(0.1)) is not None and await other.receive(0.05) is None
+    with pytest.raises(RealtimeError):
+        await broker.subscribe("inbox", "mallory", "workspace-user:3")
+
+
+async def test_a_person_the_host_can_name_no_id_for_is_refused_the_subscription():
+    broker = Broker(People())
+    broker.admit(parse_channels(SETTINGS["realtime"]["channels"]))
+    route = events_route(
+        broker,
+        lambda r: Actor("sam"),
+        keepalive=0.05,
+        person=lambda actor: None,
+    )
+    task, sent, hold = await call(Starlette(routes=[route]), "/api/realtime/inbox", [])
+    assert (await sent.get())["status"] == 403
+    hold.set()
+    await task
+    assert broker.count() == 0
+
+
 class Raw:
     """An authority whose check fails with something that is not a capability error."""
 

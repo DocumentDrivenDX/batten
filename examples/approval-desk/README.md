@@ -8,6 +8,8 @@ All identities and data are fabricated.
 Who may decide is data: `decide` acts on a `request`, and the model seeds one row that lets
 the group `reviewers` decide every request
 ([CONTRACT-035](../../docs/helix/02-design/contracts/CONTRACT-035-resource-entitlements.md)).
+A row for one person names their permanent id, not their login, and a seed set cannot hold one:
+write it after the host opens (`LocalRuntime.person_id(login)` gives a fixture person's id).
 
 From the repository root, with Python 3.13, uv, Bun and Just installed:
 

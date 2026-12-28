@@ -5,6 +5,7 @@ record holds and who can see it."""
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import AsyncGenerator, Callable, Collection, Sequence
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -22,6 +23,7 @@ from batten.contracts import (
     audit_facts,
 )
 from batten.entitlements import (
+    PERSON_ID,
     EntitlementRow,
     EntitlementSource,
     parse_entitlements,
@@ -45,6 +47,13 @@ OPERATIONS = (
 )
 
 
+def person_id(login: str) -> str:
+    """The permanent id a fabricated login stands for in these tests."""
+    return "workspace-user:" + str(
+        int.from_bytes(hashlib.sha256(login.encode()).digest()[:4])
+    )
+
+
 def row(
     subject: str,
     kind: str,
@@ -56,7 +65,8 @@ def row(
     expires_at: datetime | None = None,
 ) -> EntitlementRow:
     subject_kind = "group" if group else "person"
-    return EntitlementRow(subject_kind, subject, action, kind, id, effect, expires_at)
+    named = subject if group or PERSON_ID.fullmatch(subject) else person_id(subject)
+    return EntitlementRow(subject_kind, named, action, kind, id, effect, expires_at)
 
 
 class Application:
@@ -130,11 +140,11 @@ class Application:
             self.person,
         )
 
-    def person(self, actor: Actor) -> str:
-        """The subject a person's rows name: `invited` maps a sign-in to a permanent id."""
+    def person(self, actor: Actor) -> str | None:
+        """The id a person's rows name: `invited` maps a sign-in to an invitation's id."""
         if actor.subject in self.unknown:
-            raise RuntimeError("the person's admission is not known")
-        return self.invited.get(actor.subject, actor.subject)
+            return None
+        return self.invited.get(actor.subject) or person_id(actor.subject)
 
     @asynccontextmanager
     async def host(self, max_concurrency: int = 4) -> AsyncGenerator[Host]:

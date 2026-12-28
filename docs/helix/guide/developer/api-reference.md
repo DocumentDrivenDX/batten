@@ -219,6 +219,17 @@ class Identity(Protocol):
 ```
 
 
+### `InstalledPerson`
+
+*frozen dataclass.* An installed person: `id`, the permanent id their grants name, and `login`, their `Actor.subject`. An `execution` factory gets one per native role, none when shared.
+
+```python
+class InstalledPerson:
+    id: str
+    login: str
+```
+
+
 ### `INVITED_PERSON`
 
 *constant.* The prefix of the permanent id the host makes for a person admitted by invitation, followed by 32 random hex digits. No platform id has it, so the two kinds never collide (SD-034, SD-035).
@@ -266,7 +277,7 @@ class Operation:
 
 ### `OperationCall`
 
-*frozen dataclass.* One request to run an operation: `operation`, `inputs`, `actor`, an optional idempotency `key`, a `phase` (default `invoke`), an optional `scope`, an optional `confirmation` and `person_id`, the caller's permanent person id on a shared installation (`None` for a batch or service actor, and on an installation with a database role per person until SD-042 slice 1). The host sets `person_id` for every call and replaces any value passed in. `snapshot()` returns a copy whose inputs are owned, bounded JSON transport data and raises on anything else.
+*frozen dataclass.* One request to run an operation: `operation`, `inputs`, `actor`, an optional idempotency `key`, a `phase` (default `invoke`), an optional `scope`, an optional `confirmation` and `person_id`, the caller's permanent person id (`None` for a batch or service actor, or when the host can name no id). The host sets `person_id` for every call and replaces any value passed in. `snapshot()` returns a copy whose inputs are owned, bounded JSON transport data and raises on anything else.
 
 ```python
 class OperationCall:
@@ -318,7 +329,7 @@ def outgoing_traceparent() -> str | None
 
 ### `PersonIdentity`
 
-*protocol, runtime checkable.* An `Identity` that can also return a person's permanent id (`permanent_id(actor)`, or `None`), the string the host signs for the person's table work. It is `None` on an installation with a database role per person until SD-042 slice 1. The host fills `OperationCall.person_id` from it. The Databricks and local hosts' identity services have it; code compares the id by equality and never parses it.
+*protocol, runtime checkable.* An `Identity` that can also return a person's permanent id (`permanent_id(actor)`, or `None`): what a grant names, what the host signs on a shared installation, and `OperationCall.person_id`; `None` for a batch or service actor or when no id is known. Compare it by equality; never parse it.
 
 ```python
 class PersonIdentity(Identity, Protocol):

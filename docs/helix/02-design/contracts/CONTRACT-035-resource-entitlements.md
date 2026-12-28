@@ -141,7 +141,7 @@ batch actor; people never read it directly.
 | --- | --- | --- |
 | `id` | text | Row id |
 | `subject_kind` | `person` or `group` | Who |
-| `subject` | text | The person's subject (for a person only an invitation admits, their permanent id), or a group id the host's identity provider reports |
+| `subject` | text | For a person, their permanent id: `workspace-user:<workspace user number>`, `invited:<32 hex>`, or on the local host `local:<32 hex>`; for a group, the id the host's identity provider reports |
 | `action` | text | A declared action, or `*` |
 | `resource_kind` | text | A declared kind |
 | `resource_id` | text | An id, or `*` for every resource of the kind |
@@ -159,6 +159,20 @@ A row that names an undeclared kind, action or effect refuses each call it might
 `entitlement_unavailable`, because it may be an exclusion with a misspelled name. Check constraints
 on the record keep such rows out.
 
+A `person` row whose `subject` is not of a permanent id's form (a login, `user:<email>`,
+`fabricated:<login>`) is treated the same way: it cannot be matched to anybody, and a deny written
+that way must not fail open, so every call on a resource it names is refused
+`entitlement_unavailable`. A well-formed id that no installed person holds is accepted and matches
+nobody. UMF's check expressions (0.10.24) cannot state a pattern, so the record cannot refuse such a
+row at the write; the host does it when a call reads the row, and at start a host that declares
+entitlements reads the record as its batch identity and refuses to start while any `person` row has a
+malformed `subject`, naming the count (SD-042 section 7).
+
+A seed set cannot hold a `person` row: it is installed before any person's id exists. The local
+host refuses it when it initializes the installation; an application writes its person rows after
+the host opens, as its batch role, naming people by `LocalRuntime.person_id(login)` or by the map of
+installed people its `execution` receives (hosted installs already refuse every seed set).
+
 The application writes rows through its own operations. That is how a workspace owner adds a
 member, or an administrator excludes someone.
 
@@ -168,12 +182,14 @@ member, or an administrator excludes someone.
 decide(actor, action, kind, id) -> Decision(allowed, reason)
 ```
 
-1. **Subjects.** A set of typed pairs: `(person, <the person's subject>)`, plus `(group, <id>)` for
-   each group the host's identity provider reports for the actor. The person's subject is the
-   actor's sign-in subject, except for a person only an invitation admits (SD-034 5.4): theirs is
-   their permanent id, `invited:<32 hex>`, the id `joined` is given. The local and Databricks
-   hosts both decide so. When the host cannot tell the permanent id the call is refused
-   (rule 5). Groups come from:
+1. **Subjects.** A set of typed pairs: `(person, <the person's permanent id>)`, plus `(group, <id>)`
+   for each group the host's identity provider reports for the actor. The permanent id is the string
+   the host signs for the person on a shared installation and puts in `OperationCall.person_id`, on
+   every host and every profile (SD-042): `workspace-user:<workspace user number>` for a roster or
+   group person on Databricks, `invited:<32 hex>` for a person an invitation admits, and
+   `local:<32 hex>` for a local development identity. It is not the sign-in subject
+   (`Actor.subject`), which is only what an administrator types. When the host cannot tell the
+   permanent id the call is refused (rule 5). Groups come from:
    - verified workspace groups on Databricks (`hosting/databricks/identity.py`, `effective`);
    - the roster's groups locally (`memberships`, or a fixture actor's `groups`). Roles are not groups.
 
@@ -325,8 +341,12 @@ noticed at the first gate after it that may not reuse an earlier answer. The oth
      rule. The backstop is a batch-written access record: allow rows minus deny rows, recomputed
      when rows, group members or parents change. A `related` rule on the protected record matches
      it, and a `via` rule guards records that hang off the protected one.
-   - The access record holds one row per resource and **person**, under the person's native role
-     name, which is what an `owner` rule compares. Group grants are expanded to their members. A
+   - The access record holds one row per resource and **person**, under the person's owner value:
+     their native role name on an installation with a database role per person, their permanent id
+     when it is shared. That is what an `owner` rule compares. On a per-person installation the map
+     `execution(tables, people)` receives gives each native role its `InstalledPerson` (`id`, the
+     permanent id a grant names, and `login`, the sign-in subject), so an application matches grant
+     subjects to roles through it; the map is empty on a shared installation. Group grants are expanded to their members. A
      group row would readmit a member who is excluded.
    - The person needs `select` on their own access rows, because PostgreSQL applies the access
      record's policy inside the rule. Only the batch identity writes it.

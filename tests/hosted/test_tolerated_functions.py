@@ -34,6 +34,8 @@ from pgsupport import q
 from umf_access.lifecycle import prepared
 from umf_access.lifecycle.catalog import CatalogError
 
+from tests.fixture_people import installed
+
 pytestmark = pytest.mark.integration
 ROOT = Path(__file__).resolve().parents[2]
 MODEL = ROOT / "examples/approval-desk/model/approval.umf.json"
@@ -134,7 +136,8 @@ class Desk:
         actor = self.identities.resolve(self.identities.login("alex") or "")
         assert actor is not None
         operations = ApprovalOperations(
-            tables.provider, {r: s for s, r in self.app.native_people.items()}
+            tables.provider,
+            installed({r: s for s, r in self.app.native_people.items()}),
         )
         key = uuid.uuid4().hex if operation == "submit" else None
         return await operations.invoke(

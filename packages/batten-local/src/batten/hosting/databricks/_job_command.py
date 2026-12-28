@@ -32,7 +32,7 @@ from ._job_principal import check_principal, workspace_user
 from ._job_settings import apply
 from ._relational import connection_for
 from ._serving import draining
-from ._stage import check_execution, stage, stage_tables
+from ._stage import check_execution, roster_ids, stage, stage_tables
 from ._stores import durable_audit, store_family, with_settings
 from .identity import JobIdentity
 
@@ -60,6 +60,7 @@ def _staged(
         people=False,
         identity_key=identity_key,
         identify=None if identity_key is None else nobody,
+        roster=roster_ids(deployment.identities),
     )
 
 

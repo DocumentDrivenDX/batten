@@ -11,6 +11,8 @@ from batten.contracts import Actor, OperationCall, OperationOutcome
 from studio_records.hooks import validated_save
 from studio_records.operations import StudioRecords, derived
 
+from tests.fixture_people import installed
+
 PAGE = 50
 
 
@@ -54,7 +56,7 @@ ANA = Actor("ana")
 
 def machine(rows: dict[str, list[dict[str, str]]]) -> tuple[StudioRecords, Port]:
     port = Port(rows)
-    return StudioRecords(cast(Any, port), {"studio_ana": "ana"}), port
+    return StudioRecords(cast(Any, port), installed({"studio_ana": "ana"})), port
 
 
 async def test_listings_follow_cursors_past_the_first_page() -> None:
