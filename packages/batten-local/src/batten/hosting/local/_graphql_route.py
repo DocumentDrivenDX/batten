@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from typing import Protocol, cast
+from typing import cast
 
 from batten.asgi import IngressDenials
 from batten.contracts import Actor, SelectedRequestError
@@ -17,6 +17,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import BaseRoute
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from ._cookie import CookieSource
 from ._exact_route import _ExactRoute, route_path
 from ._graphql_guard import (
     QueryLimit,
@@ -29,10 +30,6 @@ from ._graphql_guard import (
 )
 
 _CHANGES = "batten.graphql.changes"
-
-
-class SessionResolver(Protocol):
-    def resolve(self, cookie: str | None) -> Actor | None: ...
 
 
 class QueryContext:
@@ -271,7 +268,7 @@ def _load() -> tuple[object, ...]:
 
 def _endpoint(
     host: Host,
-    identities: SessionResolver,
+    people: CookieSource,
     exposure: GraphqlExposure,
     maximum: int,
     symbols: tuple[object, ...],
@@ -284,7 +281,7 @@ def _endpoint(
     denials = IngressDenials.shared(host)
 
     async def resolve_actor(request: Request) -> Actor | None:
-        actor = identities.resolve(request.cookies.get("batten_local"))
+        actor = people.actor(request)
         if actor is None:
             await denials.refuse("no_session")
         return actor
@@ -425,12 +422,11 @@ async def _execute(
 
 
 def _session_checks(
-    app: ASGIApp, identities: SessionResolver, denials: IngressDenials
+    app: ASGIApp, people: CookieSource, denials: IngressDenials
 ) -> ASGIApp:
     async def checked(scope: Scope, receive: Receive, send: Send) -> None:
         request = Request(scope)
-        cookie = request.cookies.get("batten_local")
-        actor = identities.resolve(cookie)
+        actor = people.actor(request)
         sent_for = request.headers.getlist("x-batten-actor")
         if actor is not None and sent_for and sent_for != [actor.subject]:
             await denials.refuse("actor_changed", actor)
@@ -441,7 +437,7 @@ def _session_checks(
         async def last(message: Message) -> None:
             nonlocal ended
             if message["type"] == "http.response.start" and not changes:
-                ended = identities.resolve(cookie) != actor
+                ended = people.actor(request) != actor
                 if ended:
                     await _error("DENIED", 401)(scope, receive, send)
             if not ended:
@@ -454,7 +450,7 @@ def _session_checks(
 
 def graphql_routes(
     host: Host,
-    identities: SessionResolver,
+    people: CookieSource,
     exposure: GraphqlExposure | None,
     max_response_bytes: int,
 ) -> tuple[BaseRoute, ...]:
@@ -464,7 +460,7 @@ def graphql_routes(
         symbols = _load()
     except ImportError:
         return ()
-    mounted = _endpoint(host, identities, exposure, max_response_bytes, symbols)
+    mounted = _endpoint(host, people, exposure, max_response_bytes, symbols)
     denials = IngressDenials.shared(host)
-    checked = _session_checks(mounted, identities, denials)
+    checked = _session_checks(mounted, people, denials)
     return (_ExactRoute("/api/graphql", app=checked),)

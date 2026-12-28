@@ -32,6 +32,7 @@ from batten.hosting.databricks._deployment import (
     load,
 )
 from batten.hosting.databricks._job import JobRequest, run_job
+from batten.hosting.databricks._platforms import APPS_PLATFORM
 from batten.hosting.databricks._routes import call_in_scope
 from batten.hosting.databricks.identity import DatabricksIdentities
 from batten.hosting.local.artifacts import LocalObservations
@@ -252,7 +253,7 @@ async def test_a_person_runs_governed_data_on_their_own_token(tmp_path: Path) ->
     deployment = deploy(tmp_path)
     store, api = DurableStore(), Api()
     ready, seen = bindings(api, store)
-    identity = DatabricksIdentities(deployment)
+    identity = DatabricksIdentities(deployment, platform=APPS_PLATFORM)
     log = LocalObservations(tmp_path / "audit", deployment.artifact.id, timeout_ms=5000)
     (tmp_path / "audit").mkdir()
     provider = Provider()
@@ -274,16 +275,16 @@ async def test_a_person_runs_governed_data_on_their_own_token(tmp_path: Path) ->
     async with host:
         assert await host.admit(deployment.artifact)
         call = OperationCall("submit", {}, person, "a" * 32)
-        with identity.bind(person, request_for("tok-person")):
+        with identity.vault.hold(person, "tok-person"):
             outcome = await call_in_scope(host, call, True)
         assert outcome.status == "succeeded" and seen == [(("inv-1",),)]
         assert api.tokens == ["tok-person"]
-        with identity.bind(person, request_for(None)):
+        with identity.vault.hold(person, None):
             refused = await call_in_scope(
                 host, OperationCall("submit", {}, person, "b" * 32), True
             )
         assert refused.status != "succeeded" and api.tokens == ["tok-person"]
-        with identity.bind(person, request_for("tok-person")):
+        with identity.vault.hold(person, "tok-person"):
             bare = await call_in_scope(
                 host, OperationCall("submit", {}, person, "c" * 32), False
             )
@@ -296,12 +297,14 @@ async def test_a_person_runs_governed_data_on_their_own_token(tmp_path: Path) ->
 async def test_forwarded_credentials_belong_to_the_signed_in_person_only(
     tmp_path: Path,
 ) -> None:
-    identity = DatabricksIdentities(deployment := deploy(tmp_path))
+    identity = DatabricksIdentities(
+        deployment := deploy(tmp_path), platform=APPS_PLATFORM
+    )
     person = Actor(USER, session="123@456")
     service = Actor(SP, session="x", kind="batch")
     credentials = identity.credentials
     assert await credentials.credential(person) is None
-    with identity.bind(person, request_for("tok")):
+    with identity.vault.hold(person, "tok"):
         assert await credentials.credential(person) == "tok"
         assert await credentials.credential(Actor(USER, session="other")) is None
         assert await credentials.credential(service) is None

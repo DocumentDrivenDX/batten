@@ -12,6 +12,7 @@ from batten.hosting.databricks import _deployment
 from batten.hosting.databricks._deployment import Deployment, load
 from batten.hosting.databricks._environment import verification_from
 from batten.hosting.databricks._gate import RequestGate
+from batten.hosting.databricks._platforms import APPS_PLATFORM
 from batten.hosting.databricks.identity import (
     DatabricksIdentities,
     TokenVerifier,
@@ -82,7 +83,7 @@ def test_an_authorization_umf_does_not_define_refuses_the_release(
 async def test_an_empty_grant_map_allows_only_the_snapshot(
     deployment: Deployment,
 ) -> None:
-    identity = DatabricksIdentities(with_grants(deployment, {}))
+    identity = DatabricksIdentities(with_grants(deployment, {}), platform=APPS_PLATFORM)
     assert await identity.check(PERSON, "snapshot")
     assert not await identity.check(PERSON, "submit")
 
@@ -98,7 +99,8 @@ async def test_a_person_is_allowed_only_the_operations_their_roles_grant(
                 "approve": frozenset({"manager"}),
                 "audit": None,
             },
-        )
+        ),
+        platform=APPS_PLATFORM,
     )
     assert await identity.check(PERSON, "submit")
     assert await identity.check(PERSON, "snapshot")
@@ -113,7 +115,9 @@ async def test_a_person_is_allowed_only_the_operations_their_roles_grant(
 
 async def test_a_service_principal_is_never_a_person(tmp_path: Path) -> None:
     archive, directory, approval = build(tmp_path, JOBS_PLAN, identities())
-    identity = DatabricksIdentities(load(directory, archive, approval))
+    identity = DatabricksIdentities(
+        load(directory, archive, approval), platform=APPS_PLATFORM
+    )
     as_person = Actor(SP, session=SP_ID)
     assert not await identity.check(as_person, "submit")
     batch = identity.batch_actor()
@@ -231,7 +235,7 @@ async def call(
 async def test_the_gate_admits_the_person_and_holds_their_token_for_the_request(
     deployment: Deployment,
 ) -> None:
-    identity, log = DatabricksIdentities(deployment), Log()
+    identity, log = DatabricksIdentities(deployment, platform=APPS_PLATFORM), Log()
     app, seen = app_for(identity, log)
     status, body = await call(app, headers())
     assert status == 200 and TOKEN.encode() not in body
@@ -245,7 +249,7 @@ async def test_the_gate_admits_the_person_and_holds_their_token_for_the_request(
 async def test_the_token_is_released_even_when_the_handler_raises(
     deployment: Deployment,
 ) -> None:
-    identity = DatabricksIdentities(deployment)
+    identity = DatabricksIdentities(deployment, platform=APPS_PLATFORM)
     app, _ = app_for(identity, Log())
     status, _ = await call(app, headers(), query=b"fail=1")
     assert status == 400
@@ -255,7 +259,7 @@ async def test_the_token_is_released_even_when_the_handler_raises(
 async def test_every_refusal_is_one_body_and_names_only_its_reason_class(
     deployment: Deployment,
 ) -> None:
-    identity, log = DatabricksIdentities(deployment), Log()
+    identity, log = DatabricksIdentities(deployment, platform=APPS_PLATFORM), Log()
     app, seen = app_for(identity, log)
     cases = {
         "absent": headers(email=None, user=None),
@@ -284,7 +288,7 @@ async def test_every_refusal_is_one_body_and_names_only_its_reason_class(
 
 
 async def test_a_post_needs_the_exact_origin(deployment: Deployment) -> None:
-    app, _ = app_for(DatabricksIdentities(deployment), Log())
+    app, _ = app_for(DatabricksIdentities(deployment, platform=APPS_PLATFORM), Log())
     assert (await call(app, headers(origin=ORIGIN), "POST"))[0] == 200
     assert (await call(app, headers(), "POST"))[0] == 403
 
@@ -292,7 +296,7 @@ async def test_a_post_needs_the_exact_origin(deployment: Deployment) -> None:
 async def test_a_real_sized_token_is_held_and_an_enormous_one_is_not(
     deployment: Deployment,
 ) -> None:
-    app, seen = app_for(DatabricksIdentities(deployment), Log())
+    app, seen = app_for(DatabricksIdentities(deployment, platform=APPS_PLATFORM), Log())
     real = "a" * 1264
     assert (await call(app, headers(token=real)))[0] == 200
     assert seen[-1]["credential"] == real
@@ -301,7 +305,7 @@ async def test_a_real_sized_token_is_held_and_an_enormous_one_is_not(
 
 
 async def test_a_duplicated_token_header_holds_nothing(deployment: Deployment) -> None:
-    identity = DatabricksIdentities(deployment)
+    identity = DatabricksIdentities(deployment, platform=APPS_PLATFORM)
     app, seen = app_for(identity, Log())
     pairs = headers(extra=((b"x-forwarded-access-token", b"other"),))
     assert (await call(app, pairs))[0] == 200
@@ -330,7 +334,7 @@ async def test_token_verification_refuses_a_token_that_is_not_the_persons(
     }
     now = [0.0]
     identity = DatabricksIdentities(
-        deployment, verifier(known, calls), clock=lambda: now[0]
+        deployment, verifier(known, calls), clock=lambda: now[0], platform=APPS_PLATFORM
     )
     log = Log()
     app, seen = app_for(identity, log)
@@ -352,7 +356,9 @@ async def test_token_mode_admits_a_real_sized_token_and_refuses_an_enormous_one(
 ) -> None:
     real = "a" * 1264
     known = {real: ("123", "person@example.org")}
-    app, seen = app_for(DatabricksIdentities(deployment, verifier(known)), Log())
+    app, seen = app_for(
+        DatabricksIdentities(deployment, verifier(known), platform=APPS_PLATFORM), Log()
+    )
     assert (await call(app, headers(token=real)))[0] == 200
     assert seen[-1]["credential"] == real
     assert (await call(app, headers(token="a" * 9000)))[0] == 403
@@ -361,7 +367,9 @@ async def test_token_mode_admits_a_real_sized_token_and_refuses_an_enormous_one(
 async def test_a_failed_verification_is_not_cached(deployment: Deployment) -> None:
     known: dict[str, tuple[str, str]] = {}
     calls: list[str] = []
-    identity = DatabricksIdentities(deployment, verifier(known, calls))
+    identity = DatabricksIdentities(
+        deployment, verifier(known, calls), platform=APPS_PLATFORM
+    )
     app, _ = app_for(identity, Log())
     assert (await call(app, headers()))[0] == 403
     known[TOKEN] = ("123", "person@example.org")

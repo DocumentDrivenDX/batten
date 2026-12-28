@@ -12,7 +12,9 @@ from typing import cast
 from urllib.parse import urlsplit
 
 from batten.asgi.approval import Identify, StaticRoles, approval_app
+from batten.contracts import Actor
 from batten.hosting.local.artifacts import LocalObservations, parse_json
+from batten.hosting.sources import SignedIn
 from batten.lakebase import LakebasePin
 from batten.permissions import Ledger, Policy, fold_principal, principal_problem
 from batten.postgres import ConnectionSource, SourceSettings
@@ -21,11 +23,13 @@ from batten.umf_postgres.hosted import HostedConnection, connected
 from starlette.applications import Starlette
 from starlette.requests import Request
 
+from ._admission import rostered
+from ._apps_headers import AppsHeaders, apps_token, forwarded_host
 from ._relational import PREPARED_LAKEBASE, DataBinding, connection_for, lakebase_pin
 from ._server import serve
 from ._stores import ledger_key
 from ._workspace_me import Verified
-from .identity import DatabricksIdentities, ForwardedPeople, TokenVerifier, WorkspaceMe
+from .identity import TokenVerifier, WorkspaceMe
 
 ROLE = re.compile(r"operator|secret-owner|owner:[a-z][a-z0-9-]*/[a-z][a-z0-9-]*/[^\s]*")
 LEDGER = re.compile(r"[a-z][a-z0-9-]{0,40}")
@@ -120,14 +124,17 @@ def verified_approver(
 def forwarded_identify(
     approvers: Approvers, hostname: str, verifier: TokenVerifier | None = None
 ) -> Identify:
-    people = ForwardedPeople(approvers.people)
+    source = AppsHeaders()
 
     async def identify(request: Request) -> str | None:
-        found = people.resolve(request)
-        if found is None or request.headers.getlist("x-forwarded-host") != [hostname]:
+        signed = await source.identify(request)
+        found = (
+            rostered(approvers.people, signed) if isinstance(signed, SignedIn) else None
+        )
+        if not isinstance(found, Actor) or forwarded_host(request) != [hostname]:
             return None
         if verifier is not None:
-            token = DatabricksIdentities.token_of(request)
+            token = apps_token(request)
             who = None if token is None else await verifier(token)
             if verified_approver(approvers, found.subject, who) is None:
                 return None

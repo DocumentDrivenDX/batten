@@ -11,6 +11,7 @@ from batten.contracts import (
     OperationCall,
     OperationOutcome,
 )
+from batten.hosting.databricks._platforms import APPS_PLATFORM
 from batten.hosting.databricks.identity import DatabricksPersonIdentities
 from batten.hosting.databricks.prepared import create_app
 from batten.runtime import create_host
@@ -57,6 +58,7 @@ def test_apps_dispatches_only_the_verified_scoped_operation() -> None:
         {f"user:{USERNAME}": {"id": "91@42", "email": USERNAME, "roles": ["writer"]}},
         {"save": frozenset({"writer"})},
         verify,
+        platform=APPS_PLATFORM,
     )
     probe = Probe()
     host = create_host(
@@ -113,6 +115,7 @@ def test_the_prepared_host_answers_options_before_the_gate() -> None:
         {f"user:{USERNAME}": {"id": "91@42", "email": USERNAME, "roles": ["writer"]}},
         {"save": frozenset({"writer"})},
         verify,
+        platform=APPS_PLATFORM,
     )
     probe = Probe()
     host = create_host(
@@ -145,6 +148,7 @@ def test_the_prepared_host_answers_a_listed_preflight_before_the_gate(
         {f"user:{USERNAME}": {"id": "91@42", "email": USERNAME, "roles": ["writer"]}},
         {"save": frozenset({"writer"})},
         verify,
+        platform=APPS_PLATFORM,
     )
     probe = Probe()
     host = create_host(
@@ -166,7 +170,7 @@ def test_a_bad_cors_setting_stops_the_prepared_host_at_start(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("BATTEN_CORS_ORIGINS", "*")
-    auth = DatabricksPersonIdentities({}, {}, verify)
+    auth = DatabricksPersonIdentities({}, {}, verify, platform=APPS_PLATFORM)
     probe = Probe()
     host = create_host(
         HostConfig(ArtifactRef("app", "model"), (Operation("save", True),), 1, 1.0),

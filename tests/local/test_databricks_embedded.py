@@ -15,6 +15,7 @@ import pytest
 from _stream import free_port, serving
 from batten.hosting.databricks import __main__ as standalone
 from batten.hosting.databricks import _deployment, _serving
+from batten.hosting.databricks._platforms import APPS_PLATFORM
 from batten.hosting.databricks._server import DrainingServer
 from batten.hosting.databricks.embedded import EmbeddedHost
 from batten.permissions import PermissionsError
@@ -200,6 +201,23 @@ def test_liveness_needs_nobody_and_says_nothing(place: Place) -> None:
         assert nobody.post("/healthz").status_code == 403
         assert nobody.get("/healthz/").status_code == 403
         assert nobody.get("/api/readiness").status_code == 403
+
+
+def test_the_probe_needs_nobody_and_says_only_whether_the_host_is_ready(
+    place: Place,
+) -> None:
+    app = mounted(place.host())
+    closed = TestClient(app, base_url=ORIGIN).get("/readyz")
+    assert (closed.status_code, closed.json()) == (503, {"ready": False})
+    with TestClient(app, base_url=ORIGIN) as nobody:
+        ready = nobody.get("/readyz")
+        assert (ready.status_code, ready.json()) == (200, {"ready": True})
+        assert nobody.post("/readyz").status_code == 403
+        place.sql("ALTER TABLE batten_store.audit_events RENAME TO elsewhere")
+        lost = nobody.get("/readyz")
+        assert (lost.status_code, lost.json()) == (503, {"ready": False})
+        place.sql("ALTER TABLE batten_store.elsewhere RENAME TO audit_events")
+        assert nobody.get("/readyz").status_code == 200
 
 
 ANY = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
@@ -415,6 +433,7 @@ def test_the_two_kinds_of_deployment_are_not_interchangeable(place: Place) -> No
             origin=ORIGIN,
             audit=place.path / "audit",
             verifier=None,
+            platform=APPS_PLATFORM,
         )
     with pytest.raises(ValueError, match="stores binding to list audit"):
         place.host({"stores": {**AUDIT, "components": ["settings"]}})

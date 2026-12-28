@@ -30,18 +30,16 @@ from ._documents import (
 )
 from ._group_names import GroupNames, group_names
 from ._invited import InvitationsPlan, invitations_plan
-from ._profiles import APPS as APPS
-from ._profiles import LOCK as LOCK
+from ._profiles import APPS, LOCK, cohort_profile
 from ._profiles import MCP_LOCK as MCP_LOCK
-from ._profiles import cohort_profile as cohort_profile
 from ._profiles import installed_cohort as installed_cohort
 from ._relational import DataBinding, binding_settings, data_binding
-from ._release import MAX_ARCHIVE as MAX_ARCHIVE
-from ._release import read_release
+from ._release import MAX_ARCHIVE, read_release
 from ._stores_binding import StoresPlan, check_declared, stores_plan
 
 MODULE = {"id": "batten.databricks.apps", "version": "0.1.0"}
 IDENTITY = "databricks.apps.forwarded-user"
+PLATFORM_APPS, PLATFORM_NAMES = "apps", frozenset({"apps"})
 REQUIREMENT = {
     "id": "app-data",
     "interface": {"id": "batten.data.relational", "version": "1"},
@@ -202,6 +200,7 @@ class Deployment:
     install: _declared.Install | None = None
     authors: tuple[str, ...] = ()
     profile: str = LOCK
+    platform: str = field(kw_only=True)
     environment_sha256: str = ""
 
     def __post_init__(self) -> None:
@@ -338,7 +337,9 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
         "application",
     )
     object_fields(
-        host, "kind id version mode modules bindings identity limits cohort", "host"
+        host,
+        "kind id version mode modules bindings identity limits cohort platform",
+        "host",
     )
     consumer = pin(app["id"], app_raw)
     if env["application"] != {**consumer, "version": app["version"]} or env["host"] != {
@@ -360,6 +361,7 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
             *([CAPABILITIES_MODULE] if composed else []),
         ]
         or host["identity"] != IDENTITY
+        or host["platform"] not in PLATFORM_NAMES
         or host["limits"] != {"bytes": 1_048_576, "items": 1000, "depth": 32}
     ):
         raise ValueError("unsupported Databricks host profile")
@@ -440,6 +442,7 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
         check_authors(env["authors"]),
         cohort_profile(host["cohort"]) or LOCK,
         approved_environment,
+        platform=host["platform"],
     )
 
 
@@ -484,10 +487,7 @@ def _jobs_plan(
 
 
 def _check_functions(plan: JobsPlan | None, allowed: frozenset[str] | None) -> None:
-    if plan is None or allowed is None:
-        return
-    refused = sorted(plan.functions - allowed)
-    if refused:
+    if plan and allowed is not None and (refused := sorted(plan.functions - allowed)):
         raise ValueError(
             "job function without `job: true` in the release: " + ", ".join(refused)
         )

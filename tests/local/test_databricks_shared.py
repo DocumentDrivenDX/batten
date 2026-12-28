@@ -8,10 +8,11 @@ from typing import Any, cast
 import pytest
 from approval_desk.operations import DECLARED, ENTITLEMENTS
 from batten.contracts import Actor
-from batten.hosting.databricks import _deployment, _job_command, embedded
+from batten.hosting.databricks import _deployment, _job_command, _platforms, embedded
 from batten.hosting.databricks._documents import digest
 from batten.hosting.databricks._environment import identity_key_from_environment
 from batten.hosting.databricks._job_command import job_command
+from batten.hosting.databricks._platforms import APPS_PLATFORM
 from batten.hosting.databricks._relational import (
     HOSTED,
     DataBinding,
@@ -99,7 +100,7 @@ def test_a_person_is_signed_by_workspace_user_id_with_their_roles(
     tmp_path: Path,
 ) -> None:
     deployment = table_deployment(tmp_path, SHARED, stores=STORES)[0]
-    identities = DatabricksIdentities(deployment, None)
+    identities = DatabricksIdentities(deployment, None, platform=APPS_PLATFORM)
     identities.first_admissions = cast(FirstAdmissions, object())
     identify = signed_person(identities)
     for who in (ANA, BEN, CAM):
@@ -116,7 +117,7 @@ def test_a_person_is_signed_by_workspace_user_id_with_their_roles(
 
 def test_an_invited_person_is_signed_by_the_id_minted_for_them(tmp_path: Path) -> None:
     deployment = table_deployment(tmp_path, SHARED, stores=STORES)[0]
-    identities = DatabricksIdentities(deployment, None)
+    identities = DatabricksIdentities(deployment, None, platform=APPS_PLATFORM)
     identities.first_admissions = cast(FirstAdmissions, object())
     held = Guests(60.0, lambda: 0.0)
     key = "invited:" + "e" * 32
@@ -227,6 +228,7 @@ def test_an_embedded_host_reads_the_key_from_the_environment(
         given.append(arguments[-1])
 
     monkeypatch.setattr(embedded.EmbeddedHost, "_setup", construct)
+    monkeypatch.setattr(_platforms, "_STARTED", [APPS_PLATFORM])
     monkeypatch.delenv("BATTEN_IDENTITY_KEY", raising=False)
     with pytest.raises(ValueError, match="BATTEN_IDENTITY_KEY required"):
         embedded.EmbeddedHost.from_environment(Path("bundle"), Path("deployment"))

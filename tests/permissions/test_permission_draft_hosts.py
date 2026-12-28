@@ -53,6 +53,7 @@ class _RecordingLedger:
 def _deployment() -> Deployment:
     return Deployment(
         artifact=ArtifactRef(id="app", digest="rev-1"),
+        platform="apps",
         command=None,
         operation_names=(),
         identities={},

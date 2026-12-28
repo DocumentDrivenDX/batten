@@ -14,6 +14,7 @@ from _ungated import cli_args
 from batten.hosting.databricks import __main__ as standalone
 from batten.hosting.databricks import _deployment
 from batten.hosting.databricks._deployment import Deployment, load
+from batten.hosting.databricks._platforms import APPS_PLATFORM
 from batten.hosting.databricks._preparation import prepare
 from batten.hosting.databricks._stage import stage
 from batten.hosting.databricks.identity import DatabricksIdentities, Verified
@@ -247,8 +248,9 @@ async def test_groups_outlive_the_check_by_one_window(tmp_path: Path) -> None:
         workspace,
         verification_ttl=60.0,
         clock=lambda: now[0],
+        platform=APPS_PLATFORM,
     )
-    person = found.resolve(_request())
+    person = await found.resolve(_request())
     assert person is not None and found.groups(person) is None
     assert await found.refusal(person, TOKEN) is None
     now[0] = 119.0

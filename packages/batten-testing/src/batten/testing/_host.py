@@ -15,6 +15,7 @@ from batten.hosting.databricks._environment import (
 from batten.hosting.databricks._job import check_entry, request_from
 from batten.hosting.databricks._job_command import execute_job
 from batten.hosting.databricks._job_principal import check_principal, workspace_user
+from batten.hosting.databricks._platforms import Platform, platform_named
 from batten.hosting.databricks._serving import Limits
 from batten.hosting.databricks.embedded import EmbeddedHost
 from batten.umf_postgres.hosted import HostedConnection
@@ -36,6 +37,7 @@ def embedded_host(
     limits: Limits | None = None,
     liveness: str = "/healthz",
     realtime_keepalive: float = 15.0,
+    platform: Platform | None = None,
 ) -> EmbeddedHost:
     """The embedded host over the prepared documents, as `EmbeddedHost.from_environment`
     builds it, but on `database`, `origin` and `audit` given here and the person's read
@@ -49,6 +51,7 @@ def embedded_host(
         origin=origin,
         audit=audit,
         verifier=verification_from(identity, workspace.url),
+        platform=platform_named(admitted.platform) if platform is None else platform,
         bindings=bindings,
         ledger_key=key_from_environment(admitted),
         limits=limits,

@@ -22,6 +22,7 @@ from batten.hosting.databricks._invited import (
 )
 from batten.hosting.databricks._join import JOIN_PATH, SCRIPT_PATH
 from batten.hosting.databricks._people import PinnedRoster
+from batten.hosting.databricks._platforms import APPS_PLATFORM
 from batten.hosting.databricks.identity import DatabricksIdentities
 from batten.invitations import (
     Admission,
@@ -85,7 +86,9 @@ async def invite(
 class Place:
     def __init__(self, deployment: Deployment) -> None:
         self.now, self.log, self.store = 0.0, Log(), MemoryStore()
-        self.identity = DatabricksIdentities(deployment, clock=lambda: self.now)
+        self.identity = DatabricksIdentities(
+            deployment, clock=lambda: self.now, platform=APPS_PLATFORM
+        )
         self.door = InvitedPeople(
             self.store,
             cast(Observations, self.log),
@@ -437,7 +440,10 @@ async def test_the_jobs_principal_may_run_joined_only_where_invitations_are_allo
     loaded = load(directory, archive, approval)
     allowed = replace(loaded, invitations=InvitationsPlan(DECLARATION, ALLOWANCE))
     off = replace(loaded, invitations=InvitationsPlan(DECLARATION, None))
-    on, closed = DatabricksIdentities(allowed), DatabricksIdentities(off)
+    on, closed = (
+        DatabricksIdentities(allowed, platform=APPS_PLATFORM),
+        DatabricksIdentities(off, platform=APPS_PLATFORM),
+    )
     assert await on.check(on.batch_actor(), "grant_invited")
     assert not await closed.check(closed.batch_actor(), "grant_invited")
     assert await closed.check(closed.batch_actor(), "submit")
@@ -452,5 +458,8 @@ async def test_the_jobs_principal_may_run_joined_only_where_invitations_are_allo
         invitations=InvitationsPlan(DECLARATION, ALLOWANCE),
     )
     with pytest.raises(ValueError, match="may not call `joined`"):
-        DatabricksIdentities(held)
-    DatabricksIdentities(replace(held, invitations=InvitationsPlan(DECLARATION, None)))
+        DatabricksIdentities(held, platform=APPS_PLATFORM)
+    DatabricksIdentities(
+        replace(held, invitations=InvitationsPlan(DECLARATION, None)),
+        platform=APPS_PLATFORM,
+    )
