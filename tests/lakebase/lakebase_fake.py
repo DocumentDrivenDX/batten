@@ -16,12 +16,12 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import LiteralString, cast
 
 import psycopg
 import trustme
 from batten.lakebase import LakebaseCredentials
 from pgserver.postgres_server import POSTGRES_BIN_PATH
-from pgsupport import q
 from psycopg import sql
 
 APP = "batten_app_login"
@@ -220,15 +220,14 @@ class LakebaseFake:
                     " EXCEPTION WHEN duplicate_object THEN NULL; END $$"
                 )
             for name, statements in zip(functions, grants, strict=True):
-                db.execute(
-                    q(
-                        f"CREATE OR REPLACE FUNCTION {name} RETURNS event_trigger"
-                        " LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN"
-                        f" IF tg_tag LIKE 'CREATE%' AND to_regnamespace('{schema}')"
-                        f" IS NOT NULL THEN EXECUTE format('{statements}', '{schema}');"
-                        " END IF; END $$"
-                    )
+                function = (
+                    f"CREATE OR REPLACE FUNCTION {name} RETURNS event_trigger"
+                    " LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN"
+                    f" IF tg_tag LIKE 'CREATE%' AND to_regnamespace('{schema}')"
+                    f" IS NOT NULL THEN EXECUTE format('{statements}', '{schema}');"
+                    " END IF; END $$"
                 )
+                db.execute(sql.SQL(cast("LiteralString", function)))
             db.execute("CREATE EXTENSION IF NOT EXISTS vector")
             db.execute(
                 sql.SQL("GRANT ALL ON SCHEMA public TO {}").format(
