@@ -16,9 +16,8 @@ from batten.capabilities import Hook
 from batten.contracts import Actor, InstalledPerson, OperationCall
 from batten.entitlements import EntitlementRow
 from batten.hosting.local import LocalRuntime, LocalSettings
+from fixture_people import installed
 from starlette.testclient import TestClient
-
-from tests.fixture_people import installed
 
 ROOT = Path(__file__).resolve().parents[2]
 MODEL = ROOT / "examples/approval-desk/model/approval.umf.json"
@@ -117,7 +116,9 @@ def desk(
     body_bytes: int = 65536,
 ) -> tuple[LocalRuntime, Memory]:
     memory = memory or Memory()
-    definition = replace(application(MODEL, ASSETS), execution=_execution(memory))
+    base = application(MODEL, ASSETS)
+    roles = {role: login for login, role in base.native_people.items()}
+    definition = replace(base, execution=_execution(memory, installed(roles)))
     if hooks:
         definition = replace(definition, hooks=hooks)
     runtime = LocalRuntime(
@@ -131,11 +132,11 @@ async def _seeded_rows(*_: object) -> list[EntitlementRow]:
     return [EntitlementRow("group", "reviewers", "decide", "request", "*", "allow")]
 
 
-def _execution(memory: Memory):
+def _execution(memory: Memory, people: Mapping[str, InstalledPerson]):
     def execution(
-        _tables: object, subjects: Mapping[str, InstalledPerson]
+        _tables: object, _opened: Mapping[str, InstalledPerson]
     ) -> ApprovalOperations:
-        return ApprovalOperations(memory, subjects)
+        return ApprovalOperations(memory, people)
 
     return execution
 

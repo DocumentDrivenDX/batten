@@ -27,14 +27,13 @@ from batten.umf_postgres.local.tables import (
     install_tables,
     plan_upgrade,
 )
+from fixture_people import installed
 from hosted_fixtures import lakebase_fake
 from lakebase_fake import APP, LakebaseFake
 from marked import documents, mark, reach
 from pgsupport import q
 from umf_access.lifecycle import prepared
 from umf_access.lifecycle.catalog import CatalogError
-
-from tests.fixture_people import installed
 
 pytestmark = pytest.mark.integration
 ROOT = Path(__file__).resolve().parents[2]

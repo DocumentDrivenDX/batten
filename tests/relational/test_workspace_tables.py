@@ -16,11 +16,10 @@ from batten.lakebase import LakebaseCredentials
 from batten.umf_postgres.hosted import HostedConnection
 from batten.umf_postgres.hosted_tables import HostedTables, read_installation
 from batten.umf_postgres.local.tables import install_tables
+from fixture_people import installed as installed_people
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
 from workspace_support import conninfo, credential, load, setting
-
-from tests.fixture_people import installed as installed_people
 
 pytestmark = pytest.mark.workspace
 ROOT = Path(__file__).resolve().parents[2]

@@ -8,10 +8,9 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from batten.contracts import Actor, OperationCall, OperationOutcome
+from fixture_people import installed
 from studio_records.hooks import validated_save
 from studio_records.operations import StudioRecords, derived
-
-from tests.fixture_people import installed
 
 PAGE = 50
 

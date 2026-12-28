@@ -15,11 +15,10 @@ from batten.umf_postgres.hosted import HostedConnection
 from batten.umf_postgres.hosted_tables import HostedTables
 from batten.umf_postgres.local import LocalTables, initialize
 from batten.umf_postgres.local.tables import install_tables
+from fixture_people import installed
 from hosted_fixtures import lakebase_fake
 from lakebase_fake import APP, LakebaseFake
 from relational_backends import Backend
-
-from tests.fixture_people import installed
 
 ROOT = Path(__file__).resolve().parents[2]
 MODEL = ROOT / "examples/approval-desk/model/approval.umf.json"
