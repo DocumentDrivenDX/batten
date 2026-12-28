@@ -366,8 +366,9 @@ verifies is the one it fetched itself over TLS from the issuer's token endpoint.
   is enabled for the issuer, and cleared to `NULL` when the session ends; `initial_nonce_hash` stores only the
   SHA-256 of the initial sign-in `nonce` solely to verify an echoed `nonce` on a refreshed ID token per
   [OIDC Core 1.0 §12.2](https://openid.net/specs/openid-connect-core-1_0.html#RefreshTokenResponse) and is never
-  exposed in `SignedIn` or logs), a monotonic credential generation counter for atomic replacement, the creation
-  time, the last-seen time, the idle and absolute expiry, and when and why it ended.
+  exposed in `SignedIn` or logs), a monotonic credential generation counter for atomic replacement and shared
+  renewal claim/outcome state for that generation (below), the creation time, the last-seen time, the idle and
+  absolute expiry, and when and why it ended.
 - `identify` hashes the cookie and reads the session row together with the issuer's current `sign_in_issuers` state
   (`removed_at`, `allowed_roles`) and the authoritative shared authorization tables (`sign_in_group_roles`,
   `sign_in_roster`, and live `invitation_admissions` via `identity_links`, below) in one combined PostgreSQL read
@@ -424,8 +425,8 @@ verifies is the one it fetched itself over TLS from the issuer's token endpoint.
   request across all replicas**.
 - **Grants on the host without Databricks:** only the host's runtime role holds `SELECT` and `INSERT` on
   `sign_in_sessions` and `UPDATE` of `last_seen`, `ended_at`, `ended_reason`, `encrypted_renewal_key`,
-  `renewal_key_version`, `initial_nonce_hash`, and the credential generation counter only; `SELECT`, `INSERT` and
-  `DELETE` on `sign_in_attempts`; `SELECT` and `INSERT` on `sign_in_issuers` (with `UPDATE` of `allowed_roles` and
+  `renewal_key_version`, `initial_nonce_hash`, and the credential generation counter and renewal claim/outcome state only;
+  `SELECT`, `INSERT` and `DELETE` on `sign_in_attempts`; `SELECT` and `INSERT` on `sign_in_issuers` (with `UPDATE` of `allowed_roles` and
   `removed_at` restricted to operator commands / approved config reconciliation); and `SELECT` only on
   `sign_in_group_roles` and `sign_in_roster` (with `INSERT`, `UPDATE`, and `DELETE` restricted to operator commands
   / approved config reconciliation).
@@ -449,13 +450,23 @@ verifies is the one it fetched itself over TLS from the issuer's token endpoint.
    - Rotation completes by re-encrypting opportunistically on each renewal (or via an optional background/operator
      re-wrap) and letting remaining sessions age out under bounded `maxDays` before retiring the old key version.
    - **Exact key serialization format is left to implementation** once these behaviors are fixed.
-3. **Atomic replacement, fail-closed verification, and outage handling.** When a refresh response returns a
-   replacement/rotated refresh token ([RFC 9700 §4.14](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14)),
-   it is encrypted under the active key version and stored **atomically** using a row-locked / compare-and-swap
-   PostgreSQL update requiring `ended_at IS NULL`, unexpired session, and the matching credential generation counter.
-   If the session ended concurrently (sign-out, `person-end`, expiry, or issuer removal), the replacement is
-   discarded and the session is never resurrected. Every renewal call runs over TLS (`client_secret_basic`, no
-   redirects), and any ID token returned in the refresh response must pass the **renewal ID-token verification
+3. **Single-flight renewal, atomic replacement, fail-closed verification, and outage handling.**
+   [RFC 9700 §4.14.2](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14.2) describes rotation and reuse
+   detection. Before calling the issuer token endpoint, the host must acquire an exclusive in-flight claim for
+   the session's credential generation in shared PostgreSQL state (e.g. a bounded-lease generation lock or
+   compare-and-set claim), checking that the session is live, the issuer is active, and the generation is retryable.
+   **At most one issuer refresh per session credential generation may be in flight across all replicas.**
+   Concurrent waiters on any replica make no issuer call; they wait for a bounded interval and re-read the
+   committed outcome from PostgreSQL, observing the new generation on success. If no outcome is available within
+   the wait bound, refuse the provider-dependent action. An abandoned or expired in-flight claim whose dispatch
+   outcome is unknown makes that generation uncertain and unretryable; lease expiry never authorizes replay.
+   When a refresh response returns a replacement/rotated refresh token, it is encrypted under the active key
+   version and stored **atomically** with the generation advance and outcome using a row-locked / compare-and-swap
+   PostgreSQL update requiring `ended_at IS NULL`, unexpired session, active issuer, matching generation and
+   ownership of its current in-flight claim. If the session ended concurrently (sign-out, `person-end`, expiry,
+   or issuer removal), the returning writer commits no renewal outcome or replacement credential; any replacement is
+   discarded, best-effort provider revocation of the returned credential is attempted where applicable (point 5),
+   and the session is never resurrected. Every renewal call runs over TLS (`client_secret_basic`, no redirects), and any ID token returned in the refresh response must pass the **renewal ID-token verification
    contract** of section 3.5
    ([OIDC Core 1.0 §12.2](https://openid.net/specs/openid-connect-core-1_0.html#RefreshTokenResponse): pinned
    `RS256`, `iss`, exact bound `sub`, client `aud`, `azp` where applicable, `exp`/`nbf`/`iat`, with `nonce` **not**
@@ -471,6 +482,13 @@ verifies is the one it fetched itself over TLS from the issuer's token endpoint.
      requiring fresh provider tokens** (never falling back to expired tokens or application credentials) while
      **keeping the existing Batten session and its stored renewal credential intact** until the session's own idle
      or absolute expiry.
+   - **Ambiguous rotation:** if a token-endpoint timeout, dropped response after request dispatch, transient
+     JWKS verification failure after a token response, or other transient failure leaves it uncertain whether
+     the issuer consumed the rotating credential, mark that generation uncertain and unretryable in PostgreSQL
+     before releasing the claim. Neither the leader nor any other replica may automatically present that credential
+     again. Refuse the provider-dependent action with a transient / re-authentication-required refusal, preserve
+     the Batten session until its own idle or absolute expiry, and require fresh interactive sign-in (or explicit
+     operator/user re-authentication) to mint a new provider credential generation.
 4. **Local deletion triggers.** `encrypted_renewal_key` and `initial_nonce_hash` (if present) are immediately set to
    `NULL` on sign-out (before redirect), idle or absolute expiry (both on access and via bounded background cleanup
    independent of traffic), replacement, 21st-session eviction, offboarding (`person-end`), definitive renewal failure
@@ -568,7 +586,8 @@ key checks (steps 1–3), 60-second clock skew, and strict claim typing, under t
 
 If a refreshed ID token cannot be verified because JWKS is transiently unreachable for an uncached `kid`, that is a
 **transient outage**: refuse only the operation requiring fresh provider tokens and keep the existing session and
-stored renewal credential intact until the session's own expiry. If the refreshed ID token fails signature,
+stored renewal credential intact until the session's own expiry, marking its generation uncertain and
+unretryable as specified in 3.4. If the refreshed ID token fails signature,
 algorithm, or claim verification (including `(iss, sub)` mismatch or a mismatched echoed `nonce`), that is a
 **definitive renewal failure**: end the session immediately (`ended_reason = 'renewal_failed'`), clear
 `encrypted_renewal_key` and `initial_nonce_hash`, and refuse the request (3.4).
@@ -620,7 +639,8 @@ optional best-effort RFC 7009 revocation), each with a 10-second time-out and a 
   - Existing sessions issued by that provider continue intact until their own idle or absolute expiry. If an
     operation requires fresh provider tokens while the issuer, network, or JWKS (for an uncached `kid`) is
     transiently unavailable, **only that operation is refused** (never falling back to expired tokens or application
-    credentials); the existing session and its stored renewal credential remain intact until expiry. By contrast, a
+    credentials); the existing session and its stored renewal credential remain intact until expiry. If rotation
+    is uncertain, that generation is unretryable across replicas pending re-authentication (3.4). By contrast, a
     **definitive** renewal failure (provider revocation / `invalid_grant`, ID-token verification or `(iss, sub)`
     mismatch, AEAD or key-version error, or issuer removal) fails closed immediately by deleting the stored renewal
     credential and ending the session (3.4, 3.8).
@@ -744,7 +764,7 @@ subjects is SD-040's proposal.
 | Admission, roster, group-mapping, or issuer-role revocation | `still_admitted` is false (if no effective roles remain) or revoked role is stripped from the effective role set (read directly from PostgreSQL `sign_in_issuers`, `sign_in_group_roles`, `sign_in_roster`, and `invitation_admissions`, 3.4) | The next authenticated request on every replica (on the connected two-host deployment: **proposed (connected host only, SD-040)** through SD-040 3.6's removal read folded with `identify`) |
 | The operator ends the person (`person-end`, below) | Every live session and admission/roster entry of the person ended; every encrypted renewal credential (and `initial_nonce_hash`) set to `NULL`; best-effort RFC 7009 revocation attempted after commit | The next authenticated request on every replica |
 | An issuer removed (`sign-in-remove-issuer` / removed from `access.signIn`) | `sign_in_issuers.removed_at` set; every live session ended (`ended_reason = 'issuer_removed'`); all encrypted renewal credentials (and `initial_nonce_hash`) set to `NULL`; open attempts deleted; best-effort RFC 7009 revocation attempted after commit | The next authenticated request on every replica |
-| The person deleted at the identity provider | Nothing in batten until session expiry or a **definitive renewal failure** (such as `invalid_grant`, revocation, ID-token verification or `(iss, sub)` mismatch, or issuer removal), which fails closed immediately, deletes the stored renewal credential (and `initial_nonce_hash`), and ends the session (`ended_reason = 'renewal_failed'`, or `'issuer_removed'` on issuer removal). A **transient** issuer, network, or JWKS outage refuses only the operation requiring fresh provider tokens and keeps the existing session intact until its own idle or absolute expiry (3.4, 3.5) | Session expiry or next definitive renewal failure; the offboarding runbook runs `person-end` first |
+| The person deleted at the identity provider | Nothing in batten until session expiry or a **definitive renewal failure** (such as `invalid_grant`, revocation, ID-token verification or `(iss, sub)` mismatch, or issuer removal), which fails closed immediately, deletes the stored renewal credential (and `initial_nonce_hash`), and ends the session (`ended_reason = 'renewal_failed'`, or `'issuer_removed'` on issuer removal). A **transient** issuer, network, or JWKS outage refuses only the operation requiring fresh provider tokens and keeps the existing session intact until its own idle or absolute expiry; uncertain rotation makes the credential generation unretryable pending re-authentication (3.4, 3.5) | Session expiry or next definitive renewal failure; the offboarding runbook runs `person-end` first |
 
 **Ending one person.** One audited operator command, `person-end <issuer id> <subject>`, run as the other operator
 commands are (ADR-025): in one transaction it ends every live session of every pair bound to the person that pair
@@ -939,10 +959,12 @@ Every refusal and behavior is a test:
 | Renewal enabled without externally provisioned key | Startup refused (fail closed) |
 | Renewal enabled: AEAD encryption with AAD and key version; renewal disabled | Ciphertext + version in `sign_in_sessions`, never plaintext, never in `SignedIn` or logs; `offline_access` omitted and tokens dropped when disabled |
 | Renewal key rotation: old read-only version decrypted, replacement encrypted under active version; retired version | Old version succeeds and rotates forward; retired/unknown version ends session (`renewal_failed`), sets credential `NULL`, refuses request |
-| Renewal atomic replacement racing with sign-out, `person-end`, or issuer removal | Replacement discarded; session never resurrected |
+| Renewal atomic replacement racing with sign-out, `person-end`, or issuer removal | Returning writer commits no renewal outcome or replacement; best-effort revocation where applicable; session never resurrected |
 | Renewal ID-token verification (OIDC Core §12.2): absent `nonce` with valid `RS256`, `iss`, bound `sub`, `aud`, `azp`, `exp`/`iat`; echoed `nonce` matching or mismatching `initial_nonce_hash`; switched `sub`, wrong `iss`/`aud`/`azp`, unpinned `alg`, or expired `exp` | Absent `nonce` and matching echoed `nonce` accepted; mismatched echoed `nonce`, switched `sub`, wrong claims, unpinned `alg`, or expired `exp` end session (`renewal_failed`), clear `encrypted_renewal_key` and `initial_nonce_hash`, refuse request |
 | Renewal definitive verification failure (`invalid_grant`, mismatched `iss`/`sub`, invalid ID token, AEAD tamper) | Fail closed: session ended (`renewal_failed`), `encrypted_renewal_key` and `initial_nonce_hash` set to `NULL`, request refused |
 | Renewal transient provider outage (timeout, network error, `5xx` at token endpoint, or JWKS unreachable for uncached `kid`) | Refuses only the operation requiring fresh provider tokens; keeps existing session and stored renewal credential intact until expiry; no fallback to expired token or app credentials |
+| Two replicas concurrently demand renewal of the same session generation at a rotating fake issuer that revokes the token chain on reuse | Exactly one token-endpoint request; the waiting replica observes the committed generation from PostgreSQL without triggering reuse revocation |
+| Two replicas with a rotating fake issuer: timeout after the issuer consumes the token, or transient JWKS failure after the token response | Provider-dependent action refused; existing Batten session preserved; generation marked uncertain/unretryable in PostgreSQL; subsequent requests from either replica never automatically replay the possibly consumed credential; fresh re-authentication required |
 | Renewal local deletion on sign-out, replacement, 21st-session eviction, `person-end`, issuer removal | Encrypted renewal credential set to `NULL` immediately, never kept for 30-day sweep window |
 | Bounded background expiry cleanup with zero incoming HTTP traffic | Expired sessions marked `expired`, `encrypted_renewal_key = NULL`, expired attempts deleted within bounded window (≤15 min past expiry) |
 | Provider revocation (RFC 7009) on sign-out, `person-end`, and issuer removal (after local commit); revocation endpoint failing or absent | Attempted best-effort after commit; failure never rolls back local deletion; audited by reason/status only (never token) |
@@ -1026,8 +1048,8 @@ Working days for one engineer, including tests and review rounds. None starts be
 | A | Run A of section 6, the claims: no batten code; the findings go into this record | a tenant, the owner's approval for a new one | 0.5 |
 | 1 | The `IdentitySource` seam (3.1) on the host without Databricks (independent of SD-038) | — | 1.5 |
 | 2 | Token and key validation via a maintained OIDC/JOSE library (`RS256` pinned, scalar and single-element array `aud`, `azp`), JWKS cache and discovery, startup readiness and per-issuer outage isolation, outbound calls (TLS default, no redirects, `https` only), and the test issuer, with every refusal of section 5; its own security review | — | 3 |
-| 3 | `sign_in_attempts`, `sign_in_sessions` (AEAD encrypted renewal credential, key version, `initial_nonce_hash`, generation counter, bounded background expiry cleanup independent of traffic), `sign_in_issuers` (`allowed_roles`, `removed_at`), `sign_in_group_roles`, and `sign_in_roster` (cross-replica authoritative authorization state): stores migration, grants, store port, in-memory store, PostgreSQL store, set-once rule, 30-day sweep, conformance suite | — | 2 |
-| 4 | `OidcSignIn`: entry route and `sign_in`, callback per issuer, PKCE, `state` and `nonce`, return rule, cookies, new sign-in ending old row, code exchange with secret from CONTRACT-028, `POST` sign-out invalidating session and deleting renewal credential before redirect, opt-in AEAD renewal (external key, versioning, rotation, atomic replacement, OIDC Core §12.2 renewal ID-token check, transient-outage vs. definitive-failure handling, best-effort RFC 7009 revocation), standalone group/roster admission and role filtering reconciled into PostgreSQL (`sign_in_group_roles`, `sign_in_roster`; missing/incomplete groups grant zero roles), `access.signIn` and start checks (`clientId` and `sign-in-client`), `sign-in-remove-issuer` and cross-replica role revocation, per-issuer `email` setting, `ready`, forged headers ignored; contract text in CONTRACT-001, CONTRACT-004 and CONTRACT-017, and operator guide | 1, 2, 3, host without Databricks (SD-047) | 6.5 |
+| 3 | `sign_in_attempts`, `sign_in_sessions` (AEAD encrypted renewal credential, key version, `initial_nonce_hash`, generation counter, shared renewal claim/outcome state, bounded background expiry cleanup independent of traffic), `sign_in_issuers` (`allowed_roles`, `removed_at`), `sign_in_group_roles`, and `sign_in_roster` (cross-replica authoritative authorization state): stores migration, grants, store port, in-memory store, PostgreSQL store, set-once rule, 30-day sweep, conformance suite | — | 2 |
+| 4 | `OidcSignIn`: entry route and `sign_in`, callback per issuer, PKCE, `state` and `nonce`, return rule, cookies, new sign-in ending old row, code exchange with secret from CONTRACT-028, `POST` sign-out invalidating session and deleting renewal credential before redirect, opt-in AEAD renewal (external key, versioning, rotation, cross-replica single-flight renewal, ambiguous-rotation handling, atomic replacement, OIDC Core §12.2 renewal ID-token check, transient-outage vs. definitive-failure handling, best-effort RFC 7009 revocation), standalone group/roster admission and role filtering reconciled into PostgreSQL (`sign_in_group_roles`, `sign_in_roster`; missing/incomplete groups grant zero roles), `access.signIn` and start checks (`clientId` and `sign-in-client`), `sign-in-remove-issuer` and cross-replica role revocation, per-issuer `email` setting, `ready`, forged headers ignored; contract text in CONTRACT-001, CONTRACT-004 and CONTRACT-017, and operator guide | 1, 2, 3, host without Databricks (SD-047) | 6.5 |
 | 5 | Issuer per role, and the invited door over this sign-in (SD-034 slice 5b): `Person` from `SignedIn`, `issuer_role`, the join page across the sign-in | 4 | 3 |
 | 5a | Verified email stored as contact/invitation metadata, `email_unverified` for shared links, explicit authorized audited `person-link` for unbound pairs only (no email merge, no reassignment, no silent role combination), and standalone recovery documentation | 5 | 2 |
 | 6 | Streams and agent turns end at sign-out, expiry, issuer removal, and role revocation; `person-end` (also deleting renewal credentials and attempting best-effort RFC 7009 revocation) and offboarding runbook; tests of 3.8. **Proposed (connected host only, SD-040):** folding the session read with SD-040's removal and digest reads | 4 | 2.5 |
@@ -1066,15 +1088,18 @@ tenant's doors is defined in 3.1 and 3.7); offboarding at the identity provider;
   cookie is refused at the next call on any replica, an open stream ends within one heartbeat, and an agent turn at
   its next gate.
 - When renewal is enabled, credentials use an externally provisioned key and maintained AEAD construction with key
-  version and rotation path, store replacements atomically, verify any returned ID token under the renewal ID-token
+  version and rotation path, coordinate single-flight renewal per credential generation across replicas before
+  issuer calls, store replacements atomically, verify any returned ID token under the renewal ID-token
   contract ([OIDC Core 1.0 §12.2](https://openid.net/specs/openid-connect-core-1_0.html#RefreshTokenResponse): pinned
   algorithm, `iss`, bound `sub`, `aud`, `azp`, `exp`/`nbf`/`iat`, with `nonce` not required and never re-checked
   against the consumed attempt), fail closed on definitive renewal failures (immediately deleting the stored renewal
   credential and `initial_nonce_hash` and ending the session per
   [RFC 9700 §4.14](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14)), refuse only the operation requiring
   fresh provider tokens on transient issuer/network/JWKS outages while keeping the existing session intact until
-  expiry, delete local credentials on sign-out/expiry/replacement/eviction/offboarding/issuer removal, and attempt
-  best-effort provider revocation after commit (3.4, 3.5). When disabled, `offline_access` is omitted and tokens are
+  expiry, and mark ambiguous rotation generations unretryable across replicas until fresh re-authentication.
+  The two-replica rotating fake-issuer cases in section 5 must demonstrate single-flight and no automatic replay of a
+  possibly consumed credential. Delete local credentials on sign-out/expiry/replacement/eviction/offboarding/issuer
+  removal, fence in-flight completion, and attempt best-effort provider revocation after commit (3.4, 3.5). When disabled, `offline_access` is omitted and tokens are
   dropped.
 - Bounded background cleanup ends expired sessions and clears renewal credentials independent of incoming traffic,
   and issuer removal ends sessions and clears renewal credentials immediately across replicas (3.4, 3.8).
