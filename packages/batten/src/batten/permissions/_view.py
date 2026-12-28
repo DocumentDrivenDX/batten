@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from ._values import PermissionsError, Request
+from ._values import Decision, PermissionsError, Request
 
 
 @dataclass(frozen=True)
@@ -32,6 +32,7 @@ class Listed:
     grant: str | None = None
     valid_until: str | None = None
     unenforced: tuple[str, ...] = ()
+    decisions: tuple[Decision, ...] = ()
 
 
 @dataclass(frozen=True)
