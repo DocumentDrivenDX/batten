@@ -227,6 +227,14 @@ class ConnectionSource:
         finally:
             _SHARED.reset(held)
 
+    async def run_committed(
+        self, work: Callable[[AsyncCursor[Any]], Awaitable[T]]
+    ) -> T:
+        shared = _SHARED.get()
+        if shared is not None and shared[0] is self:
+            raise ValueError("store operation requires its own committed transaction")
+        return await self.run(work, retry=False)
+
     async def run(
         self, work: Callable[[AsyncCursor[Any]], Awaitable[T]], *, retry: bool = True
     ) -> T:

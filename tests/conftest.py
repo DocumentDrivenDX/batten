@@ -49,6 +49,11 @@ def published_batten(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption(
+        "--signin-test-pg",
+        default=None,
+        help="Private PostgreSQL 18 Unix-socket conninfo for sign-in store conformance",
+    )
+    parser.addoption(
         "--workspace-config",
         default=None,
         help="JSON file written by scripts/workspace_stores.py for the workspace probes",
