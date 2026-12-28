@@ -167,6 +167,8 @@ class EmbeddedHost:
             raise ValueError("the deployment was not prepared for an embedded host")
         if not liveness.startswith("/") or liveness == "/":
             raise ValueError("invalid liveness path")
+        if liveness.rstrip("/") == PROBE:
+            raise ValueError("liveness path is reserved for readiness")
         self._origin, self._hostname = origin, hostname_of(origin)
         limits = limits or Limits()
         self._identities = DatabricksIdentities(

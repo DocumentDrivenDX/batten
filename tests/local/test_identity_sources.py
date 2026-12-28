@@ -12,7 +12,7 @@ from batten.asgi import LocalIdentities
 from batten.contracts import Actor
 from batten.hosting.databricks import _deployment
 from batten.hosting.databricks._apps_headers import AppsHeaders, apps_token
-from batten.hosting.databricks._deployment import Deployment, load
+from batten.hosting.databricks._deployment import EMBEDDED, Deployment, load
 from batten.hosting.databricks._gate import RequestGate
 from batten.hosting.databricks._platforms import (
     APPS_PLATFORM,
@@ -350,4 +350,20 @@ def test_an_embedded_host_does_not_start_without_a_launcher() -> None:
     with pytest.raises(ValueError, match="no launcher named the host platform"):
         EmbeddedHost.from_environment(
             Path("missing-bundle"), Path("missing-deployment")
+        )
+
+
+@pytest.mark.parametrize("liveness", ["/readyz", "/readyz/"])
+def test_liveness_cannot_use_the_readiness_path(
+    deployment: Deployment, tmp_path: Path, liveness: str
+) -> None:
+    with pytest.raises(ValueError, match="reserved for readiness"):
+        EmbeddedHost._create(
+            replace(deployment, mode=EMBEDDED),
+            "unused",
+            origin=ORIGIN,
+            audit=tmp_path / "audit",
+            verifier=None,
+            platform=APPS_PLATFORM,
+            liveness=liveness,
         )
