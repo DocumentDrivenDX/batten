@@ -123,15 +123,17 @@ Python/TypeScript means no added third-party dependency, not effect-free functio
 Effects still require declared operations and scoped host services.
 
 Hooks are Python and run in the host's process
-([SD-037](../solution-designs/SD-037-python-only-backend-with-a-locked-module-set.md)). Hooks
-interface with the rest of the stack only through the host: the release names hooks by
-operation, the operator admits the code, and a hook reaches capabilities only through the
-call's scoped context, so declaration, authorization, entitlements, the permission ledger,
-audit and limits apply exactly as they do to any other execution. A host MUST NOT run a
-TypeScript or JavaScript hook, MUST NOT start an interpreter of another language, and MUST
-NOT run a secondary runtime or serve an application's own server as a second process beside
-itself (the SD-037 addendum), except for the transitional code that SD-037 section 4 lists,
-which ships until the Node-free path replaces it.
+([SD-037](../solution-designs/SD-037-python-only-backend-with-a-locked-module-set.md)). A
+hook reaches capabilities only through the scope-bound context the host binds to the call,
+so declared operations, authorization, entitlements, the permission ledger, audit and limits
+apply exactly as they do to any other execution; the deployment names hooks by operation and
+the operator installs them as reviewed code, because a deployed host never takes hook code
+from a bundle. A host MUST NOT run a TypeScript or JavaScript hook, MUST NOT start an
+interpreter of another language, and MUST NOT run a secondary runtime or serve an
+application's own server as a second, companion process beside itself (the SD-037 addendum;
+an embedding application that runs in the host's process is unaffected), except for the
+transitional code that SD-037 section 4 lists, which ships until the Node-free path replaces
+it.
 TypeScript is for controls that run in the browser. The local host's `batten.nodehook` is
 transitional code that SD-037 removes.
 

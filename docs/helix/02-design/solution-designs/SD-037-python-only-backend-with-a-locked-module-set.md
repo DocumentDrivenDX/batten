@@ -58,14 +58,18 @@ other secondary runtime beside a host:
 
 7. **Hooks are Python, in the host's process,** and they interface with the rest of the
    stack only through the scope-bound context the host gives them: declared operations,
-   entitlements, the permission ledger, audit and limits. A hook is not a second entry point
-   into the platform.
-8. **A host runs no secondary runtime or server process beside itself.** An application's
-   own server does not run as a companion process in the host's container: SD-023 and its
-   build (#168) are ruled out, and their token-and-socket boundary adds a supervised-by-nothing
-   process whose egress the hooks never see. Any future mechanism that gives application code
+   authorization, entitlements, the permission ledger, audit and limits. A hook is not a
+   second entry point into the platform. The import allow-list of §5 is not built; until it
+   is, review of the operator's own deploy source is the containment.
+8. **A host runs no secondary runtime or application server process beside itself, on any
+   host.** An application's own server runs nowhere beside its host: SD-023 is withdrawn
+   with its build (#168), whose companion process has no supervision contract and whose
+   egress sits outside every hook. This rules no more than rules 1–3 already did about the
+   operator tooling §7 leaves open (`pgserver`, the `databricks` command line, the bundled
+   `umf` executable, `batten.tether`). Any future mechanism that gives application code
    its own process goes through the proposed `batten.workers` (transport, signed authority
-   envelope, process supervision and limits, see `ROADMAP.md`) and a decision record first.
+   envelope, process supervision and limits, see `ROADMAP.md`) and a decision record that
+   accepts a design in that slot first.
 
 ## 2. Rulings
 
@@ -87,7 +91,9 @@ here. An outside rendering service reached through egress is the option the repo
 
 - **Hooks are Python.** The operator installs them as reviewed code and the deployment
   names them by operation, as both hosts do today. A hook runs in the host's process with
-  the host's authority, so review is the control. Hooks should be few and small.
+  the host's authority, so review is the control, and its reach into the platform is only
+  the call's scoped context (addendum rule 7); the import allow-list that would narrow it
+  further is not built (§5). Hooks should be few and small.
 - **A release never carries hook code that a host runs.** A deployed host never takes hook
   code from a bundle.
 - **A generated hook is a proposal.** Its source is inert until people who did not write it
@@ -145,10 +151,12 @@ Edited with this record:
   the pinned executables, jobs and identity directory guides.
 
 Still to be brought in line, by their authors: the open designs that assume a worker or
-hook code in a release. They are one host serving many draft apps, UMF validation a hook
-can call, reads a TypeScript hook answers, and an application's own server as a companion.
-The last two are ruled out by the addendum above until rebuilt under it: reads are answered
-by Python hooks in the host's process, and a companion server is not built.
+hook code in a release — one host serving many draft apps, and UMF validation a hook can
+call. Two are settled by the addendum above: #168 (an application's own server as a
+companion) is to be closed, not rebuilt, and the reads of #106 (reads a TypeScript hook
+answers) keep their semantics but move to operator-installed Python hooks under §3 — the
+deployment names the hook and the release carries no hook code — with no new read behavior
+landing on the transitional `.mjs` hooks.
 
 ## 7. Open questions
 
