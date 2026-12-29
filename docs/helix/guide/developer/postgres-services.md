@@ -18,6 +18,7 @@ These components share one connection source, one schema and one migration runne
 | `platform` | `PostgresLedger` | `batten.postgres.platform` | platform deployment claims, receipts and lease ([platform assets](platform-assets.md)) |
 | `model` | `PostgresSpend` | `batten.postgres.model` | the tokens each model alias has spent ([AI model](ai-model.md)) |
 | `transfers` | `PostgresTransferTokens` | `batten.postgres.transfers` | pending upload and download tokens ([hosting](hosting.md#move-files)) |
+| `jobs` | `PostgresJobs` | `batten.postgres.jobs` | background job runs, their claiming instance and heartbeat, and schedule state ([jobs](jobs.md)) |
 | `audit` | `PostgresAudit` | `batten.postgres.audit` | the host's audit record, append-only ([hosting](hosting.md)) |
 | `identity` | `PostgresPins` | `batten.postgres.identity` | whose each login is, where a group admits people ([hosting](hosting.md#let-a-workspace-group-decide-who-may-enter)) |
 | `settings` | `PostgresSettings` | `batten.postgres.settings` | a person's settings, including the warehouse choice ([governed data](governed-data.md)) |

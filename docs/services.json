@@ -803,7 +803,7 @@
         "tests/messaging"
       ],
       "gaps": [
-        "The local provider is a SQLite file: single machine, one writer at a time. The PostgreSQL store (batten.postgres.messaging) is the Databricks provider: its store tests (queues, topics, leases, ack, maintenance and ten publishers of one message ID on three pools) ran on the dev workspace's Lakebase (PostgreSQL 18, 2026-12-09) in a serverless job as the workspace identity (`scripts/workspace_stores.py --job`) and as a Databricks App's service principal (`scripts/workspace_apps.py --pytest`; it connects with a minted credential, clones a template database the operator provisioned, and was granted CREATEDB through the Lakebase role API). The deployed Databricks host serving messaging from it has not run on a workspace",
+        "The local provider is a SQLite file: single machine, one writer at a time. The PostgreSQL store (batten.postgres.messaging) is the Databricks provider: its store tests ran on the dev workspace's Lakebase (PostgreSQL 18, 2026-12-09) in a serverless job as the workspace identity (`scripts/workspace_stores.py --job`) and as a Databricks App's service principal (`scripts/workspace_apps.py --pytest`; it connects with a minted credential, clones a template database the operator provisioned, and was granted CREATEDB through the Lakebase role API). The deployed Databricks host serving messaging from it has not run on a workspace",
         "transactional_publish and stage are refused as unsupported by every provider",
         "No operator redrive of rejected or exhausted messages, no topology reconciliation, no scheduling across tenants (the in-flight budget is per subscription), and no host-owned consumer loop",
         "The one codec is UTF-8 JSON with no UMF schema validation; UMF-qualified profiles are not built",
@@ -1682,6 +1682,7 @@
         "batten.postgres.audit",
         "batten.postgres.model",
         "batten.postgres.transfers",
+        "batten.postgres.jobs",
         "batten.postgres.identity",
         "batten.postgres.invitations",
         "batten.postgres.vector"

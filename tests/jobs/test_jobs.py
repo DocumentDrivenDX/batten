@@ -19,6 +19,7 @@ from batten.jobs import (
 from batten.jobs._cron import next_firings, recurrence
 from batten.jobs.memory import MemoryStore
 from batten.jobs.sqlite import SqliteStore
+from job_store_support import STORES, stores
 
 START = datetime(2026, 1, 5, 12, 0, tzinfo=UTC)  # a Monday
 ACTOR = Actor("ada")
@@ -68,13 +69,11 @@ class Refusing:
 FACTORY: dict[str, Callable[[], Store]] = {"make": MemoryStore}
 
 
-@pytest.fixture(params=["memory", "sqlite"], autouse=True)
-def store_kind(request, tmp_path):
-    if request.param == "memory":
-        FACTORY["make"] = MemoryStore
-    else:
-        counter = iter(range(1000))
-        FACTORY["make"] = lambda: SqliteStore(tmp_path / f"jobs{next(counter)}.db")
+@pytest.fixture(params=STORES, autouse=True)
+async def store_kind(request, tmp_path):
+    async with stores(request, tmp_path) as make:
+        FACTORY["make"] = make
+        yield
 
 
 def client(jobs=(), schedules=(), authority=None, clock=None, store=None):
@@ -408,9 +407,9 @@ async def test_sqlite_store_is_durable_and_never_double_claims(tmp_path):
     assert sorted(str(c.inputs["n"]) for c in one + two) == [str(n) for n in range(6)]
     reopened = SqliteStore(path)
     assert {r.state for r in await reopened.runs("import", 10)} == {"running"}
-    assert await reopened.interrupt_running(START) == 6
-    records = await reopened.runs("import", 10)
-    assert {(r.state, r.code) for r in records} == {("failed", "interrupted")}
+    assert len(await reopened.interrupt_running(START)) == 6
+    interrupted = {(r.state, r.code) for r in await reopened.runs("import", 10)}
+    assert interrupted == {("failed", "interrupted")}
 
 
 async def test_supervisor_recover_fails_orphaned_runs_without_rerunning_them():
@@ -420,7 +419,7 @@ async def test_supervisor_recover_fails_orphaned_runs_without_rerunning_them():
     await store.claim(1, START)  # a previous process claimed it, then died
     runner = Recorder()
     supervisor = Supervisor(store, runner, [spec], clock=Clock())
-    assert await supervisor.recover() == 1
+    assert await supervisor.recover() == [run.run_id]
     await supervisor.tick()
     await supervisor.drain()
     assert runner.ran == []
