@@ -6,6 +6,7 @@ from typing import LiteralString, cast
 import psycopg
 from batten.postgres.audit import COMPONENT as AUDIT
 from batten.postgres.identity import COMPONENT as IDENTITY
+from batten.postgres.jobs import COMPONENT as JOBS
 from batten.postgres.messaging import COMPONENT as MESSAGING
 from batten.postgres.model import COMPONENT as MODEL
 from batten.postgres.notify import COMPONENT as NOTIFY
@@ -34,6 +35,7 @@ TEMPLATE_COMPONENTS = (
     MODEL,
     TRANSFERS,
     IDENTITY,
+    JOBS,
 )
 
 
