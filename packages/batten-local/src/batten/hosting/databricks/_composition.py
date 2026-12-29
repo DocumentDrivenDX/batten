@@ -39,6 +39,7 @@ async def hosted_composition(
     provider: Execution,
     family: StoreFamily | None = None,
     served: Served | None = None,
+    stage: bool = True,
 ) -> tuple[Execution, LateHost, HostCapabilities | None]:
     gate = LateHost()
     if not deployment.composed:
@@ -48,9 +49,10 @@ async def hosted_composition(
     built = await compose_capabilities(
         deployment, bindings, credentials, capture, provider, gate, family, served
     )
-    bind_staging(
-        provider, built.capabilities.permissions.stage_status, bindings.messaging
-    )
+    if stage:
+        bind_staging(
+            provider, built.capabilities.permissions.stage_status, bindings.messaging
+        )
     return built.execution, gate, built.capabilities
 
 

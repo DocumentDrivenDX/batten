@@ -11,6 +11,7 @@ from ._values import JobsError, JobSpec, RunRecord, ScheduleSpec
 GRACE = timedelta(seconds=60)
 MAX_STEPS = 100_000
 Access = Callable[[ScheduleSpec], Awaitable[bool]]
+Ended = Callable[[RunRecord, str, str | None], Awaitable[None]]
 
 
 def firing_key(schedule: str, at: datetime) -> str:
@@ -74,6 +75,7 @@ class Supervisor:
         clock: Clock = lambda: datetime.now(UTC),
         access: Access | None = None,
         capacity: int = 4,
+        ended: Ended | None = None,
     ) -> None:
         self._specs: dict[str, JobSpec] = {job.id: job for job in jobs}
         self._for_schedule: dict[str, JobSpec] = {}
@@ -85,9 +87,10 @@ class Supervisor:
         self._store, self._executor, self._clock = store, executor, clock
         self._schedules = tuple(schedules)
         self._rules = {s.id: recurrence(s.when, s.timezone) for s in schedules}
-        self._access, self._capacity = access, capacity
+        self._access, self._capacity, self._ended = access, capacity, ended
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._last: dict[str, datetime] = {}
+        self._abandoned = False
 
     async def tick(self) -> None:
         now = self._clock()
@@ -99,9 +102,19 @@ class Supervisor:
     async def recover(self) -> list[str]:
         return await self._store.interrupt_running(self._clock())
 
+    def job_ids(self) -> frozenset[str]:
+        return frozenset(
+            spec.id for spec in (*self._specs.values(), *self._for_schedule.values())
+        )
+
+    def abandon(self) -> None:
+        self._abandoned = True
+        for task in self._tasks.values():
+            task.cancel()
+
     async def drain(self) -> None:
         while self._tasks:
-            await asyncio.gather(*list(self._tasks.values()))
+            await asyncio.wait(list(self._tasks.values()))
 
     async def run_forever(self, interval: float = 15.0) -> None:
         while True:
@@ -191,10 +204,14 @@ class Supervisor:
         except TimeoutError:
             state, code = "timed_out", "run_timeout"
         except asyncio.CancelledError:
+            if self._abandoned:
+                raise
             state, code = "cancelled", "cancelled"
         except Exception:
             state, code = "failed", "execution_error"
         await self._store.finish(record.run_id, state, code, self._clock())
+        if self._ended is not None:
+            await self._ended(record, state, code)
 
 
 __all__ = ["ScheduleState", "Supervisor", "due_firings", "firing_key"]

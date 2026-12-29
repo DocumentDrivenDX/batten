@@ -37,6 +37,7 @@ from ._composition import hosted_composition, storage_lifecycle
 from ._credentials import CEILING_SECONDS
 from ._deployment import Deployment
 from ._invited import InvitedPeople, LateHost, Served, caller_of
+from ._scheduler import scheduling
 from ._signed import signed_person
 from ._stage import (
     ServedApplication,
@@ -322,24 +323,32 @@ class Serving:
                                 capabilities,
                             ) as runtime,
                         ):
-                            yield Running(
-                                host,
+                            async with scheduling(
+                                deployment,
+                                self.identities,
+                                provider,
                                 log,
-                                root,
                                 live,
                                 family,
-                                agents,
-                                runtime,
-                                capabilities,
-                                person_purposes(deployment, live),
-                                (
-                                    provider.installed_unchanged
-                                    if isinstance(
-                                        provider, (ServedTables, ServedApplication)
-                                    )
-                                    else None
-                                ),
-                            )
+                            ):
+                                yield Running(
+                                    host,
+                                    log,
+                                    root,
+                                    live,
+                                    family,
+                                    agents,
+                                    runtime,
+                                    capabilities,
+                                    person_purposes(deployment, live),
+                                    (
+                                        provider.installed_unchanged
+                                        if isinstance(
+                                            provider, (ServedTables, ServedApplication)
+                                        )
+                                        else None
+                                    ),
+                                )
             finally:
                 self.identities.open_door(None)
                 self.identities.first_admissions = None

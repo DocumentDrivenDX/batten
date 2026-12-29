@@ -50,7 +50,7 @@ from ._graphql_guard import MIN_RESPONSE_BYTES
 from ._graphql_route import graphql_routes
 from ._installed import InstalledPeople
 from ._invited import LocalPeople, local_invited
-from ._jobs import LocalJobs
+from ._jobs import HostExecutor, LocalJobs
 from ._notify import build_notify
 from ._observations import LocalObservations
 from ._people import bind_people
@@ -470,6 +470,7 @@ __all__ = [
     "CapabilityProfile",
     "GraphqlExposure",
     "GraphqlOperation",
+    "HostExecutor",
     "LocalApplication",
     "LocalInvitations",
     "LocalRuntime",

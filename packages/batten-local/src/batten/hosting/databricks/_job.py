@@ -3,12 +3,15 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 
+from batten.capabilities import HostCapabilities
 from batten.contracts import (
     Execution,
+    HostConfig,
     HostServices,
     Observations,
     OperationCall,
@@ -16,10 +19,10 @@ from batten.contracts import (
 )
 from batten.hosting.local.artifacts import parse_json, warn_refused
 from batten.postgres import StoreFamily
-from batten.runtime import create_host
+from batten.runtime import Host, create_host
 
 from ._capabilities import DatabricksBindings, default_bindings
-from ._composition import hosted_execution
+from ._composition import hosted_composition
 from ._deployment import EMBEDDED, Deployment
 from ._platforms import platform_named
 from ._stage import entitlement_source
@@ -92,6 +95,8 @@ def own_entry(text: str) -> tuple[str, str] | None:
 
 
 def check_entry(deployment: Deployment, own: bool) -> None:
+    if deployment.jobs is not None and deployment.jobs.scheduled:
+        raise ValueError("the host runs these jobs itself, not as a Databricks job")
     if own:
         if deployment.mode != EMBEDDED:
             raise ValueError("the deployment was not prepared for an embedded host")
@@ -105,6 +110,38 @@ def check_entry(deployment: Deployment, own: bool) -> None:
             " batten.hosting.databricks.embedded.job_main"
             " (job-definitions --entry-point PACKAGE:NAME)"
         )
+
+
+@asynccontextmanager
+async def job_host(
+    deployment: Deployment,
+    provider: Execution,
+    observations: Observations,
+    bindings: DatabricksBindings | None,
+    family: StoreFamily | None,
+    identity: DatabricksIdentities,
+    config: HostConfig,
+    stage: bool = True,
+) -> AsyncGenerator[tuple[Host, HostCapabilities | None], None]:
+    execution, gate, capabilities = await hosted_composition(
+        deployment,
+        bindings,
+        identity.credentials,
+        observations,
+        provider,
+        family,
+        stage=stage,
+    )
+    host = create_host(
+        config,
+        HostServices(identity, observations, execution, "owned"),
+        entitlement_source(deployment, provider, identity),
+    )
+    gate.bind(host)
+    async with host:
+        if not await host.admit(deployment.artifact):
+            raise RuntimeError("hosted release admission refused")
+        yield host, capabilities
 
 
 async def run_job(
@@ -125,18 +162,15 @@ async def run_job(
         replace(deployment, group_roles={}, admitting=frozenset(), group_names=None),
         platform=platform_named(deployment.platform),
     )
-    execution, gate = await hosted_execution(
-        deployment, bindings, identity.credentials, observations, provider, family
-    )
-    host = create_host(
+    async with job_host(
+        deployment,
+        provider,
+        observations,
+        bindings,
+        family,
+        identity,
         deployment.job_config,
-        HostServices(identity, observations, execution, "owned"),
-        entitlement_source(deployment, provider, identity),
-    )
-    gate.bind(host)
-    async with host:
-        if not await host.admit(deployment.artifact):
-            raise RuntimeError("hosted release admission refused")
+    ) as (host, _):
         actor = identity.batch_actor()
         scope = await host.open_scope(
             actor,

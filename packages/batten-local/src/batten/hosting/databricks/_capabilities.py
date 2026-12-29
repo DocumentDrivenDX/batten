@@ -35,6 +35,7 @@ from batten.capabilities.compose import (
 )
 from batten.contracts import Actor, Execution, InstalledPerson, Observations
 from batten.governed import Credentials, Executor
+from batten.jobs import StoreBackend
 from batten.jobs.databricks import DatabricksJobs, JsonFactories
 from batten.messaging import Limits as MessagingLimits
 from batten.messaging import PayloadCodec
@@ -63,6 +64,7 @@ from ._browser import BrowserOperator, bound_hosts, browser_binding, check_brows
 from ._deployment import Deployment
 from ._egress import PersonExchange, with_person
 from ._invited import Served, invitations_binding
+from ._jobs_plan import run_store
 from ._notify import notify_binding
 from ._people import PinnedRoster
 from ._platform import PlatformOperator, platform_binding
@@ -293,7 +295,7 @@ async def compose_capabilities(
             governed=None
             if bindings.governed is None
             else GovernedBindingConfig(bindings.governed, credentials),
-            jobs=_jobs(deployment, bindings),
+            jobs=_jobs(deployment, bindings, family),
             batch_tables=batch_tables(execution),
             storage=bindings.storage,
             people=PeopleBindingConfig(PinnedRoster(deployment, served)),
@@ -399,10 +401,19 @@ async def _browser(
 
 
 def _jobs(
-    deployment: Deployment, bindings: DatabricksBindings
+    deployment: Deployment, bindings: DatabricksBindings, family: StoreFamily | None
 ) -> JobsBindingConfig | None:
     plan = deployment.jobs
-    if plan is None or bindings.jobs_api is None or bindings.jobs_task is None:
+    if plan is not None and plan.scheduled:
+        if family is None:
+            raise ValueError("scheduled jobs need the stores binding")
+        return JobsBindingConfig(StoreBackend(run_store(family)))
+    if (
+        plan is None
+        or plan.prefix is None
+        or bindings.jobs_api is None
+        or bindings.jobs_task is None
+    ):
         return None
     tasks = JsonFactories(bindings.jobs_task)
     backend = DatabricksJobs(

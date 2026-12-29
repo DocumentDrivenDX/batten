@@ -19,7 +19,6 @@ from ._authors import check_authors
 from ._channels import PROFILE as PROFILE
 from ._channels import declared_settings
 from ._documents import (
-    SERVICE,
     admitting_groups,
     bounded,
     digest,
@@ -30,6 +29,10 @@ from ._documents import (
 )
 from ._group_names import GroupNames, group_names
 from ._invited import InvitationsPlan, invitations_plan
+from ._jobs_plan import HOST_TIMEOUT_SECONDS as HOST_TIMEOUT_SECONDS
+from ._jobs_plan import NOTICE_TEMPLATE, SCHEDULER_PROVIDER, jobs_plan
+from ._jobs_plan import JobsPlan as JobsPlan
+from ._jobs_plan import jobs_binding as jobs_binding
 from ._profiles import APPS, LOCK, cohort_profile
 from ._profiles import MCP_LOCK as MCP_LOCK
 from ._profiles import installed_cohort as installed_cohort
@@ -46,7 +49,6 @@ REQUIREMENT = {
     "required": True,
 }
 JOBS_MODULE = {"id": "batten.databricks.jobs", "version": "0.1.0"}
-JOBS_PROVIDER = "batten.jobs.databricks"
 JOBS_REQUIREMENTS = {
     "jobs": "batten.jobs.runs",
     "schedules": "batten.jobs.schedules",
@@ -73,7 +75,6 @@ CAPABILITY_REQUIREMENTS = {
     "invitations": "batten.invitations",
 }
 REQUIREMENTS = {**JOBS_REQUIREMENTS, **CAPABILITY_REQUIREMENTS}
-HOST_TIMEOUT_SECONDS = 30.0
 STANDALONE, EMBEDDED = "standalone", "embedded"
 RENDERER = {STANDALONE: ("app.js", "app.css"), EMBEDDED: ()}
 
@@ -206,6 +207,16 @@ class Deployment:
     def __post_init__(self) -> None:
         for function in sorted(self.jobs.functions if self.jobs else ()):
             self.job_seconds(function)
+        channels = self.settings.get("channels")
+        found = [
+            c
+            for c in (channels if isinstance(channels, list) else [])
+            if isinstance(c, dict) and NOTICE_TEMPLATE in (c.get("templates") or ())
+        ]
+        if self.jobs is not None and self.jobs.scheduled and len(found) > 1:
+            raise ValueError(
+                f"more than one channel declares the {NOTICE_TEMPLATE} template"
+            )
 
     @property
     def composed(self) -> bool:
@@ -216,7 +227,7 @@ class Deployment:
         return HostConfig(
             self.artifact,
             self.operations,
-            1,
+            1 if self.jobs is None else self.jobs.concurrency,
             HOST_TIMEOUT_SECONDS,
             max_job_seconds=None if self.jobs is None else self.jobs.max_seconds,
         )
@@ -226,23 +237,6 @@ class Deployment:
         declared = [j.timeout_ms for j in jobs if j.function == function]
         timeout_ms = min((ms for ms in declared if ms is not None), default=None)
         return job_limit(self.job_config, function, timeout_ms)
-
-
-@dataclass(frozen=True)
-class JobsPlan:
-    jobs: tuple[JobSpec, ...]
-    schedules: tuple[ScheduleSpec, ...]
-    prefix: str
-    run_as: str
-    resource: str
-    max_seconds: int | None = None
-
-    @property
-    def functions(self) -> frozenset[str]:
-        return frozenset(
-            [job.function for job in self.jobs]
-            + [schedule.function for schedule in self.schedules]
-        )
 
 
 def job_requirements(requires: object) -> dict[str, dict[str, Any]]:
@@ -302,20 +296,6 @@ def parse_plan(
     return jobs, schedules
 
 
-def jobs_binding(
-    consumer: dict[str, str], requirement: str, resource: str, settings: object
-) -> dict[str, Any]:
-    return {
-        "consumer": consumer,
-        "requirement": requirement,
-        "provider": JOBS_PROVIDER,
-        "placement": "remote-worker",
-        "ownership": "borrowed",
-        "resource": resource,
-        "settings": settings,
-    }
-
-
 def load(directory: Path, archive: Path, approved_environment: str) -> Deployment:
     env_raw, env = descriptor(directory, "environment")
     if digest(env_raw) != approved_environment:
@@ -371,6 +351,7 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
         host["bindings"],
         count,
         composed
+        or any(b.get("provider") == SCHEDULER_PROVIDER for b in host["bindings"])
         or data.shared
         or "groupRoles" in env
         or "groupNames" in env
@@ -398,12 +379,19 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
     people = principals(env, release.roles, admitting=bool(admitting))
     operations = release.names
     bindings = host["bindings"]
-    plan = _jobs_plan(bindings[1:count], jobs_extras, consumer, operations, people)
+    plan = jobs_plan(
+        bindings[1:count],
+        parse_plan(jobs_extras, operations),
+        jobs_extras,
+        consumer,
+        people,
+    )
     _check_functions(plan, release.jobs)
     stores = check_declared(
         set(extras),
         stores_plan(bindings[count:], consumer, resource),
         embedded=host["mode"] == EMBEDDED,
+        scheduled=plan is not None and plan.scheduled,
     )
     settings = declared_settings(extras, release.command, stores)
     if admitting:
@@ -444,46 +432,6 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
         approved_environment,
         platform=host["platform"],
     )
-
-
-def _jobs_plan(
-    bindings: list[Any],
-    extras: dict[str, dict[str, Any]],
-    consumer: dict[str, str],
-    operations: tuple[str, ...],
-    people: dict[str, dict[str, Any]],
-) -> JobsPlan | None:
-    services = [name for name in people if SERVICE.fullmatch(name)]
-    if not extras:
-        if services:
-            raise ValueError("service principal without a jobs requirement")
-        return None
-    jobs, schedules = parse_plan(extras, operations)
-    first = object_fields(
-        bindings[0],
-        "consumer requirement provider placement ownership resource settings",
-        "binding",
-    )
-    limited = isinstance(first["settings"], dict) and "maxSeconds" in first["settings"]
-    settings = object_fields(
-        first["settings"],
-        "prefix runAs" + (" maxSeconds" if limited else ""),
-        "jobs settings",
-    )
-    ceiling = settings.get("maxSeconds")
-    prefix, run_as, resource = settings["prefix"], settings["runAs"], first["resource"]
-    if (
-        not isinstance(prefix, str)
-        or not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", prefix)
-        or run_as not in services
-        or services != [run_as]
-        or (limited and (type(ceiling) is not int or ceiling < HOST_TIMEOUT_SECONDS))
-        or not isinstance(resource, str)
-        or not re.fullmatch(r"jobs:[\w./-]+", resource)
-        or bindings != [jobs_binding(consumer, n, resource, settings) for n in extras]
-    ):
-        raise ValueError("unsupported jobs binding")
-    return JobsPlan(jobs, schedules, prefix, run_as, resource, ceiling)
 
 
 def _check_functions(plan: JobsPlan | None, allowed: frozenset[str] | None) -> None:

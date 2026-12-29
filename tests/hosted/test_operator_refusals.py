@@ -188,7 +188,7 @@ def test_a_rejected_pooled_login_is_a_code_in_the_log_too(
             DataBinding(),
             stores=STORES,
             artifact=ARTIFACT,
-            jobs=object(),
+            jobs=SimpleNamespace(scheduled=False),
             composed=False,
             own_operations=False,
             hooks=None,

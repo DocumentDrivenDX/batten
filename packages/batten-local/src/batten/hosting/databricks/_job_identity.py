@@ -5,8 +5,9 @@ from typing import cast
 from batten.contracts import Actor
 from batten.hosting.local.artifacts import may_call
 
-from ._deployment import Deployment, JobsPlan
+from ._deployment import Deployment
 from ._invited import joined_operations
+from ._jobs_plan import JobsPlan
 
 
 class JobIdentity:

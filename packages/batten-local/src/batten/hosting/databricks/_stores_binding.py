@@ -141,8 +141,14 @@ def _audiences(value: object) -> dict[str, Audience]:
 
 
 def check_declared(
-    declared: set[str], plan: StoresPlan | None, *, embedded: bool = False
+    declared: set[str],
+    plan: StoresPlan | None,
+    *,
+    embedded: bool = False,
+    scheduled: bool = False,
 ) -> StoresPlan | None:
+    if scheduled and (plan is None or "jobs" not in plan.components):
+        raise ValueError("scheduled jobs need the stores binding to list jobs")
     if embedded and (plan is None or "audit" not in plan.components):
         raise ValueError("an embedded host needs the stores binding to list audit")
     if "channels" in declared and (plan is None or plan.notify is None):

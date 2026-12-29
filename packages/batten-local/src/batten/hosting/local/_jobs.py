@@ -4,16 +4,23 @@ import asyncio
 import contextlib
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC
+from typing import Protocol
 
 from batten.asgi import LocalIdentities
-from batten.contracts import OperationCall
+from batten.contracts import Actor, OperationCall
 from batten.jobs import JobSpec, RunRecord, ScheduleSpec, StoreBackend, Supervisor
 from batten.jobs.sqlite import SqliteStore
 from batten.runtime import Host, job_limit
 
 
+class ServiceActors(Protocol):
+    def service(self, subject: str) -> Actor | None: ...
+
+    def release(self, actor: Actor) -> None: ...
+
+
 class HostExecutor:
-    def __init__(self, host: Host, identities: LocalIdentities, subject: str) -> None:
+    def __init__(self, host: Host, identities: ServiceActors, subject: str) -> None:
         self._host, self._identities, self._subject = host, identities, subject
 
     async def run(
