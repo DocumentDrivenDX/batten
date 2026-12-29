@@ -22,15 +22,19 @@ class FakeWorkspace:
     Entering it starts the server and points this process at it with `env()`; leaving it
     puts every variable back. The server can run in a process of its own instead
     (`python -m batten.testing.workspace up --state DIR`). Its Python interface sets up,
-    inspects and breaks things; it never answers a call."""
+    inspects and breaks things; it never answers a call. `apps` is a dict of App name to
+    (url, creator) that `GET /api/2.0/apps/{name}` answers from; a test fills it in later."""
 
     def __init__(
         self,
         *,
         principal: str | None = None,
         people: Mapping[str, Me] | None = None,
+        apps: dict[str, tuple[str, str]] | None = None,
     ) -> None:
         self._state = State()
+        if apps is not None:
+            self._state.apps = apps
         self._principals: dict[str, str] = {}
         self._default = principal
         for token, person in (people or {}).items():
@@ -95,8 +99,9 @@ class FakeWorkspace:
     ) -> dict[str, str]:
         """The variables that point a process at this workspace, signed in as `principal`
         (the first one given when omitted). Given a directory as `shim`, it writes a
-        `databricks` command there that answers `auth token --profile P --output json` from
-        this workspace, and puts the directory first on `PATH`."""
+        `databricks` command there, with the settings it reads beside it, that answers
+        `auth token` and `apps get` from this workspace, and puts the directory first on
+        `PATH`."""
         chosen = principal or self._default
         found = {
             "DATABRICKS_HOST": self.url,
@@ -111,7 +116,15 @@ class FakeWorkspace:
                 "DATABRICKS_CLIENT_SECRET": self._principals[chosen],
             }
         if shim is not None:
-            write_shim(shim)
+            write_shim(
+                shim,
+                {
+                    "url": self.url,
+                    "client_id": chosen or "",
+                    "client_secret": self._principals.get(chosen or "", ""),
+                    "ca": str(self.ca_file),
+                },
+            )
             found["PATH"] = f"{shim}{os.pathsep}{os.environ.get('PATH', '')}"
         return found
 

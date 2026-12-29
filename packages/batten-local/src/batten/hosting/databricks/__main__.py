@@ -41,6 +41,7 @@ from ._job import check_entry, own_entry, wheel_task
 from ._job_command import job_command
 from ._job_principal import application_id
 from ._job_settings import for_definition
+from ._mcp_bridge import mcp_bridge_command
 from ._permissions_cli import permissions_command
 from ._person_cli import person_release_command
 from ._platform_cli import platform_command
@@ -295,6 +296,7 @@ def main() -> None:
     commands = {
         "job": job_command,
         "job-definitions": definitions_command,
+        "mcp-bridge": mcp_bridge_command,
         "permissions": lambda argv: permissions_command(argv, admit_operator),
         "stores-migrate": stores_migrate_command,
         **data_commands(admit, admit_operator),

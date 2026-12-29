@@ -1458,6 +1458,28 @@ A name can be removed only when the platform no longer has what it covered. This
 PostgreSQL 18. These commands have not run on Lakebase; a rehearsal there made the same change with UMF's own
 function.
 
+## Reach an App's MCP server from your own tools
+
+`batten-databricks mcp-bridge --profile P --app NAME` is a stdio server for a person's own MCP client. It
+asks the workspace for the App (`databricks apps get NAME --profile P`), then relays each message to
+`https://<the App's origin>/mcp` with the person's workspace sign-in (`databricks auth token --profile P`)
+and sends nothing else of its own. It needs the `mcp` extra of `novirhyza-batten-local` and the
+`databricks` CLI on `PATH`, and it runs in your own environment, in neither locked host profile. The
+person signs in first with `databricks auth login --profile P`; the bridge never prompts, opens no
+browser and keeps no token on disk. It sets `DATABRICKS_*` to nothing for both CLI calls, so the profile
+is the only source of the workspace and the sign-in. An expired token, or a `401` or redirect from the
+proxy, is fetched again once; a second refusal answers `sign-in needed: databricks auth login --profile P
+(App NAME)`. No redirect is followed. A call that carries a file may take up to 15 minutes and 12 MiB each
+way, if the App's own limits allow it.
+
+**Name only an App you would trust with your workspace identity.** The bridge sends your whole workspace
+token to the Apps proxy of the App you name, not a token scoped to that App, and an App in the workspace
+that is not Batten's, or is owned by someone else, may receive it. At start the bridge prints the App's
+name and its creator to stderr; read them.
+
+The App's `/mcp` route is not built, so until it is the bridge reaches no Batten App. What a workspace run
+has not shown is listed in SD-046.
+
 ## Reference
 
 Every public name of `batten.contracts` and `batten.runtime` is in the [API reference](api-reference.md). The PostgreSQL stores of a deployed host are in [PostgreSQL stores](postgres-services.md).

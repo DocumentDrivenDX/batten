@@ -9,7 +9,7 @@ from pathlib import Path
 
 import trustme
 
-from ._registry import INDEX
+from ._registry import find
 from ._routes import Reply, Request, bearer
 from ._state import State
 
@@ -83,7 +83,7 @@ def answer(
     failed = state.faulted(method, path)
     if failed is not None:
         return failed, {"error_code": "INTERNAL_ERROR", "message": "fault set by test"}
-    route = INDEX.get((method, path))
+    route = find(method, path)
     if route is None:
         return 404, {"error_code": "ENDPOINT_NOT_FOUND", "message": f"no route {path}"}
     who = state.who(bearer(authorization))

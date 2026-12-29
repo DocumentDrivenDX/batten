@@ -51,7 +51,7 @@ def test_rest_over_cli_refuses_redirects_while_sending_the_operator_token(
         monkeypatch.setattr(
             _signin,
             "run_cli",
-            lambda argv, cwd: json.dumps({"access_token": "FAKE-TOKEN"}),
+            lambda argv, cwd, **_: json.dumps({"access_token": "FAKE-TOKEN"}),
         )
         call = _platform_cli.rest_over_cli("https://workspace.example", "dev")
         with pytest.raises(OSError, match="workspace call failed: 302"):

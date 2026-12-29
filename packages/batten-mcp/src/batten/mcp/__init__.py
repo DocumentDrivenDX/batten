@@ -8,6 +8,7 @@ from ._catalog import (
     parse_catalog,
 )
 from ._http import McpHttp
+from ._relay import relay_stdio
 from ._server import (
     BATTEN_MCP_NAMESPACE,
     KEY_META,
@@ -29,5 +30,6 @@ __all__ = [
     "check_catalog",
     "mcp_key",
     "parse_catalog",
+    "relay_stdio",
     "serve_stdio",
 ]
