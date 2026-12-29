@@ -92,7 +92,9 @@ def prepare(fake: LakebaseFake, database: str) -> None:
 
 
 async def publish(host: Host, sender: str, text: str, to: str) -> None:
-    sent = await host.call(sender, "submit", f"key-{text}", title=f"{to}|{text}")
+    """`to` is a person's login; the message is addressed to their permanent id."""
+    named = "workspace-user:" + SUBJECTS[to].split("@")[0]
+    sent = await host.call(sender, "submit", f"key-{text}", title=f"{named}|{text}")
     assert sent.status_code == 200, sent.text
 
 

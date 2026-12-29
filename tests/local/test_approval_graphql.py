@@ -13,9 +13,10 @@ from approval_desk.cli import application
 from approval_desk.exposure import API_DIGEST
 from approval_desk.operations import ApprovalOperations
 from batten.capabilities import Hook
-from batten.contracts import Actor, OperationCall
+from batten.contracts import Actor, InstalledPerson, OperationCall
 from batten.entitlements import EntitlementRow
 from batten.hosting.local import LocalRuntime, LocalSettings
+from fixture_people import installed
 from starlette.testclient import TestClient
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -115,13 +116,17 @@ def desk(
     body_bytes: int = 65536,
 ) -> tuple[LocalRuntime, Memory]:
     memory = memory or Memory()
-    definition = replace(application(MODEL, ASSETS), execution=_execution(memory))
+    base = application(MODEL, ASSETS)
+    roles = {role: login for login, role in base.native_people.items()}
+    people = installed(roles)
+    definition = replace(base, execution=_execution(memory, people))
     if hooks:
         definition = replace(definition, hooks=hooks)
     runtime = LocalRuntime(
         definition, LocalSettings(tmp_path, 8820, 4, 30, body_bytes, 8, 60)
     )
     setattr(runtime.tables, "entitlement_rows", _seeded_rows)
+    runtime.identities.ids = {person.login: person.id for person in people.values()}
     return runtime, memory
 
 
@@ -129,9 +134,11 @@ async def _seeded_rows(*_: object) -> list[EntitlementRow]:
     return [EntitlementRow("group", "reviewers", "decide", "request", "*", "allow")]
 
 
-def _execution(memory: Memory):
-    def execution(_tables: object, subjects: Mapping[str, str]) -> ApprovalOperations:
-        return ApprovalOperations(memory, subjects)
+def _execution(memory: Memory, people: Mapping[str, InstalledPerson]):
+    def execution(
+        _tables: object, _opened: Mapping[str, InstalledPerson]
+    ) -> ApprovalOperations:
+        return ApprovalOperations(memory, people)
 
     return execution
 
@@ -318,7 +325,7 @@ def test_host_starts_when_the_lintel_extra_is_missing(tmp_path: Path) -> None:
 
 async def test_plain_string_results_stay_unwrapped() -> None:
     memory = Memory()
-    operations = ApprovalOperations(memory, {"approval_alex": "alex"})
+    operations = ApprovalOperations(memory, installed({"approval_alex": "alex"}))
     actor = Actor("alex")
     listed = await operations.invoke(OperationCall("list", {}, actor))
     submitted = await operations.invoke(

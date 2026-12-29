@@ -204,11 +204,10 @@ It replaces whatever the caller or a transport passed, so it cannot be forged, a
 `proceed` keeps it. The signer calls the same method, so the subject signed for a call and
 `call.person_id` are the same string.
 
-- It is `None` for a batch or service actor, for an identity service without the method, and, when
-  this is merged, on an installation with a database role per person, where the host signs nothing
-  and `permanent_id` returns `None`. [SD-042](SD-042-which-id-a-grant-names.md) slice 1 sets it
-  there too; until that lands, code written for both profiles must not take `None` there to mean
-  anything but "not set". On a shared installation a person's call that reaches
+- It is `None` for a batch or service actor, for an identity service without the method, and when
+  the host can name no id. On an installation with a database role per person the host signs nothing,
+  but `permanent_id` returns the person's id there too ([SD-042](SD-042-which-id-a-grant-names.md)
+  slice 1), the value their grants name; owner columns there hold native role names. On a shared installation a person's call that reaches
   application code always has it, because the gate refuses a person who has none (`no_permanent_id`).
 - Each host returns the id from one method, but the string is made in three places, one for each kind
   of person: `workspace-user:<digits>` in `_admission.permanent` for a person on the Databricks

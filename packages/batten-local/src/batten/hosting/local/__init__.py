@@ -23,6 +23,7 @@ from batten.contracts import (
     Actor,
     HostConfig,
     HostServices,
+    InstalledPerson,
 )
 from batten.entitlements import EntitlementSource, parse_entitlements
 from batten.hosting.invited import LateHost
@@ -47,6 +48,7 @@ from ._cookie import CookieSource
 from ._directory import people_directory
 from ._graphql_guard import MIN_RESPONSE_BYTES
 from ._graphql_route import graphql_routes
+from ._installed import InstalledPeople
 from ._invited import LocalPeople, local_invited
 from ._jobs import LocalJobs
 from ._notify import build_notify
@@ -54,6 +56,7 @@ from ._observations import LocalObservations
 from ._people import bind_people
 from ._permissions import bind_permissions
 from ._profile import CapabilityProfile, PermissionsProfile, load_profile
+from ._seeds import refuse_person_seeds
 from ._server import GRACE_SECONDS, Drain, ReadyServer
 from ._settings import LocalSettings
 from ._shared import SharedStore, signed
@@ -117,8 +120,12 @@ class LocalRuntime:
             application, self.identities, self.tables, self.observations
         )
         self._shared = SharedStore(self.tables, application.artifact.id)
-        subjects = {r: s for s, r in application.native_people.items()}
-        execution = application.execution(self.tables.provider, subjects)
+        self._ids = self.tables.candidate_ids({
+            *self._inside(),
+            *application.native_people,
+        })
+        self._installed = InstalledPeople()
+        execution = application.execution(self.tables.provider, self._installed)
         gate = LateHost()
         composed = compose(
             gate,
@@ -199,7 +206,7 @@ class LocalRuntime:
                 settings.grants, subjects, ids
             ),
             lambda actor: {g for g, m in memberships.items() if actor.subject in m},
-            self.identities.person,
+            self.identities.permanent_id,
         )
 
     def mount(self, *routes: BaseRoute, drain: Drain | None = None) -> None:
@@ -265,6 +272,8 @@ class LocalRuntime:
         self, *, prepared: PreparedLocalInstall | None = None, shared: bool = False
     ) -> None:
         app = self.application
+        if self._entitled is not None:
+            refuse_person_seeds(app.model, self._entitled.grants)
         await initialize(
             self.settings.data,
             app.model,
@@ -308,6 +317,7 @@ class LocalRuntime:
                 await self.tables.open(signed(self.identities))
                 if self._entitled is not None:
                     await self.tables.entitlement_rows(self._entitled.grants, (), ())
+                    await self.tables.refuse_malformed_persons(self._entitled.grants)
             await self._open_people()
             if self._agents is not None:
                 await self._agents.open()
@@ -332,13 +342,27 @@ class LocalRuntime:
             raise
 
     async def _open_people(self) -> None:
+        ids = self.tables.permanent_ids(self._ids, self._ids)
+        if any(ids[subject] != found for subject, found in self._ids.items()):
+            raise ValueError(
+                "the installed person ids changed since the host was built"
+            )
+        self.identities.ids = ids
         if self.tables.shared:
-            self.identities.ids = self.tables.permanent_ids(self._inside())
             await self._shared.open(self.identities, self.observations)
-        elif self.tables.subjects != {
+            return
+        roles = {
             role: subject for subject, role in self.application.native_people.items()
-        }:
+        }
+        if self.tables.subjects != roles:
             raise ValueError("installed native identity profile changed")
+        self._installed.fill({
+            role: InstalledPerson(ids[subject], subject)
+            for role, subject in roles.items()
+        })
+
+    def person_id(self, login: str) -> str | None:
+        return self.identities.ids.get(login)
 
     def _storage_providers(self) -> tuple[StorageProvider, ...]:
         binding = self.application.storage
@@ -392,6 +416,7 @@ class LocalRuntime:
                 self.cookies.actor,
                 keepalive=self.application.realtime_keepalive,
                 audit=audit_to(self.observations),
+                person=self.identities.permanent_id,
             ),
         )
 

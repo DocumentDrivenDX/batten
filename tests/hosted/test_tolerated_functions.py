@@ -27,6 +27,7 @@ from batten.umf_postgres.local.tables import (
     install_tables,
     plan_upgrade,
 )
+from fixture_people import installed
 from hosted_fixtures import lakebase_fake
 from lakebase_fake import APP, LakebaseFake
 from marked import documents, mark, reach
@@ -134,7 +135,8 @@ class Desk:
         actor = self.identities.resolve(self.identities.login("alex") or "")
         assert actor is not None
         operations = ApprovalOperations(
-            tables.provider, {r: s for s, r in self.app.native_people.items()}
+            tables.provider,
+            installed({r: s for s, r in self.app.native_people.items()}),
         )
         key = uuid.uuid4().hex if operation == "submit" else None
         return await operations.invoke(

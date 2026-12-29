@@ -4,7 +4,7 @@ import asyncio
 import hashlib
 import json
 import logging
-from collections.abc import AsyncGenerator, Callable, Collection, Sequence
+from collections.abc import AsyncGenerator, Callable, Collection, Mapping, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar, cast
@@ -15,7 +15,11 @@ from batten.entitlements import EntitlementRow
 from batten.tables.batch import BatchDeclaration
 from batten.umf_postgres import NativeBinding, UmfTableProvider, create_umf_provider
 from batten.umf_postgres.batch import UmfBatchTables
-from batten.umf_postgres.entitlement_rows import read_as_batch
+from batten.umf_postgres.entitlement_rows import (
+    count_malformed,
+    read_as_batch,
+    refuse_malformed,
+)
 from batten.umf_postgres.hosted_tables import KEY_PRIVILEGE, READS_KEY
 from batten.umf_postgres.signing import (
     batch_identity,
@@ -30,7 +34,7 @@ from pgserver.postgres_server import get_server
 from psycopg import sql
 
 from ._local_install import PreparedLocalInstall
-from ._local_shared import minted, read_key
+from ._local_shared import candidates, minted, read_key
 
 if TYPE_CHECKING:
     from umf_access.unified import AsyncSession, SessionIdentity
@@ -173,10 +177,13 @@ class LocalTables:
                 shown,
             )
 
-    def permanent_ids(self, subjects: Collection[str]) -> dict[str, str]:
-        if self._signer is None:
-            raise RuntimeError("permanent ids belong to a shared installation")
-        return minted(self.data, self.metadata, subjects)
+    def candidate_ids(self, subjects: Collection[str]) -> dict[str, str]:
+        return candidates(self.data, subjects)
+
+    def permanent_ids(
+        self, subjects: Collection[str], proposed: Mapping[str, str] | None = None
+    ) -> dict[str, str]:
+        return minted(self.data, self.metadata, subjects, proposed)
 
     @asynccontextmanager
     async def administrator(self, login: str) -> AsyncGenerator[str]:
@@ -277,6 +284,17 @@ class LocalTables:
             ids,
             batch_identity() if self._signer is not None else None,
         )
+
+    async def refuse_malformed_persons(self, table: str) -> None:
+        if not self._entitled:
+            raise RuntimeError("the application declares no entitlements")
+        found = await count_malformed(
+            self._session,
+            self.metadata,
+            table,
+            batch_identity() if self._signer is not None else None,
+        )
+        refuse_malformed(found, table)
 
     @property
     def subjects(self) -> dict[str, str]:

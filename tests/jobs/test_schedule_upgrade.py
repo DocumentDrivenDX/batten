@@ -125,7 +125,7 @@ async def test_catch_up_latest_and_interrupted_schedule_firing_do_not_replay_aft
     clock = Clock(T0 + timedelta(minutes=15))
     runner = Trace()
     supervisor = Supervisor(restarted, runner, (), [schedule], clock=clock)
-    assert await supervisor.recover() == 1
+    assert len(await supervisor.recover()) == 1
     await supervisor.tick()
     await supervisor.drain()
     assert runner.ran == []

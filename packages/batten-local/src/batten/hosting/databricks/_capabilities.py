@@ -33,7 +33,7 @@ from batten.capabilities.compose import (
     LateGate,
     compose,
 )
-from batten.contracts import Actor, Execution, Observations
+from batten.contracts import Actor, Execution, InstalledPerson, Observations
 from batten.governed import Credentials, Executor
 from batten.jobs.databricks import DatabricksJobs, JsonFactories
 from batten.messaging import Limits as MessagingLimits
@@ -110,7 +110,9 @@ class DatabricksBindings:
     platform: PlatformOperator | None = None
     browser: BrowserOperator | None = None
     transfers: Transfers | None = None
-    execution: Callable[[TablePort, Mapping[str, str]], Execution] | None = None
+    execution: (
+        Callable[[TablePort, Mapping[str, InstalledPerson]], Execution] | None
+    ) = None
 
 
 def default_bindings(

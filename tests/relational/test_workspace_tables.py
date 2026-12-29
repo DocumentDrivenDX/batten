@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 import uuid
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Mapping
 from pathlib import Path
 from typing import Any, LiteralString, cast
 
@@ -11,11 +11,12 @@ import pytest
 from approval_desk.cli import application
 from approval_desk.operations import ApprovalOperations
 from batten.asgi import LocalIdentities
-from batten.contracts import OperationCall, OperationOutcome
+from batten.contracts import InstalledPerson, OperationCall, OperationOutcome
 from batten.lakebase import LakebaseCredentials
 from batten.umf_postgres.hosted import HostedConnection
 from batten.umf_postgres.hosted_tables import HostedTables, read_installation
 from batten.umf_postgres.local.tables import install_tables
+from fixture_people import installed as installed_people
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
 from workspace_support import conninfo, credential, load, setting
@@ -25,13 +26,19 @@ ROOT = Path(__file__).resolve().parents[2]
 MODEL = ROOT / "examples/approval-desk/model/approval.umf.json"
 
 
-def people(tmp_path: Path) -> tuple[Any, LocalIdentities, dict[str, str]]:
+def people(
+    tmp_path: Path,
+) -> tuple[Any, LocalIdentities, dict[str, InstalledPerson]]:
     assets = tmp_path / "assets"
     assets.mkdir(exist_ok=True)
     (assets / "index.html").write_text("<h1>app</h1>")
     app = application(MODEL, assets)
     identities = LocalIdentities(app.people, max_sessions=32, ttl_seconds=600.0)
-    return app, identities, {r: s for s, r in app.native_people.items()}
+    return (
+        app,
+        identities,
+        installed_people({r: s for s, r in app.native_people.items()}),
+    )
 
 
 class Desk:
@@ -39,7 +46,7 @@ class Desk:
         self,
         tables: HostedTables,
         identities: LocalIdentities,
-        subjects: dict[str, str],
+        subjects: Mapping[str, InstalledPerson],
     ) -> None:
         self.identities = identities
         self.tables = tables

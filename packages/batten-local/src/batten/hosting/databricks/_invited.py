@@ -139,18 +139,7 @@ class Doors(Protocol):
 
     def groups(self, actor: Actor) -> frozenset[str] | None: ...
 
-
-def entitled_as(doors: Doors) -> Callable[[Actor], str]:
-    def person(actor: Actor) -> str:
-        door = doors.invited
-        if door is None or not door.only(doors, actor.subject):
-            return actor.subject
-        held = door.held.entry(actor.subject)
-        if held is None:
-            raise RuntimeError("the person's admission is not known")
-        return str(held["key"])
-
-    return person
+    def permanent_id(self, actor: Actor) -> str | None: ...
 
 
 def caller_of(
@@ -175,7 +164,6 @@ __all__ = [
     "Served",
     "Doors",
     "caller_of",
-    "entitled_as",
     "forwarded",
     "invitations_binding",
     "invitations_plan",

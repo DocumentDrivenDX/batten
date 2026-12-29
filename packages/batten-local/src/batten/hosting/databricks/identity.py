@@ -221,8 +221,6 @@ class DatabricksPersonIdentities:
         return may_call(self._grants, operation, cast(list[str], entry["roles"]))
 
     def permanent_id(self, actor: Actor) -> str | None:
-        if self.first_admissions is None:
-            return None
         found = permanent(self, actor)
         return None if found is None else found[0]
 

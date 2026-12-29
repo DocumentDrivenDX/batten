@@ -268,7 +268,7 @@ async def test_an_invited_person_is_decided_under_their_permanent_id(
     assert await doors.join(await invite(doors.store)) == 200
     assert await doors.get() == 200
     key = doors.key()
-    rows = Rows(room(key, "room-1"), room(ANA.subject, "room-2"))
+    rows = Rows(room(key, "room-1"), room("workspace-user:99", "room-2"))
     served = ServedApplication(cast(Any, rows), cast(Any, None), ROOMS)
     deployment = cast(Deployment, SimpleNamespace(entitlements=ROOMS))
     found = entitlement_source(deployment, served, doors.identity)
@@ -281,6 +281,7 @@ async def test_an_invited_person_is_decided_under_their_permanent_id(
     assert (await decided.decide(ANA, "enter", "room", "room-1")).allowed
     other = await decided.decide(ANA, "enter", "room", "room-2")
     assert other.reason == "not_entitled"
-    assert found.person(Actor("user:bo@example.org")) == "user:bo@example.org"
+    assert found.person(Actor("user:bo@example.org")) is None
+    assert found.person(ANA) == key
     doors.identity.invited = None
-    assert found.person(ANA) == ANA.subject
+    assert found.person(ANA) is None

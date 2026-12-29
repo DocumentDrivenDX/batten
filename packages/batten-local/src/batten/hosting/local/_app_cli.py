@@ -39,6 +39,7 @@ from ._bundle_capabilities import (
     bundle_storage,
 )
 from ._directory import actors_directory
+from ._fixture_ids import fixture_id
 from ._grants import Grants, action_grants, may_call, warn_refused
 from ._observations import LocalObservations
 from ._operations import release_operations
@@ -318,15 +319,17 @@ async def _run(
         root / "application.umf.json",
         allow_ungated_network=args.allow_ungated_network,
     )
-    entitlements = worker_entitlements(
-        extras.entitled.settings,
-        provider,
-        lambda actor: fixture_groups(command.actors, actor),
-    )
     ddl = installation_sql(args, command) if args.init or args.readmit else ()
     stores = bundle_storage(data, extras.resources())
     bound = await asyncio.to_thread(bindings, args.profile or [], stores.binding)
     identities = LocalIdentities(people, max_sessions=128, ttl_seconds=3600.0)
+    identities.ids = {login: fixture_id(login) for login in people}
+    entitlements = worker_entitlements(
+        extras.entitled.settings,
+        provider,
+        lambda actor: fixture_groups(command.actors, actor),
+        identities.permanent_id,
+    )
     if "directory" in extras.settings:
         directory = actors_directory(command.actors, identities.revoked)
         bound = replace(bound, directory=directory)

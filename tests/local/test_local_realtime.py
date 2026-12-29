@@ -39,7 +39,11 @@ def runtime(tmp_path: Path, **changes: object) -> LocalRuntime:
     base = replace(application(MODEL, assets), capability_settings=SETTINGS, **changes)
     (tmp_path / "data").mkdir(exist_ok=True)
     settings = LocalSettings(tmp_path / "data", free_port(), 4, 60.0, 16384, 16, 600.0)
-    return LocalRuntime(base, settings)
+    local = LocalRuntime(base, settings)
+    local.identities.ids = {
+        subject: f"local:{number:032x}" for number, subject in enumerate(base.people)
+    }
+    return local
 
 
 def stream(
@@ -140,10 +144,13 @@ async def test_a_user_channel_reaches_only_the_person_it_is_for(tmp_path: Path) 
             one, two = Reader(alex), Reader(blake)
             await one.until(b": open\n\n")
             await two.until(b": open\n\n")
-            assert broker.publish(broker.spec("inbox"), {"t": 1}, "alex") == 1
+            assert broker.publish(broker.spec("inbox"), {"t": 0}, "alex") == 0
+            alex_id = local.identities.ids["alex"]
+            assert broker.publish(broker.spec("inbox"), {"t": 1}, alex_id) == 1
             assert b'"t": 1' in await one.until(b'"t": 1')
             with pytest.raises(TimeoutError):
                 await asyncio.wait_for(two.until(b'"t": 1'), 0.3)
+            assert b'"t": 0' not in one.seen
 
 
 class Revocable:

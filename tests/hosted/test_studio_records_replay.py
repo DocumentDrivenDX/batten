@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from batten.contracts import Actor, OperationCall, OperationOutcome
+from fixture_people import installed
 from studio_records.hooks import validated_save
 from studio_records.operations import StudioRecords, derived
 
@@ -54,7 +55,7 @@ ANA = Actor("ana")
 
 def machine(rows: dict[str, list[dict[str, str]]]) -> tuple[StudioRecords, Port]:
     port = Port(rows)
-    return StudioRecords(cast(Any, port), {"studio_ana": "ana"}), port
+    return StudioRecords(cast(Any, port), installed({"studio_ana": "ana"})), port
 
 
 async def test_listings_follow_cursors_past_the_first_page() -> None:

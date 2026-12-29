@@ -23,20 +23,23 @@ def realtime_route(
     path: str = "/api/realtime/{channel}",
     *,
     admitted: Admitted | None = None,
+    person: Callable[[Actor], str | None] | None = None,
 ) -> BaseRoute:
-    def person(request: Request) -> Actor | None:
+    def resolve(request: Request) -> Actor | None:
         return getattr(request.state, "actor", None)
 
     async def audit(actor: Actor, channel: str, outcome: str) -> None:
         await audit_to(log())(actor, channel, outcome)
 
-    route = events_route(broker, person, path, keepalive, audit, admitted=admitted)
+    route = events_route(
+        broker, resolve, path, keepalive, audit, admitted=admitted, person=person
+    )
     if admitted is None:
         return route
     inner = cast(Route, route).endpoint
 
     async def gated(request: Request) -> Response:
-        actor = person(request)
+        actor = resolve(request)
         if actor is not None and not await admitted(actor):
             return JSONResponse(
                 {"status": "denied", "code": "denied"},
@@ -55,9 +58,14 @@ def host_built_route(
     log: Callable[[], Observations],
     *,
     admitted: Admitted | None = None,
+    person: Callable[[Actor], str | None] | None = None,
 ) -> list[BaseRoute]:
     if live is None or live.realtime is None:
         return []
     if given is not None and live.realtime is given.realtime:
         return []
-    return [realtime_route(live.realtime.broker, keepalive, log, admitted=admitted)]
+    return [
+        realtime_route(
+            live.realtime.broker, keepalive, log, admitted=admitted, person=person
+        )
+    ]

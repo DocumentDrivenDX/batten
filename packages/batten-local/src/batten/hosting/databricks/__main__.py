@@ -137,6 +137,7 @@ def app_routes(
                 keepalive,
                 log,
                 admitted=identities.still_admitted,
+                person=identities.permanent_id,
             )
         )
     return routes
@@ -198,6 +199,7 @@ def create_app(
                     realtime_keepalive,
                     lambda: started.log,
                     admitted=identities.still_admitted,
+                    person=identities.permanent_id,
                 )
             )
             app.router.routes.extend(transfer_routes(started, "/api/transfers"))

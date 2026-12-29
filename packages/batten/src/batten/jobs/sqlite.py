@@ -242,14 +242,17 @@ class SqliteStore:
 
         return await asyncio.to_thread(self._read, work)
 
-    async def interrupt_running(self, now: datetime) -> int:
-        def work(db: sqlite3.Connection) -> int:
-            cursor = db.execute(
+    async def interrupt_running(self, now: datetime) -> list[str]:
+        def work(db: sqlite3.Connection) -> list[str]:
+            rows = db.execute(
+                "SELECT run_id FROM runs WHERE state = 'running' ORDER BY created_at, rowid"
+            ).fetchall()
+            db.execute(
                 "UPDATE runs SET state = 'failed', code = 'interrupted', "
                 "finished_at = ? WHERE state = 'running'",
                 (_stamp(now),),
             )
-            return cursor.rowcount
+            return [row[0] for row in rows]
 
         return await asyncio.to_thread(self._write, work)
 

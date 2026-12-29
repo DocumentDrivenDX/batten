@@ -115,7 +115,7 @@ async def test_an_outside_person_joins_and_decides_only_the_invited_request(
     shared: Opened,
 ) -> None:
     local = shared.local
-    grant(shared.server, "rowan", "*", "*")
+    grant(shared.server, shared.local.person_id("rowan") or "", "*", "*")
     issued = await shared.call(
         "rowan", "invite", request="r1", email="dana@example.org"
     )
@@ -158,7 +158,7 @@ async def test_a_joined_that_fails_is_logged_and_run_again_at_the_next_read(
     shared: Opened, caplog: pytest.LogCaptureFixture
 ) -> None:
     local, hooks = shared.local, shared.hooks
-    grant(shared.server, "rowan", "*", "*")
+    grant(shared.server, shared.local.person_id("rowan") or "", "*", "*")
     issued = await shared.call(
         "rowan", "invite", request="r1", email="dana@example.org"
     )
@@ -191,7 +191,7 @@ async def test_a_joined_that_fails_is_logged_and_run_again_at_the_next_read(
 @integration
 async def test_another_outside_person_cannot_use_the_link(shared: Opened) -> None:
     local = shared.local
-    grant(shared.server, "rowan", "*", "*")
+    grant(shared.server, shared.local.person_id("rowan") or "", "*", "*")
     issued = await shared.call(
         "rowan", "invite", request="r1", email="dana@example.org"
     )
@@ -212,7 +212,7 @@ async def test_another_outside_person_cannot_use_the_link(shared: Opened) -> Non
 @integration
 async def test_a_person_on_the_roster_is_not_given_a_second_id(shared: Opened) -> None:
     local = shared.local
-    grant(shared.server, "rowan", "*", "*")
+    grant(shared.server, shared.local.person_id("rowan") or "", "*", "*")
     issued = await shared.call("rowan", "invite", request="r1", uses=2)
     token = str(issued.result["token"])
     async with serving(local.asgi(), local.settings.port), client(local) as rowan:
@@ -229,7 +229,7 @@ async def test_a_person_on_the_roster_is_not_given_a_second_id(shared: Opened) -
 @integration
 async def test_a_join_without_a_session_is_refused(shared: Opened) -> None:
     local = shared.local
-    grant(shared.server, "rowan", "*", "*")
+    grant(shared.server, shared.local.person_id("rowan") or "", "*", "*")
     issued = await shared.call("rowan", "invite", request="r1", uses=2)
     body = {"token": str(issued.result["token"]), "fields": {}}
     async with serving(local.asgi(), local.settings.port), client(local) as nobody:
@@ -247,7 +247,7 @@ async def test_a_join_without_a_session_is_refused(shared: Opened) -> None:
 @integration
 async def test_without_the_allowance_nobody_is_invited(closed: Opened) -> None:
     local = closed.local
-    grant(closed.server, "rowan", "*", "*")
+    grant(closed.server, closed.local.person_id("rowan") or "", "*", "*")
     refused = await closed.call(
         "rowan", "invite", request="r1", email="dana@example.org"
     )
@@ -293,17 +293,18 @@ async def test_an_admitted_outside_person_holds_what_their_roles_give() -> None:
     actor = people.resolve(people.login("ana"))
     assert actor is not None
     assert not await people.check(actor, "decide")
-    with pytest.raises(RuntimeError):
-        people.person(actor)
+    assert people.permanent_id(actor) is None
     people.door = cast(InvitedDoor, Door())
     people.grants = {"decide": frozenset({"guest"})}
     assert await people.check(actor, "decide")
     assert not await people.check(actor, "invite")
     assert not people.can("ana", "decide")
-    assert people.person(actor) == "invited:1"
+    assert people.permanent_id(actor) == "invited:1"
     assert people.entry("ana") == {"key": "invited:1", "roles": ["guest"]}
     rowan = people.resolve(people.login("rowan"))
-    assert rowan is not None and people.person(rowan) == "rowan"
+    assert rowan is not None and people.permanent_id(rowan) is None
+    people.ids = {"rowan": "local:" + "a" * 32}
+    assert people.permanent_id(rowan) == "local:" + "a" * 32
     people.revoke("ana")
     assert people.entry("ana") is None and not await people.check(actor, "decide")
 
@@ -394,7 +395,6 @@ def test_an_outside_person_holds_nothing_of_their_own(entry: dict[str, object]) 
 
 
 def test_the_permanent_id_is_one_rule_for_the_runtime_and_the_signer() -> None:
-    from batten.hosting.invited import FirstAdmissions
     from batten.hosting.local._shared import signed
 
     entry = {"profile": {}, "outside": True, "email": "a@example.org", "operations": []}
@@ -409,12 +409,10 @@ def test_the_permanent_id_is_one_rule_for_the_runtime_and_the_signer() -> None:
     assert rowan is not None and ana is not None
     people.ids = {"rowan": "local:" + "a" * 32}
     people.door = cast(InvitedDoor, Door())
-    assert people.permanent_id(rowan) is None and people.permanent_id(ana) is None
-    people.first_admissions = cast(FirstAdmissions, object())
     assert people.permanent_id(rowan) == "local:" + "a" * 32
     assert people.permanent_id(ana) == "invited:1"
     identify = signed(people)
     statement = identify(rowan)
     assert statement is not None and statement.subject == people.permanent_id(rowan)
-    people.first_admissions = None
+    people.ids = {}
     assert people.permanent_id(rowan) is None and identify(rowan) is None

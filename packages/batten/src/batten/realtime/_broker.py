@@ -34,8 +34,11 @@ class Authority(Protocol):
 
 
 class Subscription:
-    def __init__(self, broker: Broker, channel: str, subject: str, size: int) -> None:
+    def __init__(
+        self, broker: Broker, channel: str, subject: str, size: int, person: str
+    ) -> None:
         self._broker, self.channel, self.subject = broker, channel, subject
+        self.person = person
         self._items: deque[Message] = deque()
         self._size, self.dropped = size, 0
         self._ready = asyncio.Event()
@@ -109,18 +112,23 @@ class Broker:
             return False
         return self._guard is None or await self._guard(f"realtime:subscribe:{channel}")
 
-    async def subscribe(self, channel: str, subject: str) -> Subscription:
+    async def subscribe(
+        self, channel: str, subject: str, person: str | None = None
+    ) -> Subscription:
+        """`subject` is checked against the channel's audience; `person`, the permanent
+        id a publish `to=` names, is what the subscription is delivered by (default: `subject`)."""
         self.spec(channel)
         if not await self.permitted(channel, subject):
             raise RealtimeError("permission_denied", channel)
+        key = subject if person is None else person
         held = [who for subs in self._subs.values() for _, who in subs]
         if (
-            held.count(subject) >= self.limits.subscribers_per_subject
+            held.count(key) >= self.limits.subscribers_per_subject
             or len(held) >= self.limits.subscriptions
         ):
             raise RealtimeError("backpressure", channel)
-        sub = Subscription(self, channel, subject, self.limits.queue)
-        self._subs.setdefault(channel, []).append((sub, subject))
+        sub = Subscription(self, channel, subject, self.limits.queue, key)
+        self._subs.setdefault(channel, []).append((sub, key))
         self._sync_watch()
         return sub
 

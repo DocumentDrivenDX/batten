@@ -22,6 +22,7 @@ from batten.postgres.audit import COMPONENT as AUDIT
 from batten.postgres.audit import PostgresAudit
 from batten.postgres.identity import COMPONENT as IDENTITY
 from batten.postgres.identity import PostgresPins
+from batten.postgres.jobs import COMPONENT as JOBS
 from batten.postgres.messaging import COMPONENT as MESSAGING
 from batten.postgres.model import COMPONENT as MODEL
 from batten.postgres.notify import COMPONENT as NOTIFY
@@ -55,6 +56,7 @@ COMPONENTS: Mapping[str, Component] = {
     "model": MODEL,
     "transfers": TRANSFERS,
     "identity": IDENTITY,
+    "jobs": JOBS,
 }
 MIN_KEY_BYTES = 32
 

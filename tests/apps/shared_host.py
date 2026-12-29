@@ -17,7 +17,7 @@ async def main(data: Path) -> None:
     await local.initialize(shared=True)
     await local.open()
     try:
-        grant(local.tables.server.get_uri(), "rowan", "nb1")
+        grant(local.tables.server.get_uri(), local.person_id("rowan") or "", "nb1")
         await local.serve()
     finally:
         await local.aclose()

@@ -25,7 +25,7 @@ from batten.capabilities import (
     VectorBindingConfig,
 )
 from batten.chromium import ChromiumConfig
-from batten.contracts import ArtifactRef, Execution, Operation
+from batten.contracts import ArtifactRef, Execution, InstalledPerson, Operation
 from batten.realtime import Audience
 from batten.tables import TablePort
 
@@ -53,7 +53,7 @@ class LocalApplication:
     native_people: dict[str, str]
     memberships: dict[str, list[str]]
     database: dict[str, object]
-    execution: Callable[[TablePort, Mapping[str, str]], Execution]
+    execution: Callable[[TablePort, Mapping[str, InstalledPerson]], Execution]
     capability_settings: Mapping[str, object] = field(default_factory=dict)
     secrets: SecretsBinding | None = None
     egress: EgressBinding | None = None

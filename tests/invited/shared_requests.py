@@ -19,6 +19,7 @@ from batten.asgi import AppListing
 from batten.capabilities import Context, Proceed
 from batten.contracts import (
     ArtifactRef,
+    InstalledPerson,
     Operation,
     OperationCall,
     OperationOutcome,
@@ -78,7 +79,9 @@ INDEX = "<!doctype html><title>Shared requests</title><h1>Shared requests</h1>"
 class Refusing:
     """Every operation is a hook, so nothing reaches the execution."""
 
-    def __init__(self, tables: TablePort, subjects: Mapping[str, str]) -> None:
+    def __init__(
+        self, tables: TablePort, subjects: Mapping[str, InstalledPerson]
+    ) -> None:
         del tables, subjects
 
     async def prepare(self) -> None:

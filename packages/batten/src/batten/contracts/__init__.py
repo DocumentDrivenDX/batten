@@ -38,6 +38,15 @@ class Actor:
     delegation: str | None = field(default=None, repr=False)
 
 
+@dataclass(frozen=True)
+class InstalledPerson:
+    """An installed person on an installation with a database role per person: the permanent
+    id their grants name, and the sign-in subject (`Actor.subject`) an administrator types."""
+
+    id: str
+    login: str
+
+
 WORKSPACE_PERSON = "workspace-user:"
 INVITED_PERSON = "invited:"
 LOCAL_PERSON = "local:"
@@ -366,6 +375,7 @@ __all__ = [
     "CapabilityRefusal",
     "CapabilityUnavailableError",
     "INVITED_PERSON",
+    "InstalledPerson",
     "LOCAL_PERSON",
     "UNAVAILABLE_REASONS",
     "WORKSPACE_PERSON",
