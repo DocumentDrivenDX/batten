@@ -17,4 +17,5 @@ UNGATED = not _gates_network()
 
 
 def cli_args(**given: Any) -> argparse.Namespace:
-    return argparse.Namespace(allow_ungated_network=UNGATED, **given)
+    defaults = {"allow_ungated_network": UNGATED, "max_request_bytes": None}
+    return argparse.Namespace(**defaults | given)

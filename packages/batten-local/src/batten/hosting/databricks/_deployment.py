@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -42,7 +42,7 @@ from ._profiles import APPS, LOCK, cohort_profile
 from ._profiles import MCP_LOCK as MCP_LOCK
 from ._profiles import installed_cohort as installed_cohort
 from ._relational import DataBinding, binding_settings, data_binding
-from ._release import MAX_ARCHIVE, read_release
+from ._release import MAX_ARCHIVE, Release, read_release
 from ._stores_binding import StoresPlan, check_declared, stores_plan
 
 MODULE = {"id": "batten.databricks.apps", "version": "0.1.0"}
@@ -305,6 +305,14 @@ def parse_plan(
     return jobs, schedules
 
 
+def bound_companions(
+    release: Release, operations: Collection[str], env: Mapping[str, Any]
+) -> tuple[Companion, ...]:
+    """The companions this environment binds, each one the release declares."""
+    check_operations(release.companions, operations)
+    return bind_companions(release.companions, env.get("companions", []))
+
+
 def load(directory: Path, archive: Path, approved_environment: str) -> Deployment:
     env_raw, env = descriptor(directory, "environment")
     if digest(env_raw) != approved_environment:
@@ -385,12 +393,8 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
     groups = group_roles(env, release.roles)
     admitting = admitting_groups(env)
     operations = release.names
-    check_operations(release.companions, operations)
-    companions = bind_companions(release.companions, env.get("companions", []))
-    people = principals(
-        env, release.roles, [c.principal for c in companions],
-        admitting=bool(admitting),
-    )
+    companions = bound_companions(release, operations, env)
+    people = principals(env, release.roles, companions, admitting=bool(admitting))
     bindings = host["bindings"]
     plan = jobs_plan(
         bindings[1:count],

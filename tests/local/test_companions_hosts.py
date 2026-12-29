@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Generator
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 
 import httpx2 as httpx
@@ -16,6 +17,9 @@ from batten.asgi import LocalIdentities
 from batten.hosting.databricks import __main__ as standalone
 from batten.hosting.databricks import _deployment, _serving
 from batten.hosting.databricks._deployment import load
+from batten.hosting.databricks._documents import principals
+from batten.hosting.databricks._platforms import APPS_PLATFORM
+from batten.hosting.databricks.identity import DatabricksIdentities
 from batten.hosting.local import _app_cli
 from batten.hosting.local._app_cli import _prepared, _run
 from batten.hosting.local._bundle import _archive_contents
@@ -36,7 +40,7 @@ from test_companions import (
 
 @pytest.fixture(autouse=True)
 def cohort(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(_deployment, "version", lambda _name: "0.1.0")
+    monkeypatch.setattr(_deployment, "installed", _deployment.locked)
 
 
 @pytest.fixture
@@ -299,7 +303,7 @@ async def test_a_companion_beside_group_roles_is_admitted_for_its_start_only(
     async def never(token: str) -> None:
         raise AssertionError("the workspace was asked about a companion")
 
-    identities = DatabricksIdentities(load(directory, archive, approval), never)
+    identities = DatabricksIdentities(load(directory, archive, approval), never, platform=APPS_PLATFORM)
     first = identities.companion_actor("helper")
     assert await identities.still_admitted(first)
     assert await identities.check(first, "chores")
@@ -312,7 +316,7 @@ async def test_a_companion_beside_group_roles_is_admitted_for_its_start_only(
         {"companions": [{"id": "helper", "operations": ["roled"]}]},
         people,
     )
-    other = DatabricksIdentities(load(unlisted[1], unlisted[0], unlisted[2]), never)
+    other = DatabricksIdentities(load(unlisted[1], unlisted[0], unlisted[2]), never, platform=APPS_PLATFORM)
     assert not await other.check(other.companion_actor("helper"), "chores")
     second = identities.companion_actor("helper")
     assert not await identities.still_admitted(first)

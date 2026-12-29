@@ -110,6 +110,16 @@ class LocalIdentities:
         return {**profile, "id": actor.subject}
 
     async def still_admitted(self, actor: Actor) -> bool:
+        """A companion's (SD-023) session lasts for its start; anyone else must
+        hold an open, unrevoked session equal to this actor."""
+        if actor.kind == "service":
+            held = self._companions.get(actor.subject)
+            return (
+                held is not None
+                and actor.session is not None
+                and actor.subject not in self.revoked
+                and secrets.compare_digest(actor.session, held[0])
+            )
         return self.resolve(actor.session) == actor
 
     async def check(self, actor: Actor, operation: str) -> bool:

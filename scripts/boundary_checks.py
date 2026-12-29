@@ -279,7 +279,10 @@ def _text(value: str | bytes) -> str:
 
 
 def platform_headers(tree: ast.AST, name: str) -> None:
-    if not name.startswith("batten.") or name in {APPS_SOURCE, "batten.testing._proxy"}:
+    # batten.hosting.local._companions names x-forwarded-* only to refuse a request that
+    # carries it (SD-023 companion sockets), never to read platform state.
+    allowed = {APPS_SOURCE, "batten.testing._proxy", "batten.hosting.local._companions"}
+    if not name.startswith("batten.") or name in allowed:
         return
     for node in ast.walk(tree):
         if (

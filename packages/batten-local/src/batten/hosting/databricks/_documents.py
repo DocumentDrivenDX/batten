@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Iterable, Mapping, Sequence, Set
+from collections.abc import Iterable, Mapping, Set
 from pathlib import Path
 from typing import Any, cast
 
 from batten.contracts import WORKSPACE_PERSON
+from batten.hosting.local.artifacts import Companion
 
 SERVICE = re.compile(r"service-principal:([A-Za-z0-9-]{8,64})")
 GROUP_KEY = WORKSPACE_PERSON
@@ -48,7 +49,7 @@ def pin(identifier: str, raw: bytes) -> dict[str, str]:
 def principals(
     env: dict[str, Any],
     declared: Set[str],
-    companions: Sequence[str] = (),
+    companions: Iterable[Companion] = (),
     *,
     admitting: bool = False,
 ) -> dict[str, dict[str, Any]]:
@@ -98,13 +99,12 @@ def principals(
         }
     if sorted(p for p in people if p.startswith("user:")) != sorted(entries):
         raise ValueError("identity bindings must match allowed users")
-    for principal in companions:
-        name = principal.removeprefix("companion:")
-        people[principal] = {
-            "id": principal,
-            "key": name,
+    for companion in companions:
+        people[companion.principal] = {
+            "id": companion.principal,
+            "key": companion.id,
             "email": "",
-            "name": name,
+            "name": companion.id,
             "roles": [],
         }
     assign_roles(people, declared, env["roles"])

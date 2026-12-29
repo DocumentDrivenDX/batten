@@ -247,6 +247,17 @@ async def _tables_install(args: argparse.Namespace) -> int:
     return 0
 
 
+def _add_call_arguments(run: ArgumentParser) -> None:
+    """One operation call on a running host: who signs, which operation, and its inputs."""
+    run.add_argument("--actor")
+    run.add_argument("--operation")
+    run.add_argument("--inputs", default="{}")
+    run.add_argument("--key")
+    run.add_argument("--issued-at")
+    run.add_argument("--cursor")
+    run.add_argument("--phase", choices=("invoke", "observe"), default="invoke")
+
+
 def main() -> None:
     parser = ArgumentParser(prog="batten")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -307,13 +318,7 @@ def main() -> None:
         help="serve a companion the release declares on a Unix socket at this absolute path "
         "(SD-023); its token is written beside the socket at each start (repeatable)",
     )
-    run.add_argument("--actor")
-    run.add_argument("--operation")
-    run.add_argument("--inputs", default="{}")
-    run.add_argument("--key")
-    run.add_argument("--issued-at")
-    run.add_argument("--cursor")
-    run.add_argument("--phase", choices=("invoke", "observe"), default="invoke")
+    _add_call_arguments(run)
     install = commands.add_parser(
         "tables-install", help="install approved PostgreSQL table artifacts"
     )

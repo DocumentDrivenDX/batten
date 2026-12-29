@@ -400,6 +400,23 @@ class DatabricksIdentities(DatabricksPersonIdentities):
             raise ValueError("deployment declares no jobs")
         return self._jobs.actor()
 
+    async def still_admitted(self, actor: Actor) -> bool:
+        """A bound companion keeps its place until revoked or replaced by a new start."""
+        if actor.kind == "service":
+            started = self._started.get(actor.subject)
+            return (
+                actor.subject in self._companions
+                and actor.subject in self.people
+                and started is not None
+                and actor.session is not None
+                and hmac.compare_digest(actor.session.encode(), started.encode())
+            )
+        return await super().still_admitted(actor)
+
+
+
+
+
     async def check(self, actor: Actor, operation: str) -> bool:
         if actor.kind == "batch":
             return self._jobs is not None and await self._jobs.check(actor, operation)

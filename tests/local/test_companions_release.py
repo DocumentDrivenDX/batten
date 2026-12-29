@@ -31,12 +31,13 @@ from pgsupport import LOGIN, PgServer
 from prepare_databricks_app import prepare
 from prepare_postgres_install import compile_install_statements
 from psycopg import sql
-from release_fixture import USER, WORKER, release
+from release_fixture import WORKER, release
 from starlette.applications import Starlette
 from starlette.testclient import TestClient
 from test_companions import short_directory
 from test_databricks_realtime import ORIGIN
 
+USER = "user:person@example.org"
 SUBJECT = "companion:helper"
 DECLARED = {"companions": [{"id": "helper", "operations": ["rename"]}]}
 SIGNS = WORKER.replace("call.inputs.title", "call.actor ?? call.identity.id")
@@ -45,7 +46,7 @@ pytestmark = pytest.mark.integration
 
 @pytest.fixture(autouse=True)
 def cohort(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(_deployment, "version", lambda _name: "0.1.0")
+    monkeypatch.setattr(_deployment, "installed", _deployment.locked)
 
 
 @pytest.fixture

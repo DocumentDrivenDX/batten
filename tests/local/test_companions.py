@@ -19,12 +19,11 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 import httpx2 as httpx
-import prepare_databricks_app
 import pytest
 import uvicorn
 from _stream import free_port
 from batten.contracts import Actor, OperationCall, OperationOutcome
-from batten.hosting.databricks import _deployment
+from batten.hosting.databricks import _deployment, _preparation
 from batten.hosting.databricks._deployment import pin
 from batten.hosting.local._companions import (
     Companion,
@@ -58,7 +57,7 @@ DECLARED = {"companions": [{"id": "helper", "operations": ["chores", "roled"]}]}
 
 @pytest.fixture(autouse=True)
 def cohort(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(_deployment, "version", lambda _name: "0.1.0")
+    monkeypatch.setattr(_deployment, "installed", _deployment.locked)
 
 
 @contextmanager
@@ -131,9 +130,15 @@ def _deployment_for(
     identities = tmp_path / "identities.json"
     identities.write_text(json.dumps(people))
     with patch.object(
-        prepare_databricks_app, "compile_install_statements", return_value=["SELECT 1"]
+        _preparation, "compile_install_statements", return_value=["SELECT 1"]
     ):
-        approval = prepare(archive, tmp_path, identities, "postgres:example/app")
+        approval = prepare(
+            archive,
+            tmp_path,
+            identities,
+            "postgres:example/app",
+            authors=("user:author@example.invalid",),
+        )
     return archive, tmp_path, approval
 
 
