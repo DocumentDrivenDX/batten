@@ -6,13 +6,13 @@ after, it takes away the rights the new release does not need."""
 
 from __future__ import annotations
 
-import argparse
 import json
 import sys
+from argparse import Namespace
 from collections.abc import Callable
 from pathlib import Path
 
-from batten.hosting.local.artifacts import prepare_release
+from batten.hosting.local.artifacts import ArgumentParser, prepare_release
 from batten.umf_postgres.local.hosted_worker import Installed
 from batten.umf_postgres.local.install_plan import INSTALL_PLAN, read_install_plan
 from batten.umf_postgres.local.prepared import tables_digest
@@ -49,8 +49,8 @@ def installed_release(bundle: Path, deployment: Path, approved: str) -> Installe
     return Installed(command.digest, tables_digest(statements), statements)
 
 
-def _arguments(argv: list[str]) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(prog="batten-databricks readmit")
+def _arguments(argv: list[str]) -> Namespace:
+    parser = ArgumentParser(prog="batten-databricks readmit")
     parser.add_argument("bundle", type=Path)
     parser.add_argument("deployment", type=Path)
     parser.add_argument("--login", required=True, metavar="ROLE")
