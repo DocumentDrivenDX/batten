@@ -19,7 +19,7 @@ async def main(data: Path) -> None:
     try:
         server = local.tables.server.get_uri()
         hooks.server = lambda: server
-        grant(server, "rowan", "*", "*")
+        grant(server, local.person_id("rowan") or "", "*", "*")
         await local.serve()
     finally:
         await local.aclose()

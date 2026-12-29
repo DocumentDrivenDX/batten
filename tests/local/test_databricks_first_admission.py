@@ -58,14 +58,13 @@ async def test_each_door_records_a_permanent_id_once(tmp_path: Path) -> None:
     assert statement is not None and statement.subject == "workspace-user:11"
 
 
-async def test_without_a_shared_installation_there_is_no_permanent_id(
+async def test_without_a_shared_installation_there_is_the_same_permanent_id(
     tmp_path: Path,
 ) -> None:
     place = Place(deploy(tmp_path, [ADMITS]))
     assert await place.get() == 200
     assert permanent(place.identity, ANA) == ("workspace-user:11", "group")
-    assert place.identity.permanent_id(ANA) is None
-    assert signed_person(place.identity)(ANA) is None
+    assert place.identity.permanent_id(ANA) == "workspace-user:11"
 
 
 async def test_a_failed_record_refuses_the_call_until_it_is_written(

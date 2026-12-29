@@ -70,10 +70,19 @@ The provider interface is:
   provided capability IDs/versions, dependency references, and readiness outcome.
 - `invoke(handle, call)` is asynchronous and returns the module-defined outcome.
 - `permanent_id(actor)` of an identity service is optional (`PersonIdentity`). It returns the
-  caller's permanent person id on a shared installation (SD-035 3.10), or `None`; on an installation
-  with a database role per person it returns `None` until SD-042 slice 1. The runtime
+  caller's permanent person id (SD-035 3.10, SD-042), or `None` for a batch or service actor or when
+  the host can name no id. It is the string a person's entitlement rows name and, on a shared
+  installation, the string the host signs; it is set on installations with a database role per person
+  too, where nothing is signed and owner columns hold native role names. The runtime
   sets `OperationCall.person_id` from it for every call, replacing any value passed in; an execution
   or a hook reads it there. The signer of table work calls the same method.
+- The factory of an application's `execution` (`LocalApplication.execution`,
+  `DatabricksBindings.execution`) takes `(tables, people)`. `people` maps each native role to an
+  `InstalledPerson` (`id`, `login`) on an installation with a database role per person, and is empty
+  on a shared one. The Databricks host reads it once, when it starts; the local host fills it when it
+  opens, so code reads it when a call runs, not when it builds. A person added later enters it only at
+  the next start. `LocalRuntime.person_id(login)` returns a fixture login's minted `local:<32 hex>` id
+  after `open`, on either profile.
 - `still_admitted(actor)` of an identity service is optional (`StandingIdentity`). It says whether the
   service still admits the person at all. Work that outlives a request asks it through
   `Host.still_admitted` (CONTRACT-033). It never grants an operation; `check` does.

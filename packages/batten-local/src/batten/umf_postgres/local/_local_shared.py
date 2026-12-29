@@ -5,7 +5,7 @@ import os
 import secrets
 import stat
 import tempfile
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -88,33 +88,60 @@ def read_key(data: Path) -> str:
         return stream.read()
 
 
+def stored(data: Path) -> dict[str, str]:
+    try:
+        found = json.loads((data / "deployment.json").read_text())
+    except (OSError, ValueError):
+        return {}
+    ids = found.get(PERMANENT, {}) if isinstance(found, dict) else {}
+    return dict(ids) if isinstance(ids, dict) else {}
+
+
+def candidates(data: Path, subjects: Collection[str]) -> dict[str, str]:
+    held = stored(data)
+    return {
+        subject: held.get(subject) or LOCAL_PERSON + secrets.token_hex(16)
+        for subject in subjects
+    }
+
+
 def minted(
-    data: Path, metadata: dict[str, Any], subjects: Collection[str]
+    data: Path,
+    metadata: dict[str, Any],
+    subjects: Collection[str],
+    proposed: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
     ids: dict[str, str] = dict(metadata.get(PERMANENT, {}))
     missing = sorted(set(subjects) - set(ids))
     if not missing:
         return ids
     for subject in missing:
-        ids[subject] = LOCAL_PERSON + secrets.token_hex(16)
+        ids[subject] = (proposed or {}).get(
+            subject
+        ) or LOCAL_PERSON + secrets.token_hex(16)
     metadata[PERMANENT] = ids
+    _replace(data, "deployment.json", metadata)
+    return ids
+
+
+def _replace(data: Path, name: str, document: Any) -> None:
     handle, staged = tempfile.mkstemp(dir=data, prefix=".deployment-")
     try:
         with os.fdopen(handle, "w") as stream:
-            json.dump(metadata, stream)
+            json.dump(document, stream)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(staged, data / "deployment.json")
+        os.replace(staged, data / name)
     except BaseException:
         Path(staged).unlink(missing_ok=True)
         raise
-    return ids
 
 
 __all__ = [
     "HOST_LOGIN",
     "KEY_FILE",
     "PERMANENT",
+    "candidates",
     "keyed",
     "minted",
     "prepare_login",

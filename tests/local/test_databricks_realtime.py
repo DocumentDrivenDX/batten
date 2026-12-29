@@ -168,10 +168,11 @@ async def test_a_user_channel_reaches_only_the_person_it_is_for(
             reader = Reader(response)
             await reader.until(b": open\n\n")
             spec = app.broker.spec("inbox")
-            assert app.broker.publish(spec, {"t": 1}, "user:person@example.org") == 1
-            assert app.broker.publish(spec, {"t": 2}, "user:other@example.org") == 0
+            assert app.broker.publish(spec, {"t": 0}, "user:person@example.org") == 0
+            assert app.broker.publish(spec, {"t": 1}, "workspace-user:123") == 1
+            assert app.broker.publish(spec, {"t": 2}, "workspace-user:124") == 0
             assert b'"t": 1' in await reader.until(b'"t": 1')
-            assert b'"t": 2' not in reader.seen
+            assert b'"t": 0' not in reader.seen and b'"t": 2' not in reader.seen
 
 
 async def test_a_revoked_permission_ends_the_stream_at_the_next_keepalive(

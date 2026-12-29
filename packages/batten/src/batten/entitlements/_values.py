@@ -8,13 +8,28 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Protocol, cast
 
-from batten.contracts import Actor, Operation
+from batten.contracts import (
+    INVITED_PERSON,
+    LOCAL_PERSON,
+    WORKSPACE_PERSON,
+    Actor,
+    Operation,
+)
 
 ANY = "*"
 MAX_DEPTH = 4
 ALLOWED, EXCLUDED = "allowed", "excluded"
 NOT_ENTITLED, UNAVAILABLE = "not_entitled", "entitlement_unavailable"
 _NAME = re.compile(r"[a-z][a-z0-9_]{0,62}")
+PERSON_ID = re.compile(
+    re.escape(WORKSPACE_PERSON)
+    + r"[0-9]{1,20}|(?:"
+    + re.escape(INVITED_PERSON)
+    + "|"
+    + re.escape(LOCAL_PERSON)
+    + r")[0-9a-f]{32}"
+)
+"""The form of a permanent person id, which a person row's `subject` must have (SD-042)."""
 
 
 @dataclass(frozen=True)
@@ -63,16 +78,12 @@ class EntitlementRows(Protocol):
 Groups = Callable[[Actor], Collection[str] | None]
 
 
-def _signed_in(actor: Actor) -> str:
-    return actor.subject
-
-
 @dataclass(frozen=True)
 class EntitlementSource:
     settings: EntitlementSettings
     rows: EntitlementRows = field(repr=False)
     groups: Groups = field(repr=False)
-    person: Callable[[Actor], str] = field(default=_signed_in, repr=False)
+    person: Callable[[Actor], str | None] = field(repr=False)
 
 
 def _invalid(message: str) -> ValueError:

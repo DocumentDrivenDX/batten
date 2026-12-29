@@ -6,7 +6,9 @@ from collections.abc import Iterable
 from pathlib import Path
 from zipfile import ZipFile
 
-USER = "user:person@example.org"
+from batten.hosting.local._fixture_ids import fixture_id
+
+WORKSPACE_USER = "workspace-user:123"
 LOCAL_USER = "alex"
 MODULE = "store"
 ITEMS = {"a1": "A", "a2": "A", "b1": "B", "hidden": "A", "writes": "A"}
@@ -186,7 +188,7 @@ def release(
             _grant("members", ("group", "g-1"), ("workspace", "A"), "allow"),
             *(
                 _grant(f"not-{who}", ("person", who), ("item", "a2"), "deny")
-                for who in (USER, LOCAL_USER)
+                for who in (WORKSPACE_USER, fixture_id(LOCAL_USER))
             ),
         ],
     }

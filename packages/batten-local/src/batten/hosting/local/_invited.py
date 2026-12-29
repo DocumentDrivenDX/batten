@@ -94,7 +94,6 @@ class LocalPeople(LocalIdentities):
         )
         self.door: InvitedDoor | None = None
         self.grants: Mapping[str, frozenset[str]] = {}
-        self.ids: Mapping[str, str] = {}
         self.first_admissions: FirstAdmissions | None = None
 
     def who(self, actor: Actor) -> Person:
@@ -145,24 +144,14 @@ class LocalPeople(LocalIdentities):
 
     def permanent(self, actor: Actor) -> tuple[str, str] | None:
         if actor.subject not in self.outside:
-            found = self.ids.get(actor.subject)
+            found = super().permanent_id(actor)
             return None if found is None else (found, "development")
         held = self._held(actor.subject)
         return None if held is None else (str(held["key"]), "invitation")
 
     def permanent_id(self, actor: Actor) -> str | None:
-        if self.first_admissions is None:
-            return None
         found = self.permanent(actor)
         return None if found is None else found[0]
-
-    def person(self, actor: Actor) -> str:
-        if actor.subject not in self.outside:
-            return actor.subject
-        held = self._held(actor.subject)
-        if held is None:
-            raise RuntimeError("the person's admission is not known")
-        return str(held["key"])
 
     async def caller(self, actor: Actor) -> Caller | None:
         if actor.kind != "person" or not await self.still_admitted(actor):

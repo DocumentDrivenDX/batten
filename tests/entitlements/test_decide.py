@@ -29,13 +29,32 @@ async def decide(
 
 async def test_an_invited_person_is_decided_under_their_permanent_id() -> None:
     """SD-034 5.4: rows for the sign-in subject no longer count, and an unknown id refuses."""
-    app = Application(row("invited:1", "item", "one"))
-    app.invited["ada"] = "invited:1"
+    held = "invited:" + "1" * 32
+    app = Application(row(held, "item", "one"))
+    app.invited["ada"] = held
     assert (await decide(app)).reason == "allowed"
     app.rows = [row("ada", "item", "one")]
     assert (await decide(app)).reason == "not_entitled"
     app.unknown.add("ada")
     assert (await decide(app)).reason == "entitlement_unavailable"
+
+
+@pytest.mark.parametrize(
+    "subject", ["ada", "fabricated:ada", "user:ada@example.org", "invited:1", "local:"]
+)
+async def test_a_person_row_that_is_no_permanent_id_refuses_the_resource(
+    subject: str,
+) -> None:
+    """The row cannot be matched to anybody, so a deny written that way must not fail open."""
+    bad = EntitlementRow("person", subject, "change", "item", "one", "deny")
+    app = Application(row("ada", "item", "one"), bad)
+    assert (await decide(app)).reason == "entitlement_unavailable"
+
+
+async def test_a_group_row_is_not_held_to_the_form_of_an_id() -> None:
+    app = Application(row("not an id", "item", "one", group=True))
+    app.groups["ada"] = {"not an id"}
+    assert (await decide(app)).reason == "allowed"
 
 
 @pytest.mark.parametrize(

@@ -10,6 +10,7 @@ from typing import cast
 
 from batten.contracts import (
     ExecutionScope,
+    InstalledPerson,
     Operation,
     OperationCall,
     OperationOutcome,
@@ -59,7 +60,7 @@ def object_value(value: object) -> dict[str, object]:
     return cast(dict[str, object], value)
 
 
-def rows(value: object, subjects: Mapping[str, str]) -> list[dict[str, str]]:
+def rows(value: object, people: Mapping[str, InstalledPerson]) -> list[dict[str, str]]:
     if not isinstance(value, list):
         raise ValueError("unexpected native row shape")
     result: list[dict[str, str]] = []
@@ -70,9 +71,10 @@ def rows(value: object, subjects: Mapping[str, str]) -> list[dict[str, str]]:
             raise ValueError("unexpected native record shape")
         record = cast(dict[str, str], dict(row))
         for field in ("owner", "decided_by"):
-            if record[field] and record[field] not in subjects:
+            if people and record[field] and record[field] not in people:
                 raise ValueError("unknown native principal")
-            record[field] = subjects.get(record[field], record[field])
+            found = people.get(record[field])
+            record[field] = record[field] if found is None else found.login
         result.append(record)
     return result
 
@@ -146,8 +148,8 @@ def parameters(call: OperationCall) -> tuple[dict[str, object], dict[str, str], 
 
 
 class ApprovalOperations:
-    def __init__(self, tables: TablePort, subjects: Mapping[str, str]):
-        self.tables, self.subjects = tables, subjects
+    def __init__(self, tables: TablePort, people: Mapping[str, InstalledPerson]):
+        self.tables, self.people = tables, people
 
     def capabilities(self) -> Mapping[str, str]:
         return {"read.consistency": "request-snapshot-1"}
@@ -187,13 +189,13 @@ class ApprovalOperations:
             return OperationOutcome(status, invocation, {}, public)
         table = object_value(native["table"])
         if call.operation == "locate":
-            return located(rows(table["rows"], self.subjects), invocation)
+            return located(rows(table["rows"], self.people), invocation)
         if call.operation in QUERIES:
             return OperationOutcome(
                 "succeeded",
                 invocation,
                 {
-                    "rows": rows(table["rows"], self.subjects),
+                    "rows": rows(table["rows"], self.people),
                     "cursor": table.get("cursor"),
                 },
             )

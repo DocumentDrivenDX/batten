@@ -5,20 +5,25 @@ import base64
 import binascii
 import hashlib
 import logging
-from collections.abc import AsyncGenerator, Callable, Collection
+from collections.abc import AsyncGenerator, Callable, Collection, Mapping
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 import psycopg
-from batten.contracts import Identity
+from batten.contracts import WORKSPACE_PERSON, Identity, InstalledPerson
 from batten.entitlements import EntitlementRow
 from batten.tables.batch import BatchDeclaration
 from psycopg import sql
 
 from . import Identify, NativeBinding, UmfTableProvider, create_umf_provider
 from .batch import UmfBatchTables
-from .entitlement_rows import APPLICATION, read_as_batch
+from .entitlement_rows import (
+    APPLICATION,
+    count_malformed,
+    read_as_batch,
+    refuse_malformed,
+)
 from .hosted import HostedConnection
 from .signing import (
     batch_identity,
@@ -168,11 +173,7 @@ class HostedTables:
                 raise ValueError(NOT_INSTALLED) from None
             self._check_profile(db)
             people = self.metadata["people"]
-            self.added = (
-                {s: u for s, u in read_added(db).items() if s in people}
-                if self._people
-                else {}
-            )
+            self.added = {s: u for s, u in read_added(db).items() if s in people}
             for role in self._batch_roles().values():
                 if db.execute(
                     "SELECT pg_has_role(current_user, %s, 'SET')", (role,)
@@ -272,9 +273,34 @@ class HostedTables:
             batch_identity() if self._signer is not None else None,
         )
 
+    async def refuse_malformed_persons(self, table: str) -> None:
+        if not self._entitled:
+            raise RuntimeError("the application declares no entitlements")
+        found = await count_malformed(
+            self._session,
+            self.metadata,
+            table,
+            batch_identity() if self._signer is not None else None,
+        )
+        refuse_malformed(found, table)
+
     @property
     def subjects(self) -> dict[str, str]:
         return {role: subject for subject, role in self.metadata["people"].items()}
+
+    def installed(self, roster: Mapping[str, str]) -> dict[str, InstalledPerson]:
+        if self._signer is not None:
+            return {}
+        found: dict[str, InstalledPerson] = {}
+        for role, login in self.subjects.items():
+            number = roster.get(login) or self.added.get(login)
+            if number is None or not number.isdigit():
+                raise ValueError(
+                    "an installed person is on neither the roster nor the added "
+                    "people, so the host cannot name their id"
+                )
+            found[role] = InstalledPerson(WORKSPACE_PERSON + number, login)
+        return found
 
     async def aclose(self) -> None:
         self.batch.bind(None)

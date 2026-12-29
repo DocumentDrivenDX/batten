@@ -19,7 +19,12 @@ import psycopg
 import pytest
 from approval_desk.cli import application
 from approval_desk.operations import ApprovalOperations
-from batten.contracts import Execution, OperationCall, OperationOutcome
+from batten.contracts import (
+    Execution,
+    InstalledPerson,
+    OperationCall,
+    OperationOutcome,
+)
 from batten.hosting.local import LocalApplication, LocalRuntime, LocalSettings
 from batten.tables import TablePort
 
@@ -72,6 +77,8 @@ class Desk:
             yield db
 
     def grant(self, *row: str | None) -> None:
+        if row[0] == "person":
+            row = (row[0], self.local.person_id(str(row[1])), *row[2:])
         with self.batch() as db:
             db.execute(
                 "INSERT INTO approval_app.entitlements (id, subject_kind, subject, action,"
@@ -89,7 +96,9 @@ def recorded(ran: list[str]) -> Any:
             ran.append(call.operation)
             return await super().invoke(call, page_size)
 
-    def execution(tables: TablePort, subjects: Mapping[str, str]) -> Execution:
+    def execution(
+        tables: TablePort, subjects: Mapping[str, InstalledPerson]
+    ) -> Execution:
         return Recording(tables, subjects)
 
     return execution
