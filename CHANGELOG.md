@@ -5,6 +5,10 @@ separate GitHub prereleases (`runtime-v*`, `storage-v*`).
 
 ## Unreleased
 
+## 0.1.0a7 - 2026-12-28
+
+- Known: `novirhyza-batten-lintel` pins `lintel-api==0.1.0a8`, which is not on the package index (it has 0.1.0a1, 0.1.0a6 and 0.1.0a7), so this one package cannot be installed from the index until `lintel-api` 0.1.0a8 is published, as with 0.1.0a6; the `lintel` extra of `novirhyza-batten-local` names it too. The other seven packages install.
+
 - `batten-databricks mcp-bridge --profile P --app NAME` (SD-046 slice 1a): a stdio-to-HTTP relay (`batten.mcp.relay_stdio`, a new public name) that adds the person's own workspace sign-in to each request to the App's `/mcp` route, behind the `mcp` extra; it prints the App's name and creator at start. The route itself is not built, so it reaches no Batten App yet. **Behaviour change for `batten-databricks platform`:** the sign-in helper (`_signin.py`) now runs the `databricks` CLI with every `DATABRICKS_*` variable removed from the child's environment, so the profile is the only source; an operator who signed `platform` in through `DATABRICKS_HOST` or `DATABRICKS_CONFIG_FILE` in the shell, with a profile that does not carry them, must put them in the profile. It also reads the token's `expiry`, names a failed command in its error without the token, and takes a timeout. The relay sets a 900-second read timeout and a 300-second write timeout of its own, an implementation choice sized for calls that carry files of up to 12 MiB; SD-046 says the relay sets none and leaves a call timeout to the route's record, so the owner has not yet approved these values. Test support: the `databricks` shim reads its settings from a file beside it, prints `expiry` and answers `apps get NAME`; `FakeWorkspace(apps=...)` answers `GET /api/2.0/apps/{name}`; `AppsProxy` stands in for the Apps proxy.
 
 - The guide's social preview card (`docs/helix/site/assets/social-preview.png`) is re-encoded with a 256-colour palette, 52,840 to 23,004 bytes, to leave room under the 1,500,000-byte data-file limit in `scripts/check_tree_size.py`. Same 1200 by 630 image; no pixel channel differs by more than 7.
