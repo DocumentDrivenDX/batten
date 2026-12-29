@@ -1469,8 +1469,7 @@ person signs in first with `databricks auth login --profile P`; the bridge never
 browser and keeps no token on disk. It sets `DATABRICKS_*` to nothing for both CLI calls, so the profile
 is the only source of the workspace and the sign-in. An expired token, or a `401` or redirect from the
 proxy, is fetched again once; a second refusal answers `sign-in needed: databricks auth login --profile P
-(App NAME)`. No redirect is followed. A call that carries a file may take up to 15 minutes and 12 MiB each
-way, if the App's own limits allow it.
+(App NAME)`. No redirect is followed. The relay sets a 900-second read timeout and a 300-second write timeout of its own, an implementation choice sized for calls that carry files of up to 12 MiB: SD-046 says the relay sets no timeout and leaves a call timeout to the route's record, so the owner has not yet approved these values.
 
 **Name only an App you would trust with your workspace identity.** The bridge sends your whole workspace
 token to the Apps proxy of the App you name, not a token scoped to that App, and an App in the workspace

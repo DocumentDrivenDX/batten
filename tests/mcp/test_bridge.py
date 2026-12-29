@@ -115,6 +115,23 @@ class Bridge:
         lines = (self.shim / "databricks.record").read_text().splitlines()
         return [json.loads(line) for line in lines]
 
+    def tokens(self) -> list[str]:
+        found = list(self.workspace._state.tokens)
+        assert found
+        return found
+
+    def assert_no_token(self, *seen: bytes | str) -> None:
+        """Fails when any token the workspace issued is in what the bridge showed or sent
+        on: its streams, its errors, and the argument list and environment of each CLI
+        child it started."""
+        shown = [x.decode() if isinstance(x, bytes) else x for x in seen]
+        for entry in self.record():
+            shown.append(json.dumps(entry["argv"]))
+            shown.append(json.dumps(entry["environ"]))
+        for token in self.tokens():
+            for text in shown:
+                assert token not in text
+
     async def exchange(
         self, message: dict[str, Any] | None
     ) -> tuple[int | None, bytes, bytes]:
@@ -296,6 +313,27 @@ async def test_the_bridge_names_the_app_and_its_creator_and_keeps_the_token_to_i
         ]
     assert code == 0
     assert b"App notes, created by maker@example.test" in err
+    bridge.assert_no_token(out, err)
+
+
+async def test_the_token_check_fails_when_a_token_is_shown(tmp_path: Path) -> None:
+    async with serve(tmp_path) as bridge:
+        await bridge.exchange(LIST)
+        with pytest.raises(AssertionError):
+            bridge.assert_no_token("error: " + bridge.tokens()[0])
+
+
+async def test_no_token_reaches_a_stream_an_error_an_argument_or_a_child_environment(
+    tmp_path: Path,
+) -> None:
+    async with serve(tmp_path) as bridge:
+        _, answered, err = await bridge.exchange(LIST)
+        assert json.loads(answered)["id"] == 1
+        bridge.assert_no_token(answered, err)
+        bridge.proxy.refusing = True
+        _, refused, err_refused = await bridge.exchange(LIST)
+        assert b"sign-in needed" in refused
+        bridge.assert_no_token(refused, err_refused)
 
 
 async def test_neither_cli_call_sees_a_databricks_variable_or_writes_under_home(
