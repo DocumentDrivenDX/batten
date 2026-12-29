@@ -118,13 +118,15 @@ def desk(
     memory = memory or Memory()
     base = application(MODEL, ASSETS)
     roles = {role: login for login, role in base.native_people.items()}
-    definition = replace(base, execution=_execution(memory, installed(roles)))
+    people = installed(roles)
+    definition = replace(base, execution=_execution(memory, people))
     if hooks:
         definition = replace(definition, hooks=hooks)
     runtime = LocalRuntime(
         definition, LocalSettings(tmp_path, 8820, 4, 30, body_bytes, 8, 60)
     )
     setattr(runtime.tables, "entitlement_rows", _seeded_rows)
+    runtime.identities.ids = {person.login: person.id for person in people.values()}
     return runtime, memory
 
 
