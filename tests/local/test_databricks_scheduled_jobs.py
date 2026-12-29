@@ -11,6 +11,7 @@ from typing import Any, cast
 import pytest
 from batten.contracts import Actor, ExecutionScope, OperationCall, OperationOutcome
 from batten.hosting.databricks import _composition, _deployment
+from batten.hosting.databricks import _scheduler as _scheduler_module
 from batten.hosting.databricks.__main__ import definitions_command, job_command
 from batten.hosting.databricks._deployment import Deployment, load
 from batten.hosting.databricks._jobs_plan import SCHEDULER_PROVIDER
@@ -347,16 +348,46 @@ async def test_a_notice_the_channel_refuses_does_not_stop_the_scheduler(
     assert notices.sent == []
 
 
-async def test_a_channel_failure_of_any_kind_never_stops_the_scheduler(
-    tmp_path: Path,
+async def test_a_channel_failure_of_any_kind_does_not_stop_start_time_recovery(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    deployment = scheduled(tmp_path, {"alert_to": [USER]})[0]
+    deployment = scheduled(tmp_path, {"alert_to": [USER, SP]})[0]
     notices = Notices(refuse={USER: ValueError("not a notify error")})
     scheduler, _, _, store = prepared(deployment, notices=notices)
-    run_id = await start(deployment, scheduler, store)
-    await scheduler.supervisor.drain()
-    found = await store.get("import", run_id)
-    assert found is not None and found.state == "failed"
+    record, _ = await store.insert_run(
+        JobSpec("import", "submit"),
+        "left",
+        {},
+        origin="api",
+        schedule=None,
+        started_by=None,
+        now=NOW,
+    )
+    await store.claim(1, NOW)
+    with caplog.at_level("WARNING"):
+        await scheduler.recover()
+    assert [sent[0] for sent in notices.sent] == [SP]
+    assert "was not sent" in caplog.text
+    found = await store.get("import", record.run_id)
+    assert found is not None and found.code == "interrupted"
+
+    broken = Notices()
+
+    def refuse(scope: ExecutionScope) -> Notices:
+        raise ValueError("not a notify error")
+
+    broken.build_notify = refuse  # type: ignore[method-assign] # a stand-in that fails to build
+    scheduler, _, _, store = prepared(deployment, notices=broken)
+    await store.insert_run(
+        JobSpec("import", "submit"),
+        "left",
+        {},
+        origin="api",
+        schedule=None,
+        started_by=None,
+        now=NOW,
+    )
+    await store.claim(1, NOW)
     await scheduler.recover()
 
 
@@ -430,6 +461,30 @@ async def test_a_stop_that_cannot_drain_leaves_the_run_to_be_interrupted(
     assert found is not None and found.state == "running"
     assert notices.sent == []
     assert await scheduler.supervisor.recover() == [run_id]
+
+
+async def test_the_scheduler_composes_its_host_without_rebinding_the_stage_gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[bool] = []
+
+    class Stop(Exception):
+        pass
+
+    def job_host(*args: object, stage: bool = True) -> object:
+        seen.append(stage)
+        raise Stop
+
+    monkeypatch.setattr(_scheduler_module, "job_host", job_host)
+    deployment = scheduled(tmp_path)[0]
+    identity = DatabricksIdentities(deployment, platform=APPS_PLATFORM)
+    family = cast("Any", SimpleNamespace(source=None, scope="app"))
+    with pytest.raises(Stop):
+        async with scheduling(
+            deployment, identity, cast("Any", None), cast("Any", None), None, family
+        ):
+            pass
+    assert seen == [False]
 
 
 async def test_the_scheduler_does_nothing_for_jobs_bound_to_databricks(
