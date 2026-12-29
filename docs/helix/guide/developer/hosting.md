@@ -383,9 +383,27 @@ FROM batten_store.audit_events WHERE application = '<application id>' ORDER BY s
 A call whose first frame cannot be written is refused and nothing runs. A change whose last
 frame cannot be written is `uncertain`: look at the target before you repeat it. Each
 operation adds at least two rows and each capability call two more. The host can add rows and
-read them, not change or remove them, and Batten has no command that removes old ones. The
-table is not filled on a host whose binding does not list `audit`, and the approval app does not
+read them, not change or remove them. How long to keep them is set by the client's record rules, at
+least the longest engagement review: keep everything until then. Only the operator removes rows,
+with the command below. The table is not filled on a host whose binding does not list `audit`, and the approval app does not
 use it.
+
+### Remove old audit rows
+
+```sh
+python -P -m batten.hosting.databricks audit-retention BUNDLE DEPLOYMENT \
+  --as user:ana@example.com --older-than-days 2600
+```
+
+The command checks the `databricks-operator` lock and the installation marker like the other operator
+commands, and connects as the provisioning login (`BATTEN_PROVISION_DATABASE_URL` or
+`BATTEN_PROVISION_USER`). It deletes the rows of this deployment's application that are older than the
+number of days you name, in one transaction with the row it leaves behind: an `audit_events` row with
+`operation` `audit-retention`, `status` `removed` and `actor` the person named by `--as`. Its `frame`
+holds the application, the database login, the period, the cutoff and the number of rows removed, and
+its `at` is the time of the deletion. It is written even when nothing was old enough. A later run removes it only once it is older than that run's period. Rows of other applications are not touched. The append-only guard
+is lifted for the deletion and back on before the transaction ends. No app, route or capability can
+reach the command: it is not in the host's process, and the runtime login lacks the privilege.
 
 ### Export the audit record
 
@@ -819,7 +837,7 @@ The commands that move an installation to a release write the marker when it is 
 names another resource, database, store schema or ledger, and record the release when they succeed:
 `stores-migrate`, `tables-migrate` with `--install` or a prepared upgrade, and `--provision` (not
 `--provision --check`). The others only check: `permissions` (every subcommand), `platform`,
-`receipts-prune`, `person-release`, `tables-migrate` with `--add-person`, `--add-key`,
+`receipts-prune`, `audit-retention`, `person-release`, `tables-migrate` with `--add-person`, `--add-key`,
 `--remove-key` or `--grant-batch` (these also require the release), and `tables-migrate` planning
 (marker only). `tables-prepare` and `job-definitions` reach no database and check nothing;
 `lakebase-probe` and the host's own start are the App's profile. A database that holds an installation
@@ -834,7 +852,7 @@ the marker tells a database from another installation's, not two installations o
 The App and the operator's commands check different locks ([ADR-025](../../02-design/adr/ADR-025-operator-commands-run-in-a-locked-operator-profile.md)).
 The App, an embedding application, `job` and `lakebase-probe` check `databricks-apps`.
 `tables-prepare`, `tables-migrate`, `stores-migrate`, `job-definitions`, `platform`,
-`receipts-prune`, `person-release`, `permissions approve-release` and `--provision` check `databricks-operator`: the App's set
+`receipts-prune`, `audit-retention`, `person-release`, `permissions approve-release` and `--provision` check `databricks-operator`: the App's set
 plus the `umf-migration-runtime` release wheel (the App's set already carries `umf-codegen` and
 `umf-weft`, which serving tables imports), on Linux x86_64, Linux aarch64 or
 macOS arm64 with Python 3.11. The App's lock covers Linux x86_64 and Linux aarch64, so `job` and the
