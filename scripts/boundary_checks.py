@@ -201,6 +201,8 @@ WHOLE_ENVIRONMENT = {
     # own closed `NAMES` list from the task's parameters, once, before anything reads them.
     ("batten.hosting.databricks._job_settings", "os.environ"),
     ("skills.helix.scripts.check-comments", "os.environ"),
+    # SD-038 3.6: one reader for NAME and NAME_FILE
+    ("batten.lakebase._workspace", "os.environ"),
     ("batten.testing._workspace", "os.environ"),
     ("batten.hosting.databricks._signin", "os.environ"),
     ("tests.local.test_batten_testing", "os.environ"),
