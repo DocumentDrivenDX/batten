@@ -77,7 +77,7 @@ to the host.
      an embedding application (`embedded`), `job`, and `lakebase-probe`, which connects as
      the App does. Unchanged from ADR-024.
    - `databricks-operator`: `tables-prepare`, `tables-migrate`, `stores-migrate`,
-     `job-definitions`, `platform`, `receipts-prune`, `person-release`, `permissions approve-release` and
+     `job-definitions`, `platform`, `receipts-prune`, `audit-retention` (deletes audit rows older than a stated number of days, at least one, and records the deletion in a marker row), `person-release`, `permissions approve-release` and
      `--provision`.
 
    No setting, variable or document selects a profile; each entry point names its own. The

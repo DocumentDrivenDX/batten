@@ -35,6 +35,12 @@ COMMANDS = {
         "--deployer=d",
     ],
     "receipts-prune": ["receipts-prune", *DOCUMENTS],
+    "audit-retention": [
+        "audit-retention",
+        *DOCUMENTS,
+        *ME,
+        "--older-than-days=1",
+    ],
     "person-release": ["person-release", *DOCUMENTS, "ana@example.com"],
     "--provision": [*DOCUMENTS, "--provision", "app_runtime"],
     "permissions list": ["permissions", "list", *DOCUMENTS],

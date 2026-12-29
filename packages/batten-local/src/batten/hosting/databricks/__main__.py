@@ -18,6 +18,7 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, Response
 from starlette.routing import BaseRoute, Route
 
+from ._audit_cli import audit_retention_command
 from ._capabilities import (
     DatabricksBindings,
 )
@@ -308,6 +309,7 @@ def main() -> None:
         **data_commands(admit, admit_operator),
         "platform": lambda argv: platform_command(argv, admit_operator),
         "receipts-prune": lambda argv: receipts_prune_command(argv, admit_operator),
+        "audit-retention": lambda argv: audit_retention_command(argv, admit_operator),
         "person-release": lambda argv: person_release_command(argv, admit_operator),
     }
     if len(sys.argv) > 1 and sys.argv[1] in commands:
