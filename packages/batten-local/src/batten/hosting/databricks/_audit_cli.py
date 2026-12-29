@@ -10,6 +10,7 @@ from typing import Any
 import psycopg
 from batten.hosting.local.artifacts import ArgumentParser
 from batten.permissions import principal_problem
+from batten.umf_postgres.hosted import DatabaseUnreachable
 from psycopg import sql
 
 from ._deployment import Deployment
@@ -127,7 +128,12 @@ def audit_retention_command(
         print(json.dumps(done, sort_keys=True))
         return 0
     except psycopg.Error as error:
-        print(f"audit-retention refused: {type(error).__name__}", file=sys.stderr)
+        said = (
+            error.code
+            if isinstance(error, DatabaseUnreachable)
+            else type(error).__name__
+        )
+        print(f"audit-retention refused: {said}", file=sys.stderr)
         return 2
     except (KeyError, OSError, ValueError) as error:
         print(f"audit-retention refused: {error}", file=sys.stderr)

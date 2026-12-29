@@ -281,7 +281,9 @@ async def test_the_agent_store_names_no_server_text_without_a_host(
     said_nothing_native(lakebase_fake, caplog.text + str(refused.value))
 
 
-@pytest.mark.parametrize("name", ["stores-migrate", "receipts-prune", "login-role"])
+@pytest.mark.parametrize(
+    "name", ["stores-migrate", "receipts-prune", "audit-retention", "login-role"]
+)
 def test_the_other_provisioning_commands_refuse_alike(
     name: str,
     lakebase_fake: LakebaseFake,
@@ -291,6 +293,15 @@ def test_the_other_provisioning_commands_refuse_alike(
     argv = {
         "stores-migrate": ["stores-migrate", "bundle", "deployment", "--login", APP],
         "receipts-prune": ["receipts-prune", "bundle", "deployment"],
+        "audit-retention": [
+            "audit-retention",
+            "bundle",
+            "deployment",
+            "--as",
+            "user:ana@example.com",
+            "--older-than-days",
+            "30",
+        ],
         "login-role": [*PROVISION, "--create-login-role", "fabricated-client"],
     }[name]
     with lakebase_fake.database() as database:
