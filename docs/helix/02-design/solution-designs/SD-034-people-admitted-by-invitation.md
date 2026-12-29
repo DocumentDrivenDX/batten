@@ -300,9 +300,10 @@ the sign-in vouched for. Then:
 - **The permanent id** of an invited person is `invited:<32 hex>`, random, made at their first admission and carried
   by every later one. It is the id the host signs for them in the shared database role (SD-035), and the subject of
   their `owner` rows.
-- **Entitlements are decided under the permanent id** for a person only an invitation admits (owner decision,
-  2026-12-22): the host asks for their rows by that id, not by the subject they signed in with, on every host, so
-  the allow row `joined` writes for them is the one that admits them. Once merging (5.11, slice 4b) links them to a
+- **Entitlements are decided under the permanent id** for every person (owner decisions, 2026-12-22 for a
+  person only an invitation admits and 2026-12-25 for everybody, SD-042): the host asks for their rows by that id,
+  not by the subject they signed in with, on every host, so the allow row `joined` writes for them is the one
+  that admits them. Once merging (5.11, slice 4b) links them to a
   workspace id, the surviving id is the subject of their rows. The local and Databricks hosts both decide so.
 - **The permanent id follows the platform's user id, not the subject or the address.** The same user id under a new
   subject, for example after a change of address, is the same person and keeps the id. A subject once admitted with

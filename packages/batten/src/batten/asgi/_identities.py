@@ -41,6 +41,10 @@ class LocalIdentities:
         self.sessions: dict[str, tuple[str, float]] = {}
         self._service: dict[str, str] = {}
         self.revoked: set[str] = set()
+        self.ids: Mapping[str, str] = {}
+
+    def permanent_id(self, actor: Actor) -> str | None:
+        return self.ids.get(actor.subject) if actor.kind == "person" else None
 
     def login(self, subject: str) -> str | None:
         self.sessions = {

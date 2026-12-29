@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Collection, Generator, Mapping
 from contextlib import contextmanager
-from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
@@ -13,6 +12,7 @@ from batten.contracts import (
     Actor,
     Execution,
     Identity,
+    InstalledPerson,
     OperationCall,
     OperationOutcome,
 )
@@ -29,10 +29,11 @@ from batten.umf_postgres.local.worker_entitlements import worker_entitlements
 from batten.umf_postgres.signing import identity_signer
 
 from ._deployment import Deployment
+from ._documents import user_id
 from ._group_names import without_reads
-from ._invited import Doors, entitled_as
+from ._invited import Doors
 
-Build = Callable[[TablePort, Mapping[str, str]], Execution]
+Build = Callable[[TablePort, Mapping[str, InstalledPerson]], Execution]
 
 
 @contextmanager
@@ -111,8 +112,10 @@ class ServedApplication:
         tables: HostedTables,
         build: Build,
         entitled: EntitlementSettings | None = None,
+        roster: Mapping[str, str] | None = None,
     ) -> None:
         self._tables, self._build, self._entitled = tables, build, entitled
+        self._roster = {} if roster is None else roster
         self.batch = tables.batch
         self._execution: Execution | None = None
 
@@ -123,7 +126,9 @@ class ServedApplication:
         with starting():
             await self._tables.open()
             await self._check_rows()
-            self._execution = self._build(self._tables.provider, self._tables.subjects)
+            self._execution = self._build(
+                self._tables.provider, self._tables.installed(self._roster)
+            )
             await self._execution.prepare()
 
     async def _check_rows(self) -> None:
@@ -131,6 +136,7 @@ class ServedApplication:
             return
         try:
             await self._tables.entitlement_rows(self._entitled.grants, (), ())
+            await self._tables.refuse_malformed_persons(self._entitled.grants)
         except psycopg.errors.InsufficientPrivilege:
             raise ValueError(
                 "the batch role may not read the entitlement rows: let `batch` select "
@@ -142,7 +148,9 @@ class ServedApplication:
             ) from None
 
     def entitlements(
-        self, groups: Callable[[Actor], Collection[str] | None]
+        self,
+        groups: Callable[[Actor], Collection[str] | None],
+        person: Callable[[Actor], str | None],
     ) -> EntitlementSource | None:
         settings = self._entitled
         if settings is None:
@@ -153,6 +161,7 @@ class ServedApplication:
                 settings.grants, subjects, ids
             ),
             groups,
+            person,
         )
 
     async def invoke(self, call: OperationCall) -> OperationOutcome:
@@ -181,10 +190,14 @@ def entitlement_source(
 ) -> EntitlementSource | None:
     groups = doors.groups
     if isinstance(provider, ServedApplication):
-        found = provider.entitlements(groups)
-    else:
-        found = worker_entitlements(deployment.entitlements, provider, groups)
-    return None if found is None else replace(found, person=entitled_as(doors))
+        return provider.entitlements(groups, doors.permanent_id)
+    return worker_entitlements(
+        deployment.entitlements, provider, groups, doors.permanent_id
+    )
+
+
+def roster_ids(people: Mapping[str, Mapping[str, Any]]) -> dict[str, str]:
+    return {login: user_id(str(entry["id"])) for login, entry in people.items()}
 
 
 def check_execution(deployment: Deployment, build: Build | None) -> None:
@@ -210,6 +223,7 @@ def stage_tables(
     added: Callable[[dict[str, str]], None] | None = None,
     identity_key: str | None = None,
     identify: Identify | None = None,
+    roster: Mapping[str, str] | None = None,
 ) -> Generator[tuple[Execution, Path], None, None]:
     declared = deployment.settings.get("batch_tables")
     batch = None if declared is None else parse_batch_tables(declared)
@@ -232,4 +246,7 @@ def stage_tables(
         if build is None:
             yield ServedTables(deployment, tables), root
         else:
-            yield ServedApplication(tables, build, deployment.entitlements), root
+            yield (
+                ServedApplication(tables, build, deployment.entitlements, roster),
+                root,
+            )

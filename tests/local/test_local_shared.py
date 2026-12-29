@@ -14,7 +14,13 @@ import psycopg
 import pytest
 from _stream import free_port
 from batten.asgi import AppListing
-from batten.contracts import ArtifactRef, Operation, OperationCall, OperationOutcome
+from batten.contracts import (
+    ArtifactRef,
+    InstalledPerson,
+    Operation,
+    OperationCall,
+    OperationOutcome,
+)
 from batten.hosting.local import LocalApplication, LocalRuntime, LocalSettings
 from batten.tables import TablePort
 from batten.tables.execution import TableExecution
@@ -32,10 +38,14 @@ PEOPLE: dict[str, dict[str, object]] = {
     name: {"profile": {"name": name.title()}, "operations": CALLS}
     for name in ("ana", "ben")
 }
+GIVEN: list[Mapping[str, InstalledPerson]] = []
 DATABASE = {k: v for k, v in CONFIGURATION.items() if not k.startswith("identity")}
 
 
-def execution(tables: TablePort, subjects: Mapping[str, str]) -> TableExecution:
+def execution(
+    tables: TablePort, subjects: Mapping[str, InstalledPerson]
+) -> TableExecution:
+    GIVEN.append(subjects)
     return TableExecution(tables, OPERATIONS)
 
 
@@ -159,6 +169,17 @@ def test_the_shared_directory_names_nobody_and_keeps_its_key_owner_only(
     assert key.read_text().count(".") == 1
 
 
+async def test_a_shared_directory_hands_the_execution_no_installed_people(
+    data: Path,
+) -> None:
+    async for found in opened(data):
+        local = found.local
+        assert local.person_id("ana") == local.identities.ids["ana"]
+        assert local.person_id("nobody") is None
+        assert dict(GIVEN[-1]) == {}
+        assert LOCAL.fullmatch(str(local.person_id("ben")))
+
+
 async def test_each_person_signs_as_their_own_id_and_sees_only_their_notes(
     data: Path,
 ) -> None:
@@ -263,7 +284,6 @@ async def test_a_per_person_directory_is_untouched_without_the_flag(
         await local.initialize()
     finally:
         await local.aclose()
-    before = (data / "deployment.json").read_bytes()
     local = LocalRuntime(given, settings)
     await local.open()
     try:
@@ -273,6 +293,7 @@ async def test_a_per_person_directory_is_untouched_without_the_flag(
         assert rows(server, "SELECT to_regnamespace('batten_store')::text") == [(None,)]
     finally:
         await local.aclose()
+    before = (data / "deployment.json").read_bytes()
     with pytest.raises(ValueError, match="already exists"):
         await LocalRuntime(given, settings).initialize(shared=True)
     assert (data / "deployment.json").read_bytes() == before

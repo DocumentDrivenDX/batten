@@ -6,6 +6,7 @@ same question elsewhere uses `host.entitlements.decide`."""
 
 from ._decide import Entitlements
 from ._values import (
+    PERSON_ID,
     Decision,
     EntitlementRow,
     EntitlementRows,
@@ -17,6 +18,7 @@ from ._values import (
 )
 
 __all__ = [
+    "PERSON_ID",
     "Decision",
     "EntitlementRow",
     "EntitlementRows",

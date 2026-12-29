@@ -126,7 +126,7 @@ async def test_an_invited_person_reads_and_writes_only_their_notes_on_their_firs
     opened: Opened,
 ) -> None:
     local = opened.local
-    grant(opened.server(), "rowan", "nb1")
+    grant(opened.server(), local.person_id("rowan") or "", "nb1")
     assert (await opened.add("rowan", "r1")).status == "succeeded"
     assert (await opened.call("dana", "list_notes")).code == "denied"
     async with serving(local.asgi(), local.settings.port), client(local) as dana:

@@ -12,6 +12,7 @@ from approval_desk.operations import DECLARED, ENTITLEMENTS
 from batten.capabilities import Context, Proceed
 from batten.contracts import (
     Actor,
+    InstalledPerson,
     Operation,
     OperationCall,
     OperationOutcome,
@@ -65,7 +66,9 @@ def access(person: str) -> dict[str, object]:
 class Desk:
     made: list[Desk] = []
 
-    def __init__(self, tables: TablePort, subjects: Mapping[str, str]) -> None:
+    def __init__(
+        self, tables: TablePort, subjects: Mapping[str, InstalledPerson]
+    ) -> None:
         self.tables, self.subjects = tables, subjects
         self.calls: list[OperationCall] = []
         self.answers: list[Mapping[str, object]] = []
@@ -110,7 +113,9 @@ class Desk:
         if call.operation != "readers":
             return OperationOutcome("succeeded", str(call.key), {})
         found = await self.table(call.actor, "list_all_access", {}, None)
-        readers = [self.subjects[row["acc_role"]] for row in found["table"]["rows"]]
+        readers = [
+            self.subjects[row["acc_role"]].login for row in found["table"]["rows"]
+        ]
         return OperationOutcome("succeeded", "", {"readers": readers})
 
 
@@ -251,7 +256,9 @@ async def test_a_job_writes_as_the_batch_actor_and_people_read_the_change(
     assert place.granted() == [("plan", "library_ana")] and place.held == [1]
     (desk,) = Desk.made
     assert [(c.operation, c.actor) for c in desk.calls] == [("admit", BATCH)]
-    assert desk.subjects == {role: person for person, role in PEOPLE.items()}
+    assert {r: p.login for r, p in desk.subjects.items()} == {
+        role: person for person, role in PEOPLE.items()
+    }
     assert desk.answers == [{"error": {"code": "DENIED"}}] * 4
     assert place.recorded() == [
         ("admit", "started"),
@@ -276,7 +283,9 @@ async def test_a_job_writes_as_the_batch_actor_and_people_read_the_change(
         status, found = await call(client, BEN, "admit", reader=CAM)
         assert (status, found["status"]) == (200, "succeeded"), found
     (desk,) = Desk.made
-    assert desk.subjects == {role: person for person, role in PEOPLE.items()}
+    assert {r: p.login for r, p in desk.subjects.items()} == {
+        role: person for person, role in PEOPLE.items()
+    }
     assert [a for a in desk.answers[::2]] == [{"error": {"code": "DENIED"}}] * 8
     assert place.granted() == [("plan", PEOPLE[person]) for person in (ANA, BEN, CAM)]
 

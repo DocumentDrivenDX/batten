@@ -12,6 +12,7 @@ from approval_desk.operations import DECLARED, ENTITLEMENTS, ApprovalOperations
 from batten.capabilities import Hook
 from batten.contracts import (
     Actor,
+    InstalledPerson,
     Operation,
     OperationCall,
     OperationOutcome,
@@ -51,7 +52,9 @@ MAY_CALL = {
 class Desk(ApprovalOperations):
     made: list[Desk] = []
 
-    def __init__(self, tables: TablePort, subjects: Mapping[str, str]) -> None:
+    def __init__(
+        self, tables: TablePort, subjects: Mapping[str, InstalledPerson]
+    ) -> None:
         super().__init__(tables, subjects)
         self.seen: list[str] = []
         self.made.append(self)
@@ -179,7 +182,9 @@ async def test_people_call_the_applications_own_code(place: Place) -> None:
         _, changed = await call(client, ANA, "forgotten_change", title="x")
         assert changed["status"] == "uncertain"
     (desk,) = Desk.made
-    assert desk.subjects == {role: person for person, role in PEOPLE.items()}
+    assert {r: p.login for r, p in desk.people.items()} == {
+        role: person for person, role in PEOPLE.items()
+    }
     record = place.sql(
         "SELECT operation, status FROM batten_store.audit_events"
         " WHERE operation IN ('submit', 'decide') ORDER BY seq"
@@ -200,7 +205,8 @@ async def test_rows_say_which_record_a_person_may_decide(place: Place) -> None:
         place.sql(
             "INSERT INTO approval_app.entitlements (id, subject_kind, subject, action,"
             " resource_kind, resource_id, effect) VALUES (gen_random_uuid()::text,"
-            f" 'person', '{subject}', 'decide', 'request', '{request}', '{effect}')"
+            f" 'person', 'workspace-user:{SUBJECTS[subject].split('@')[0]}',"
+            f" 'decide', 'request', '{request}', '{effect}')"
             " RETURNING 1"
         )
 
@@ -285,7 +291,7 @@ async def test_a_table_command_is_not_an_operation(
 
 
 async def test_code_that_cannot_be_built_stops_the_start(place: Place) -> None:
-    def broken(_tables: TablePort, _subjects: Mapping[str, str]) -> Desk:
+    def broken(_tables: TablePort, _subjects: Mapping[str, InstalledPerson]) -> Desk:
         raise LookupError("fabricated")
 
     place.bindings = DatabricksBindings(execution=broken, hooks=HOOKS)

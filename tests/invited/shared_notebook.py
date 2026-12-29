@@ -20,6 +20,7 @@ from batten.asgi import AppListing
 from batten.capabilities import Context, Proceed
 from batten.contracts import (
     ArtifactRef,
+    InstalledPerson,
     Operation,
     OperationCall,
     OperationOutcome,
@@ -156,7 +157,9 @@ class Hooks:
         return OperationOutcome("succeeded", call.key or "", {"id": call.inputs["id"]})
 
 
-def execution(tables: TablePort, subjects: Mapping[str, str]) -> TableExecution:
+def execution(
+    tables: TablePort, subjects: Mapping[str, InstalledPerson]
+) -> TableExecution:
     return TableExecution(tables, OPERATIONS)
 
 

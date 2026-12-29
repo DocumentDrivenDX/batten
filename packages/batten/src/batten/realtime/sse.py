@@ -36,6 +36,7 @@ def audit_to(observations: Observations) -> Audit:
     return audit
 
 
+UNAVAILABLE = "entitlement_unavailable"
 _STATUS = {"unknown_channel": 404, "backpressure": 429}
 
 
@@ -118,6 +119,7 @@ def events_route(
     audit: Audit | None = None,
     *,
     admitted: Admitted | None = None,
+    person: Callable[[Actor], str | None] | None = None,
 ) -> BaseRoute:
 
     async def events(request: Request) -> Response:
@@ -125,8 +127,12 @@ def events_route(
         if actor is None or not await _standing(admitted, actor):
             return JSONResponse({"code": "denied"}, status_code=403)
         channel = request.path_params["channel"]
+        who = None if person is None else person(actor)
+        if person is not None and who is None:
+            await _quiet(audit, actor, channel, UNAVAILABLE)
+            return JSONResponse({"code": UNAVAILABLE}, status_code=403)
         try:
-            sub = await broker.subscribe(channel, actor.subject)
+            sub = await broker.subscribe(channel, actor.subject, who)
         except RealtimeError as error:
             await _quiet(audit, actor, channel, error.code)
             status = _STATUS.get(error.code, 403)

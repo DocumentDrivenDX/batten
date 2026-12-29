@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import cast
 
-from batten.contracts import Operation, OperationCall, OperationOutcome
+from batten.contracts import InstalledPerson, Operation, OperationCall, OperationOutcome
 from batten.tables import TablePort
 
 DECLARED = (
@@ -38,11 +38,13 @@ def strings(values: Mapping[str, str]) -> dict[str, object]:
 
 
 class StudioRecords:
-    """The application's execution. `subjects` maps each native role to its person."""
+    """The application's execution. `people` maps each native role to its installed person; the
+    host fills it when it opens, so it is read when a call runs."""
 
-    def __init__(self, tables: TablePort, subjects: Mapping[str, str]) -> None:
-        self.tables, self.subjects = tables, subjects
-        self.roles = {person: role for role, person in subjects.items()}
+    def __init__(
+        self, tables: TablePort, people: Mapping[str, InstalledPerson]
+    ) -> None:
+        self.tables, self.people = tables, people
 
     async def prepare(self) -> None:
         await self.tables.prepare()
@@ -66,10 +68,10 @@ class StudioRecords:
             )
 
     def me(self, call: OperationCall) -> str:
-        role = self.roles.get(call.actor.subject)
-        if role is None:
-            raise Refused("denied", "not_installed", "identity")
-        return role
+        for role, person in self.people.items():
+            if person.login == call.actor.subject:
+                return role
+        raise Refused("denied", "not_installed", "identity")
 
     async def create_team(self, call: OperationCall) -> OperationOutcome:
         team = derived(call, "team")
@@ -200,7 +202,8 @@ class StudioRecords:
         )
 
     def person(self, role: str) -> str:
-        return self.subjects.get(role, role)
+        found = self.people.get(role)
+        return role if found is None else found.login
 
     async def read(
         self,
