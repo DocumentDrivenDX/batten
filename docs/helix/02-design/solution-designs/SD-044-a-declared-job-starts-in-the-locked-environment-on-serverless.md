@@ -34,8 +34,8 @@ ddx:
 
 # SD-044: A declared job on Databricks runs in a locked environment batten controls
 
-**Status**: Accepted by the owner, 2026-12-28. Nothing is built. This record changes no code and no
-other record. (The file name still says "starts in the locked environment on serverless", the
+**Status**: Accepted by the owner, 2026-12-28. Slice 1 is built (section 9); nothing else is. This record
+changes no other record. (The file name still says "starts in the locked environment on serverless", the
 first proposal's title; it is kept because renaming a decision record's file was not asked for, and
 this title line is the current one.)
 
@@ -736,10 +736,14 @@ installing dependencies or needing to modify the locks."
 ## 9. Slices, order and size
 
 None needs a workspace sign-in. Each merges on local evidence.
-1. **The PostgreSQL run store.** About 300 lines and 300 of tests.
+1. **The PostgreSQL run store.** About 300 lines and 300 of tests. **Built** (nothing in a host uses it yet).
    - the `Store` port's PostgreSQL component under ADR-021, with its migration;
    - the instance and heartbeat columns, and `interrupt_running` changed on all three stores to return the interrupted run ids;
    - the shared store tests run against the local database stand-in.
+   - What slice 1 settled: the heartbeat is written by `claim` and `cancel_requested`, which the
+     supervisor calls on every tick, and `interrupt_running` fails a running run only when its
+     heartbeat is older than a lease of 60 s. A process restarted inside that lease leaves its runs
+     `running` until `recover` runs again, so slice 2 calls `recover` at start and on later ticks.
 2. **The host runs the supervisor.** About 200 lines and 200 of tests.
    - the supervisor in the Databricks host's serving lifecycle, with `recover`, the executor over a
      second host with its own concurrency and ceiling, the access check and the bounded drain;

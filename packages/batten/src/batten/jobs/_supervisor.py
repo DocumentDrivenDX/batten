@@ -96,7 +96,7 @@ class Supervisor:
         await self._cancel_flagged()
         await self._start_queued(now)
 
-    async def recover(self) -> int:
+    async def recover(self) -> list[str]:
         return await self._store.interrupt_running(self._clock())
 
     async def drain(self) -> None:

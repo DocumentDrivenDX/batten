@@ -1062,6 +1062,10 @@
     "COMPONENT",
     "PostgresSettings"
   ],
+  "batten.postgres.jobs": [
+    "COMPONENT",
+    "PostgresJobs"
+  ],
   "batten.postgres.transfers": [
     "COMPONENT",
     "PostgresTransferTokens"
