@@ -1302,9 +1302,11 @@
     "check_catalog",
     "mcp_key",
     "parse_catalog",
+    "relay_stdio",
     "serve_stdio"
   ],
   "batten.testing": [
+    "AppsProxy",
     "FakeWorkspace",
     "Me",
     "Prepared",

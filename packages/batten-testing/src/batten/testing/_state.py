@@ -60,6 +60,7 @@ class State:
         self.clients: dict[str, tuple[str, Me, float]] = {}
         self.faults: list[Fault] = []
         self.calls: list[Call] = []
+        self.apps: dict[str, tuple[str, str]] = {}
 
     def add_person(self, token: str, person: Me, lifetime: float | None = None) -> None:
         expires = None if lifetime is None else self.clock.now() + lifetime

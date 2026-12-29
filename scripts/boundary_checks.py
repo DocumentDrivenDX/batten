@@ -75,9 +75,15 @@ def edge(source: str, target: str, symbol: str) -> None:
                     "importlib.metadata",
                     "version",
                 ),
+                (
+                    "batten.hosting.databricks._mcp_bridge",
+                    "importlib.metadata",
+                    "version",
+                ),
                 # The operator's `databricks` CLI for bundle deploys: an argument list, no
                 # shell, no application input in it (reviewed with the platform CLI).
                 ("batten.hosting.databricks._bundle", "subprocess", "run"),
+                ("batten.hosting.databricks._bundle", "subprocess", "TimeoutExpired"),
             }
             and not (source in CHROMIUM_PROCESS and target == "subprocess")
             and not (
@@ -196,6 +202,7 @@ WHOLE_ENVIRONMENT = {
     ("batten.hosting.databricks._job_settings", "os.environ"),
     ("skills.helix.scripts.check-comments", "os.environ"),
     ("batten.testing._workspace", "os.environ"),
+    ("batten.hosting.databricks._signin", "os.environ"),
     ("tests.local.test_batten_testing", "os.environ"),
     ("tests.hosted.test_served_tables", "os.environ"),
     ("tests.local.test_databricks_operations", "os.environ"),
@@ -272,7 +279,7 @@ def _text(value: str | bytes) -> str:
 
 
 def platform_headers(tree: ast.AST, name: str) -> None:
-    if not name.startswith("batten.") or name == APPS_SOURCE:
+    if not name.startswith("batten.") or name in {APPS_SOURCE, "batten.testing._proxy"}:
         return
     for node in ast.walk(tree):
         if (

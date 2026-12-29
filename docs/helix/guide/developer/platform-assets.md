@@ -93,7 +93,7 @@ batten-databricks platform apply BUNDLE DEPLOYMENT --operator operator.json --so
 `operator.json` holds the binding (`root_path`, `target`, `environment`, a catalog allow list,
 the securable each output maps to, the privilege each access maps to, and a typed readiness check
 for each predicate) with no credentials. The environment supplies `BATTEN_PLATFORM_DATABASE_URL`,
-`BATTEN_PLATFORM_KEY`, `DATABRICKS_HOST` and `DATABRICKS_CONFIG_PROFILE`. Audit frames print as JSON
+`BATTEN_PLATFORM_KEY`, `DATABRICKS_HOST` and `DATABRICKS_CONFIG_PROFILE`. The profile is the only source of the CLI sign-in: the command runs `databricks auth token --profile P` with every `DATABRICKS_*` variable removed from that child's environment, so a profile that does not carry the workspace host fails even when the shell sets `DATABRICKS_HOST`. Audit frames print as JSON
 lines. The deployed host lists `platform` in the stores binding, gives `DatabricksBindings.platform`
 (a `PlatformOperator` with read access to the workspace), and reads the newest receipt from the
 ledger; it cannot deploy, and refuses to start until an apply has run. The reference it gives an

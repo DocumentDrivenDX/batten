@@ -8,7 +8,7 @@ import tempfile
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from subprocess import run
+from subprocess import TimeoutExpired, run
 from typing import Any
 
 from batten.platform.databricks import Marker, Operation, ResourceState, RunState
@@ -33,8 +33,25 @@ DEFINITION = (
 )
 
 
-def run_cli(argv: list[str], cwd: Path) -> str:
-    done = run(argv, cwd=cwd, capture_output=True, text=True, check=False, timeout=900)
+def run_cli(
+    argv: list[str],
+    cwd: Path,
+    *,
+    env: Mapping[str, str] | None = None,
+    timeout: float = 900,
+) -> str:
+    try:
+        done = run(
+            argv,
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=timeout,
+            env=None if env is None else dict(env),
+        )
+    except TimeoutExpired:
+        raise OSError("databricks CLI timed out") from None
     if done.returncode != 0:
         raise OSError("databricks CLI failed")
     return done.stdout
