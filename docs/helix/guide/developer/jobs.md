@@ -101,6 +101,40 @@ machine. Firing is idempotent per schedule and instant (the run key is
 same file, such as a cron-driven script, cannot double-fire or double-claim. No cron
 command ships.
 
+**Databricks, in the App (SD-044).** When the stores binding lists `jobs` and the jobs file leaves out
+`prefix`, no Databricks job exists. The App's process runs a scheduler, as the local host does,
+over the PostgreSQL `jobs` component (`batten.postgres.jobs`), as the App's own service principal
+(the `runAs` identity), in the locked environment the App already runs in: nothing installs, no
+lock changes, no role is granted on the principal.
+
+- **Its own host.** Jobs run on a second host in the same process with its own concurrency
+  (`concurrency` in the jobs file, default 1) and the `max_seconds` ceiling, so a long job never
+  takes one of the four request slots. CPU, memory and the 8 store connections are still shared.
+- **Start.** The scheduler calls `recover` first: a run an earlier process left `running` and
+  stopped beating becomes `failed` with code `interrupted` and is never run again. A run heartbeats
+  every tick (15 s); one older than 60 s counts as stopped, so after a restart inside those 60 s
+  the run stays `running` until a later tick calls `recover` again, and then it is reported.
+- **A missed firing is not made up.** While the App is down nothing fires. With `catch_up: none`
+  (the default) a firing missed beyond a 60 s grace is skipped and leaves no trace; Databricks
+  raises no alert for it. `catch_up: latest` still fires the most recent missed firing once.
+- **Failure notice.** `alert_to` in the jobs file is a list of roster identities (at most 16).
+  When a run ends `failed`, `timed_out` or `interrupted`, the host sends one notice to each through
+  the bound notify channel: the first declared channel that has a template named `job-failed`,
+  with the values `$job`, `$run`, `$state` and `$code` (never the inputs). The application must
+  declare and be granted `notify`, and the notify limits apply. With no `alert_to`, no such
+  channel or a refused send nothing is sent and the failure is visible only in `history` and the
+  audit. A run interrupted by a stop is reported at the next start.
+- **Stop.** On shutdown the scheduler stops claiming and waits 5 s for running work; what is still
+  running stays `running` and is interrupted by the next start.
+- **Not covered.** `batten-databricks job` and `job-definitions` refuse such a deployment. Whether
+  the platform ever stops, restarts or moves a running App, and what a two-instance deployment does,
+  has not been observed on a workspace.
+
+Jobs file additions: `concurrency` (integer, at least 1), `alert_to`; `prefix` is not written.
+A jobs file without `prefix` selects this provider, and preparation then refuses a stores binding
+that does not list `jobs`; with `prefix`, the Databricks Jobs backend below remains until the
+removal slice.
+
 **Databricks.** `DatabricksJobs(api, factories, prefix, jobs, schedules)` takes
 `WorkspaceClient().jobs` and a `Factories` object:
 

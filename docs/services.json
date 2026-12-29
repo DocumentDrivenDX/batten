@@ -352,7 +352,8 @@
       "tests": [
         "tests/jobs",
         "tests/runtime/test_jobs_capability.py",
-        "tests/local/test_local_jobs.py"
+        "tests/local/test_local_jobs.py",
+        "tests/local/test_databricks_scheduled_jobs.py"
       ],
       "gaps": [
         "The Databricks backend ran on the dev workspace (2026-12-09, `scripts/workspace_data_plane.py --run`): create and reset of jobs, an idempotent start (the token returns the same run), a serverless notebook-free python run with the run key and starter read back, cancel, and an unknown run answered as none. Serverless needs job-level `environments`, passed as `job_settings`. A job runs as its creator; `run_as` an app's service principal is refused (PERMISSION_DENIED) unless the creator holds `servicePrincipal.user` on it, which the app's creator does not get automatically",
@@ -361,7 +362,8 @@
         "Local runs are one admitted operation, bounded by the host's per-call timeout",
         "A recurring local schedule needs a running host or a script that calls the supervisor's tick; no cron command exists",
         "Owner confirmation of a schedule (confirmation_required) is not implemented",
-        "Databricks does not recheck access at firing; the job runs as its own run-as principal"
+        "With the Databricks Jobs backend, Databricks does not recheck access at firing; the job runs as its own run-as principal. The Databricks host's own scheduler (SD-044 slice 2, the stores binding lists `jobs`) rechecks at every firing, is tested with fakes and on local PostgreSQL 18, and has not run in an App on a workspace: whether the platform stops, restarts or moves a running App, and what two instances do, is unobserved",
+        "A firing missed while the App is down is not made up under `catch_up: none`, and no platform alert is raised; only `alert_to` notices through the notify channel report a failed or interrupted run"
       ]
     },
     {

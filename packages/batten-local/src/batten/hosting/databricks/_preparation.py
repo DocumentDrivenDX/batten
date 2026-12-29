@@ -96,13 +96,19 @@ def read_jobs(path: Path | None) -> dict[str, Any]:
     if path is None:
         return {}
     value = parse_json(bounded(path).decode())
-    allowed = {"jobs", "schedules", "prefix", "resource", "max_seconds"}
+    allowed = {
+        "jobs",
+        "schedules",
+        "prefix",
+        "resource",
+        "max_seconds",
+        "concurrency",
+        "alert_to",
+    }
     if not isinstance(value, dict) or not set(value) <= allowed:
         raise ValueError("unsupported jobs file")
-    if not {"prefix", "resource"} <= set(value) or not set(value) & set(
-        JOBS_REQUIREMENTS
-    ):
-        raise ValueError("jobs file needs prefix, resource and jobs or schedules")
+    if "resource" not in value or not set(value) & set(JOBS_REQUIREMENTS):
+        raise ValueError("jobs file needs resource and jobs or schedules")
     return value
 
 
@@ -349,12 +355,20 @@ def prepare(
             'principal to run them as, one starting with "service-principal:"; '
             f"found {len(services)}"
         )
-    settings = {
-        "prefix": declared.get("prefix"),
-        "runAs": services[0] if services else None,
-    }
-    if "max_seconds" in declared:
-        settings["maxSeconds"] = declared["max_seconds"]
+    scheduled = "prefix" not in declared
+    settings: dict[str, Any] = {"runAs": services[0] if services else None}
+    if not scheduled:
+        settings = {"prefix": declared.get("prefix"), **settings}
+    for given, name in (
+        ("max_seconds", "maxSeconds"),
+        *(
+            (("concurrency", "concurrency"), ("alert_to", "alertTo"))
+            if scheduled
+            else ()
+        ),
+    ):
+        if given in declared:
+            settings[name] = declared[given]
     host = pin(
         f"{artifact.id}.databricks-apps",
         write_descriptor(
@@ -384,7 +398,11 @@ def prepare(
                     },
                     *(
                         jobs_binding(
-                            consumer, item["id"], declared["resource"], settings
+                            consumer,
+                            item["id"],
+                            declared["resource"],
+                            settings,
+                            scheduled,
                         )
                         for item in extras
                     ),

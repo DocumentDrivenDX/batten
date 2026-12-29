@@ -40,8 +40,7 @@ platform or in the host.
    application's PostgreSQL: that schema is UMF-managed with guard roles, and a job queue
    there would need its own migration and grants. SQLite is stdlib, transactional, and
    shared safely between processes on one machine. This answers CONTRACT-020's first open
-   question differently from its "PostgreSQL first" suggestion; a PostgreSQL `Store` can
-   implement the same port later.
+   question differently from its "PostgreSQL first" suggestion. The Databricks host's store is the PostgreSQL `jobs` component of ADR-021 (`batten.postgres.jobs`), which implements the same port.
 4. **Not OS cron.** Cron needs installing and removing entries on the user's machine, has
    no notion of the host's identities or audit, and cannot recover or cancel runs. Because
    firing is idempotent per schedule and instant, a cron-driven `tick` remains possible

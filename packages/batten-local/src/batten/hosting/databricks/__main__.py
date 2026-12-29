@@ -272,6 +272,10 @@ def definitions_command(argv: list[str]) -> int:
         plan = admitted.jobs
         if plan is None:
             raise ValueError("deployment declares no jobs")
+        if plan.prefix is None:
+            raise ValueError(
+                "the host runs these jobs itself: no Databricks jobs to define"
+            )
         entry = own_entry(args.entry_point)
         check_entry(admitted, entry is not None)
         template = json.loads(args.task_template.read_text())

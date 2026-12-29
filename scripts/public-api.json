@@ -143,6 +143,7 @@
     "CapabilityProfile",
     "GraphqlExposure",
     "GraphqlOperation",
+    "HostExecutor",
     "LocalApplication",
     "LocalInvitations",
     "LocalRuntime",
