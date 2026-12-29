@@ -28,9 +28,20 @@ ddx:
 
 # SD-049: The `/mcp` route of a Databricks App
 
-**Status**: Proposed. Nothing here is built, and the owner accepts this record before anything is. It edits
-no ADR and no CONTRACT: section 6 lists every sentence the route would change, with proposed wording, as
-the owner's decision. It reads Batten at `1fbdce26` (main), which has the MCP library (#302), ADR-027
+**Status**: Accepted by the owner, 2026-12-29 (item 176), with the three answers below. Nothing here is
+built. It edits no ADR and no CONTRACT, and **accepting it does not make any of the sentence changes that
+section 6 lists in CONTRACT-039, ADR-027 and ADR-024.** Each needs the owner's word when the build slice
+that causes it comes (section 8), and is made in that slice's pull request.
+
+**The owner's decisions, 2026-12-29.**
+1. **Yes:** one MCP call carries at most about 6 MiB of file (8 MiB of text), not 12 MiB. The host's input
+   cap wins. A later upload route can carry bigger files.
+2. **Yes:** the Apps platform drops the `Authorization` header from every request before the application
+   sees it, not only from `/mcp`.
+3. **Yes:** the Databricks host takes an optional `max_operation_seconds` from the deployment. The default
+   is none, so 30 seconds holds until a deployment sets it.
+
+Section 6 lists every sentence the route would change, with proposed wording. It reads Batten at `1fbdce26` (main), which has the MCP library (#302), ADR-027
 (#309), SD-046 (accepted 2026-12-28) and its slice 1a (#362: the bridge command, the `AppsProxy` stand-in).
 It does not depend on SD-038, SD-039 or SD-040 (held proposals). A host outside Databricks is SD-047's
 later record, not this one.
@@ -121,7 +132,11 @@ route adds no identity of its own.
   `strip` also drops `authorization` (a one-line change to `apps_private_header`, with the name changed
   to say what it now does). It is dropped on **every** path, not only `/mcp`: no application route has any
   use for a bearer token that is the person's own, and a rule that differed by path would be a second
-  place to get wrong. This is owner question 2.
+  place to get wrong. The owner accepted this (decision 2).
+  **The cost, stated plainly:** application code that reads `Authorization` on an Apps request, for its own
+  purpose, stops seeing it. Batten has no such code, and no record says an application may rely on the
+  header, but the application's own routes are the application's, and this one is a change they feel. The
+  slice that makes it says so in the release notes and the guide.
 - **Forwarded headers sent by a client** are trusted exactly as the gate trusts them today. Whether the
   Apps proxy overwrites them is unproven (SD-046 section 4) and this record does not make it better or
   worse. See section 7.
@@ -177,10 +192,13 @@ through `x-forwarded-host`, so a `Host` entry is a second line, not the first.
   6 MiB of bytes). A tool call that carries more is refused by the host with the audited code
   `invalid_inputs`, and the client sees `invalid: invalid_inputs`. A file of up to 12 MiB cannot be sent
   inline by this route. SD-046's test 7 (12 MiB passing through the relay) is a property of the relay, and
-  stays true; what the App accepts is this section. Whether to accept that is owner question 1.
+  stays true; what the App accepts is this section. The owner accepted this (decision 1): a later upload
+  route, which this record does not design, can carry bigger files.
 - **Results.** The result bound is `max_result_bytes`, applied to the JSON text. The response carries the
-  value twice (F2), so a bound of N bytes can put 2N on the wire. A reading tool may need 12 MiB; the route
-  allows up to 12 MiB of text and says plainly that the response is then about 24 MiB. A result over the
+  value twice (F2), so a bound of N bytes can put 2N on the wire. The host's 8 MiB also caps what its generated table
+  readers return (F9), so a `max_result_bytes` above 8 MiB is moot for a tool that reads tables. It matters
+  only for an operation of the application's own code. The route allows up to 12 MiB of text for that case
+  and says plainly that the response is then about 24 MiB. A result over the
   bound is the tool error `result_too_large`. **If a change succeeded and its result was too large, the
   host's frame says `succeeded` while the client sees an error.** The record warns every application:
   tools that change data return small results.
@@ -204,11 +222,15 @@ nothing in `McpHttp` or `McpServer`.
    holds). An operation that declares `timeout_seconds` may then run up to that ceiling. A tool that
    carries a 6 MiB file declares what it needs, say 90 seconds, and the deployment sets the ceiling to 90
    or more. The cost: the ceiling also bounds every other operation that declares a longer time, and
-   `_capture` and drain waits still use the base 30 seconds. This is owner question 3.
+   `_capture` and drain waits still use the base 30 seconds. The owner accepted this (decision 3). A longer ceiling also
+   interacts with `max_concurrency` (4): each long call holds one of the four slots for as long as it runs,
+   so four 90-second file calls stop every other call until one ends.
 2. **A backstop in `McpServer`.** `McpServer(..., call_timeout_seconds=...)` wraps `invoke(call)` in
-   `asyncio.timeout`. It exists for a host that hangs, not as the usual limit. The route sets it to the
-   host's ceiling for that operation **plus 10 seconds**, so the host's own deadline always fires first
-   and carries the code. When the backstop fires, the existing `except Exception` makes it `uncertain` for
+   `asyncio.timeout`. It exists for a host that hangs, not as the usual limit. It is **one value for the whole
+   server, not one per operation**: the route sets it to the host's ceiling (`max_operation_seconds`, or the
+   base 30 seconds when none is set) **plus 10 seconds**. A shorter operation is therefore still bounded
+   first by the host's own deadline for that operation, and the backstop only covers a hung host. It is set
+   so that the host's own deadline always fires first and carries the code. When the backstop fires, the existing `except Exception` makes it `uncertain` for
    a change and `unavailable` for a read (F2). The value is required when the server is built for HTTP, and
    absent for stdio, where the person's own client waits.
 3. **A body-read bound in `McpHttp`.** `McpHttp(..., body_timeout_seconds=...)` wraps `receive`: if the
@@ -430,6 +452,8 @@ S3 is R3 of SD-046 section 7. SD-046's slice 1b (tests 1, 2, 3 and 5 against the
 ## 9. Questions for the owner
 
 Each is one plain sentence, with a recommendation. None needs a workspace run or a credential.
+
+All three were answered yes on 2026-12-29 (see the status line); they are kept as asked.
 
 1. **Is it acceptable that one MCP call carries at most 8 MiB of text (about 6 MiB of file as base64), because the host's own input cap wins over the 12 MiB the authoring application asked for?** Recommendation: yes; the cap is the runtime's for every surface, and a file of up to 12 MiB needs its own record for an upload route.
 2. **May the Apps platform drop the `Authorization` header from every request before the application sees it, not only from `/mcp`?** Recommendation: yes; a bearer token on an Apps request is the person's own, no application route needs it, and one rule on every path is easier to keep right.
