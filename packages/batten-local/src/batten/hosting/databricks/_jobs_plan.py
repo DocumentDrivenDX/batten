@@ -14,6 +14,7 @@ JOBS_PROVIDER = "batten.jobs.databricks"
 SCHEDULER_PROVIDER = "batten.postgres.jobs"
 MAX_ALERTS = 16
 HOST_TIMEOUT_SECONDS = 30.0
+NOTICE_TEMPLATE = "job-failed"
 
 
 @dataclass(frozen=True)
@@ -24,9 +25,12 @@ class JobsPlan:
     run_as: str
     resource: str
     max_seconds: int | None = None
-    scheduled: bool = False
     concurrency: int = 1
     alert_to: tuple[str, ...] = ()
+
+    @property
+    def scheduled(self) -> bool:
+        return self.prefix is None
 
     @property
     def functions(self) -> frozenset[str]:
@@ -119,7 +123,6 @@ def jobs_plan(
         run_as,
         resource,
         ceiling,
-        scheduled,
         concurrency,
         tuple(alert_to),
     )

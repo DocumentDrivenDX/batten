@@ -10,7 +10,7 @@ from typing import Any, cast
 
 import pytest
 from batten.contracts import Actor, ExecutionScope, OperationCall, OperationOutcome
-from batten.hosting.databricks import _deployment
+from batten.hosting.databricks import _composition, _deployment
 from batten.hosting.databricks.__main__ import definitions_command, job_command
 from batten.hosting.databricks._deployment import Deployment, load
 from batten.hosting.databricks._jobs_plan import SCHEDULER_PROVIDER
@@ -105,6 +105,48 @@ def test_a_jobs_file_without_a_prefix_needs_the_jobs_component(
         build(tmp_path / "none", SCHEDULED, identities())
 
 
+def test_a_prefix_with_the_scheduler_options_is_refused_at_preparation(
+    tmp_path: Path,
+) -> None:
+    for more in ({"concurrency": 2}, {"alert_to": [USER]}):
+        with pytest.raises(ValueError, match="only for a jobs file without prefix"):
+            build(tmp_path, {**JOBS, **more}, identities(), {"stores": STORES})
+
+
+async def test_two_channels_declaring_the_notice_template_are_refused(
+    tmp_path: Path,
+) -> None:
+    deployment = scheduled(tmp_path, {"alert_to": [USER]})[0]
+    twice = [*CHANNELS, {"id": "chat", "kind": "chat", "templates": [NOTICE_TEMPLATE]}]
+    with pytest.raises(ValueError, match="more than one channel"):
+        replace(deployment, settings={**deployment.settings, "channels": twice})
+
+
+async def test_the_scheduler_leaves_the_stage_gate_the_request_host_bound(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bound: list[object] = []
+    built = SimpleNamespace(
+        execution=object(),
+        capabilities=SimpleNamespace(permissions=SimpleNamespace(stage_status=1)),
+    )
+
+    async def compose(*_: object) -> SimpleNamespace:
+        return built
+
+    monkeypatch.setattr(_composition, "compose_capabilities", compose)
+    monkeypatch.setattr(_composition, "bind_staging", lambda *a: bound.append(a))
+    deployment = replace(
+        scheduled(tmp_path)[0], settings={"channels": CHANNELS}, hooks=("x",)
+    )
+    ready = cast("Any", SimpleNamespace(messaging=None))
+    args = (deployment, ready, cast("Any", None), cast("Any", None), cast("Any", None))
+    await _composition.hosted_composition(*args, stage=False)
+    assert bound == []
+    await _composition.hosted_composition(*args)
+    assert len(bound) == 1
+
+
 def test_check_declared_refuses_scheduled_jobs_without_the_component() -> None:
     with pytest.raises(ValueError, match="need the stores binding to list jobs"):
         check_declared(set(), None, scheduled=True)
@@ -156,9 +198,11 @@ def test_the_databricks_job_commands_refuse_jobs_the_host_runs(
 
 
 class Notices:
-    def __init__(self, fail: bool = False) -> None:
+    def __init__(
+        self, fail: bool = False, refuse: Mapping[str, Exception] | None = None
+    ) -> None:
         self.sent: list[tuple[str, str, Mapping[str, object], str]] = []
-        self.fail = fail
+        self.fail, self.refuse = fail, refuse or {}
 
     def build_notify(self, scope: ExecutionScope) -> Notices:
         assert scope.principal.kind == "batch"
@@ -171,6 +215,8 @@ class Notices:
     async def send(
         self, recipient: str, template: str, values: Mapping[str, object], *, key: str
     ) -> None:
+        if recipient in self.refuse:
+            raise self.refuse[recipient]
         if self.fail:
             raise NotifyError("permission_denied", "notify")
         self.sent.append((recipient, template, values, key))
@@ -299,6 +345,45 @@ async def test_a_notice_the_channel_refuses_does_not_stop_the_scheduler(
     found = await store.get("import", run_id)
     assert found is not None and (found.state, found.code) == ("failed", "boom")
     assert notices.sent == []
+
+
+async def test_a_channel_failure_of_any_kind_never_stops_the_scheduler(
+    tmp_path: Path,
+) -> None:
+    deployment = scheduled(tmp_path, {"alert_to": [USER]})[0]
+    notices = Notices(refuse={USER: ValueError("not a notify error")})
+    scheduler, _, _, store = prepared(deployment, notices=notices)
+    run_id = await start(deployment, scheduler, store)
+    await scheduler.supervisor.drain()
+    found = await store.get("import", run_id)
+    assert found is not None and found.state == "failed"
+    await scheduler.recover()
+
+
+async def test_a_refused_recipient_does_not_skip_the_ones_after_it(
+    tmp_path: Path,
+) -> None:
+    deployment = scheduled(tmp_path, {"alert_to": [USER, SP]})[0]
+    notices = Notices(refuse={USER: NotifyError("recipient_refused", "ops")})
+    scheduler, host, _, store = prepared(deployment, notices=notices)
+    run_id = await start(deployment, scheduler, store)
+    await scheduler.supervisor.drain()
+    assert [sent[0] for sent in notices.sent] == [SP]
+    assert host.open == 0
+    notices.refuse = {USER: RuntimeError("down")}
+    await store.insert_run(
+        JobSpec("import", "submit"),
+        "again",
+        {},
+        origin="api",
+        schedule=None,
+        started_by=None,
+        now=NOW,
+    )
+    await scheduler.supervisor.tick()
+    await scheduler.supervisor.drain()
+    assert [sent[0] for sent in notices.sent] == [SP, SP]
+    assert run_id
 
 
 async def test_runs_an_earlier_process_left_running_are_interrupted_and_reported(

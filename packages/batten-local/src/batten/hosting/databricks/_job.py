@@ -121,9 +121,16 @@ async def job_host(
     family: StoreFamily | None,
     identity: DatabricksIdentities,
     config: HostConfig,
+    stage: bool = True,
 ) -> AsyncGenerator[tuple[Host, HostCapabilities | None], None]:
     execution, gate, capabilities = await hosted_composition(
-        deployment, bindings, identity.credentials, observations, provider, family
+        deployment,
+        bindings,
+        identity.credentials,
+        observations,
+        provider,
+        family,
+        stage=stage,
     )
     host = create_host(
         config,

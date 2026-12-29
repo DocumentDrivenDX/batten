@@ -30,7 +30,7 @@ from ._documents import (
 from ._group_names import GroupNames, group_names
 from ._invited import InvitationsPlan, invitations_plan
 from ._jobs_plan import HOST_TIMEOUT_SECONDS as HOST_TIMEOUT_SECONDS
-from ._jobs_plan import SCHEDULER_PROVIDER, jobs_plan
+from ._jobs_plan import NOTICE_TEMPLATE, SCHEDULER_PROVIDER, jobs_plan
 from ._jobs_plan import JobsPlan as JobsPlan
 from ._jobs_plan import jobs_binding as jobs_binding
 from ._profiles import APPS, LOCK, cohort_profile
@@ -207,6 +207,16 @@ class Deployment:
     def __post_init__(self) -> None:
         for function in sorted(self.jobs.functions if self.jobs else ()):
             self.job_seconds(function)
+        channels = self.settings.get("channels")
+        found = [
+            c
+            for c in (channels if isinstance(channels, list) else [])
+            if isinstance(c, dict) and NOTICE_TEMPLATE in (c.get("templates") or ())
+        ]
+        if self.jobs is not None and self.jobs.scheduled and len(found) > 1:
+            raise ValueError(
+                f"more than one channel declares the {NOTICE_TEMPLATE} template"
+            )
 
     @property
     def composed(self) -> bool:

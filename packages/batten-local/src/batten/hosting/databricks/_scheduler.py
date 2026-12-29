@@ -11,17 +11,16 @@ from batten.capabilities import HostCapabilities
 from batten.contracts import Actor, Execution, Observations
 from batten.hosting.local import HostExecutor
 from batten.jobs import Clock, RunRecord, ScheduleSpec, Store, Supervisor
-from batten.notify import NotifyError, parse_channels
+from batten.notify import parse_channels
 from batten.postgres import StoreFamily
 from batten.runtime import Host
 
 from ._capabilities import DatabricksBindings
 from ._deployment import Deployment
 from ._job import job_host
-from ._jobs_plan import JobsPlan, run_store
+from ._jobs_plan import NOTICE_TEMPLATE, JobsPlan, run_store
 from .identity import DatabricksIdentities
 
-NOTICE_TEMPLATE = "job-failed"
 NOTICE_STATES = frozenset({"failed", "timed_out", "interrupted"})
 INTERVAL_SECONDS = 15.0
 DRAIN_SECONDS = 5.0
@@ -92,6 +91,12 @@ class Scheduler:
         return None
 
     async def _notify(self, record: RunRecord, state: str, code: str | None) -> None:
+        try:
+            await self._send(record, state, code)
+        except Exception:
+            log.exception("job failure notice for run %s was not sent", record.run_id)
+
+    async def _send(self, record: RunRecord, state: str, code: str | None) -> None:
         plan, capabilities = self._plan, self._capabilities
         channels = self._deployment.settings.get("channels")
         if not plan.alert_to or capabilities is None or channels is None:
@@ -103,31 +108,34 @@ class Scheduler:
         if spec is None:
             return
         host = self._host
+        scope = await host.open_scope(
+            self._identities.batch_actor(),
+            f"notice-{record.run_id}",
+            deadline_monotonic=host.services.monotonic() + NOTICE_SECONDS,
+        )
         try:
-            scope = await host.open_scope(
-                self._identities.batch_actor(),
-                f"notice-{record.run_id}",
-                deadline_monotonic=host.services.monotonic() + NOTICE_SECONDS,
-            )
-            try:
-                channel = capabilities.build_notify(scope).channel(spec.id)
-                values = {
-                    "job": record.job,
-                    "run": record.run_id,
-                    "state": state,
-                    "code": code or "",
-                }
-                for recipient in plan.alert_to:
+            channel = capabilities.build_notify(scope).channel(spec.id)
+            values = {
+                "job": record.job,
+                "run": record.run_id,
+                "state": state,
+                "code": code or "",
+            }
+            for recipient in plan.alert_to:
+                try:
                     await channel.send(
                         recipient,
                         NOTICE_TEMPLATE,
                         values,
                         key=f"job-failed:{record.run_id}",
                     )
-            finally:
-                await host.close_scope(scope)
-        except (NotifyError, RuntimeError, OSError):
-            log.warning("job failure notice for run %s was not sent", record.run_id)
+                except Exception:
+                    log.warning(
+                        "job failure notice for run %s was not sent to one recipient",
+                        record.run_id,
+                    )
+        finally:
+            await host.close_scope(scope)
 
     async def run(self, interval: float) -> None:
         while True:
@@ -169,7 +177,14 @@ async def scheduling(
         return
     config = replace(deployment.job_config, max_concurrency=plan.concurrency + 1)
     async with job_host(
-        deployment, provider, observations, bindings, family, identities, config
+        deployment,
+        provider,
+        observations,
+        bindings,
+        family,
+        identities,
+        config,
+        stage=False,
     ) as (host, capabilities):
         scheduler = Scheduler(
             deployment, plan, host, identities, capabilities, run_store(family)

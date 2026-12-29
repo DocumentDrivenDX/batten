@@ -119,7 +119,7 @@ lock changes, no role is granted on the principal.
   raises no alert for it. `catch_up: latest` still fires the most recent missed firing once.
 - **Failure notice.** `alert_to` in the jobs file is a list of roster identities (at most 16).
   When a run ends `failed`, `timed_out` or `interrupted`, the host sends one notice to each through
-  the bound notify channel: the first declared channel that has a template named `job-failed`,
+  the bound notify channel: the declared channel that has a template named `job-failed` (a deployment with two such channels is refused),
   with the values `$job`, `$run`, `$state` and `$code` (never the inputs). The application must
   declare and be granted `notify`, and the notify limits apply. With no `alert_to`, no such
   channel or a refused send nothing is sent and the failure is visible only in `history` and the

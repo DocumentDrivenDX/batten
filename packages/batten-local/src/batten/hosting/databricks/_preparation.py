@@ -107,6 +107,10 @@ def read_jobs(path: Path | None) -> dict[str, Any]:
     }
     if not isinstance(value, dict) or not set(value) <= allowed:
         raise ValueError("unsupported jobs file")
+    if "prefix" in value and {"concurrency", "alert_to"} & set(value):
+        raise ValueError(
+            "concurrency and alert_to are only for a jobs file without prefix"
+        )
     if "resource" not in value or not set(value) & set(JOBS_REQUIREMENTS):
         raise ValueError("jobs file needs resource and jobs or schedules")
     return value
