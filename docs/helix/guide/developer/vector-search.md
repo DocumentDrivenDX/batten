@@ -1,5 +1,7 @@
 # Vector search
 
+Providers: [`batten.vector.sqlite`](provider-vector-sqlite.md), [`batten.postgres.vector`](provider-postgres-vector.md). This page is the guide to using the capability; each provider page is the reference for its constructor, settings and limits.
+
 `batten.vector` implements `batten.search.vector/1`
 ([CONTRACT-026](../../02-design/contracts/CONTRACT-026-vector-search.md)): an index per
 declared collection with upsert, delete, top-k queries and keyword search. Batten stores and ranks vectors;
@@ -122,7 +124,7 @@ batten-databricks stores-migrate BUNDLE DEPLOYMENT --login ROLE --platform-exten
 - **UMF tables in the same database.** UMF accepts these functions when its configuration names the
   extension too, in `"toleratedExtensions": ["vector"]`. Run `stores-migrate` with the option before the
   tables are installed, or after it and then [change the
-  list](hosting.md#change-the-tolerated-lists-later) ([both orders](hosting.md#two-orders-on-lakebase)).
+  list](hosting-lakebase-own.md#change-the-tolerated-lists-later) ([both orders](hosting-lakebase-shared-role.md#two-orders-on-lakebase)).
 
 This is tested on local PostgreSQL 18 with another role as the owner. In a rehearsal on Lakebase the option
 passed before and after the tables install, without a vector query. A recorded workspace run remains.

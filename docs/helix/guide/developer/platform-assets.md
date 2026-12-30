@@ -1,5 +1,7 @@
 # Platform assets
 
+Providers: [`batten.platform.local`](provider-platform-local.md), [`batten.postgres.platform`](provider-postgres-platform.md), [`batten.platform.databricks`](provider-platform-databricks.md). This page is the guide to using the capability; each provider page is the reference for its constructor, settings and limits.
+
 `batten.platform` implements `batten.platform.assets/1`
 ([CONTRACT-010](../../02-design/contracts/CONTRACT-010-platform-assets.md)): an app carries
 deployment packages and names resources owned elsewhere, and an operator deploys and verifies

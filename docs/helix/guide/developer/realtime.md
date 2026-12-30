@@ -1,5 +1,7 @@
 # Realtime channels
 
+Providers: [`batten.realtime.sse`](provider-realtime-sse.md), [`batten.postgres.realtime`](provider-postgres-realtime.md). This page is the guide to using the capability; each provider page is the reference for its constructor, settings and limits.
+
 `batten.realtime` implements `batten.realtime.channels/1`
 ([CONTRACT-023](../../02-design/contracts/CONTRACT-023-realtime.md)): short-lived pushes to
 open screens. A message goes to the viewers connected now, at most once, and is never stored.

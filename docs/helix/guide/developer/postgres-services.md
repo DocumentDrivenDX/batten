@@ -1,5 +1,7 @@
 # PostgreSQL stores
 
+Providers: the [PostgreSQL providers](providers.md) are the stores in this family that serve a capability. This page covers what they share; each provider page covers one store.
+
 `batten.postgres` (in `novirhyza-batten-local`) is the family of stores that a deployed host
 keeps in the application's PostgreSQL 18 database. It is native only: no portable package
 imports it. The application's own records are a different thing: they go through the table
@@ -17,10 +19,10 @@ These components share one connection source, one schema and one migration runne
 | `services` | `PostgresBindingStore` | `batten.postgres.services` | service binding revisions ([service binding](service-binding.md)) |
 | `platform` | `PostgresLedger` | `batten.postgres.platform` | platform deployment claims, receipts and lease ([platform assets](platform-assets.md)) |
 | `model` | `PostgresSpend` | `batten.postgres.model` | the tokens each model alias has spent ([AI model](ai-model.md)) |
-| `transfers` | `PostgresTransferTokens` | `batten.postgres.transfers` | pending upload and download tokens ([hosting](hosting.md#move-files)) |
+| `transfers` | `PostgresTransferTokens` | `batten.postgres.transfers` | pending upload and download tokens ([hosting](hosting-local.md#move-files)) |
 | `jobs` | `PostgresJobs` | `batten.postgres.jobs` | background job runs, their claiming instance and heartbeat, and schedule state ([jobs](jobs.md)) |
-| `audit` | `PostgresAudit` | `batten.postgres.audit` | the host's audit record, append-only ([hosting](hosting.md)) |
-| `identity` | `PostgresPins` | `batten.postgres.identity` | whose each login is, where a group admits people ([hosting](hosting.md#let-a-workspace-group-decide-who-may-enter)) |
+| `audit` | `PostgresAudit` | `batten.postgres.audit` | the host's audit record, append-only ([hosting](hosting-audit.md)) |
+| `identity` | `PostgresPins` | `batten.postgres.identity` | whose each login is, where a group admits people ([hosting](hosting-identity.md#let-a-workspace-group-decide-who-may-enter)) |
 | `settings` | `PostgresSettings` | `batten.postgres.settings` | a person's settings, including the warehouse choice ([governed data](governed-data.md)) |
 
 Each module exports a `COMPONENT`: its name, ordered migrations and the extensions it needs
@@ -88,44 +90,21 @@ A scope must match `[a-zA-Z][a-zA-Z0-9_.-]{0,63}`; every store keys its rows by 
 
 ## What each store promises
 
-- **Permission ledger.** Every event and the head row carry an HMAC-SHA256 under a key held
-  outside the database (`BATTEN_LEDGER_KEY`, base64url, at least 32 bytes); `LedgerKeys`
-  holds the current key and retired keys that only verify. A MAC, chain, gap or head check
-  that fails is `ledger_unavailable` with detail `integrity`. The hash chain alone would let
-  anyone who can insert rows extend it, which is why the key lives elsewhere.
-- **Messaging.** Leases survive restarts and several instances (`SKIP LOCKED` claims), with
-  exact pending-byte and in-flight bounds, idempotent publish, delayed retry and sweeping and
-  purging by `maintain`, which returns a `MaintenanceReport` of expired, exhausted and purged
-  counts. Topology is only added by provisioning.
-- **Send ledger.** `claim` reserves the key and takes the channel, recipient and daily tokens
-  in one transaction in database time; a second instance reclaims an expired lease only for
-  the same recipient and template; accepted keys keep their receipt for `retention_days`
-  (30 by default, 1 to 365). Windows are fixed buckets, so a ceiling may admit up to twice
-  its count across a boundary. No address, subject or body is stored.
-- **Realtime relay.** A table the instances poll. A message is held at most `retention_s`
-  (30 s) and a viewer who connects later never receives it. Delivery is at most once: each
-  instance reads with an increasing cursor and skips its own messages. Polling runs only
-  while this instance has a viewer. Order follows a locked head row. The shared publish
-  ceiling is a fixed bucket counter.
-- **Vector store.** Exact ranking in SQL with no approximate index: a query scans the
-  collection, bounded by `scan_timeout_ms` (100 to 60,000, default 5,000). Readers are
-  applied in the same statement as the limit, so `LIMIT k` is `k` readable rows.
-- **Service binding store.** Immutable revisions, one active revision per requirement
-  revision, an append-only log of activations and retirements. Writes are idempotent by value
-  and any database failure, ambiguous commits included, is `store_unavailable`.
-- **Platform ledger.** `claim` reports who inserted the row, so two operators with one
-  request ID cannot both run effects; the lease serializes applies for one ownership scope in
-  database time. Requests and receipts are append-only. The application only reads; the
-  deployer writes from a login of its own. A database failure is `capability_unavailable`.
+Seven stores are providers of a capability, and each has a page that records what it promises:
+[permission ledger](provider-postgres-permissions.md), [messaging](provider-postgres-messaging.md),
+[send ledger](provider-postgres-notify.md), [realtime relay](provider-postgres-realtime.md),
+[vector store](provider-postgres-vector.md), [service binding store](provider-postgres-services.md) and
+[platform ledger](provider-postgres-platform.md). Those pages are the reference. These stores are components
+without a provider page:
+
 - **Person settings.** One row per application, person and setting name. The application
   column holds the family's scope. The value is text. The warehouse choice uses the name
   `warehouse` and stores the warehouse id; the row is not a grant. Version 1 is additive.
   The runtime role may read and replace a row and is not granted `DELETE`. A database
   failure is `unavailable`.
-
 - **Audit record.** One append-only row for each audit frame, with the whole frame in `frame`
   (JSON). Version 1 is additive. `append` returns after the commit. The runtime role may insert
-  and read. There is no retention command.
+  and read. Only the operator command `audit-retention` removes rows ([audit](hosting-audit.md#remove-old-audit-rows)).
 
 ## On a deployed Databricks host
 

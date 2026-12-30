@@ -661,7 +661,7 @@
         "tests/vector"
       ],
       "gaps": [
-        "No pgvector backend; brute-force store"
+        "No approximate index: ranking is exact in both stores"
       ]
     },
     {

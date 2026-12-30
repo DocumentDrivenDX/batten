@@ -1,13 +1,14 @@
 # Identity directory
 
+Providers: [`batten.directory.memory`](provider-directory-memory.md). This page is the guide to using the capability; each provider page is the reference for its constructor, settings and limits.
+
 `batten.directory` implements `batten.directory/1`
 ([CONTRACT-036](../../02-design/contracts/CONTRACT-036-identity-directory.md)): an application asks
 who the current person is and, as far as that person may see, which other people and groups there are.
 An admin view uses it to find whom to give access to. It only reads.
 
-**What exists today.** The local host serves a directory of the people and groups it already has, so an
-admin view runs and can be tested without a workspace. No Databricks provider exists: the Databricks
-hosts refuse an application that declares `directory`, and the refusal names it. Only Python hooks
+**What exists today.** One provider: [the in-memory directory](provider-directory-memory.md), which the local host
+serves from the people and groups it already has. That page is the reference for it and its limits. Only Python hooks
 reach the port.
 
 ## Declare
@@ -61,23 +62,9 @@ characters.
 
 ## Run it on the local host
 
-Declare `directory` in `capability_settings`, and say who may see everyone:
-
-```python
-LocalApplication(
-    ...,
-    people={
-        "ana": {"profile": {"name": "Ana"}, "operations": ["find"], "directory": "all"},
-        "ben": {"profile": {"name": "Ben"}, "operations": ["find"]},
-    },
-    memberships={"reviewers": ["ben"]},
-    capability_settings={"directory": {"read": ["self", "people", "groups"]}},
-    hooks={"find": find_people},
-)
-```
-
-Ana sees everyone. Ben sees only their own entry and groups and is refused the rest, so sign in as
-each to test the view and its refusal. The names in `memberships` are the groups, and the entitlement check
+Declare `directory` in `capability_settings` and give `people` a `directory` entry for whoever may see everyone. The
+[in-memory provider page](provider-directory-memory.md#minimal-example) shows the configuration. Sign in as a person
+of each kind to test the view and its refusal. The names in `memberships` are the groups, and the entitlement check
 uses the same ones, so an access record written from a result is decided on the next call. Somebody
 the host has revoked is listed with `active` false. The `job_subject` is not listed.
 

@@ -1,11 +1,10 @@
-<!-- helix:publish audience=developer page=architecture kind=explanation voice=onboarding budget=800 reviewed=2026-11-03/microsite_dependency_reader/77ef52896340b661 -->
-<!-- helix:source docs/helix/02-design/contracts/CONTRACT-001-public-host-api.md sha256:496f18dd0d526258 -->
-<!-- helix:source docs/helix/02-design/architecture.md sha256:0d20e13aee47c983 -->
+<!-- helix:publish audience=developer page=architecture kind=explanation voice=onboarding budget=800 reviewed=2026-12-30/evaluator-guides/f0ea0f83f4ef9357 -->
+<!-- helix:source docs/helix/02-design/contracts/CONTRACT-001-public-host-api.md sha256:cd84f2ff8ed56efa -->
+<!-- helix:source docs/helix/02-design/architecture.md sha256:eaee583588cda29e -->
 <!-- helix:source docs/helix/02-design/adr/ADR-001-platform-modules-and-neutral-core.md sha256:f845d229ffe50254 -->
-<!-- helix:source docs/helix/02-design/adr/ADR-003-platform-wheel-distribution.md sha256:1dff431ab73dd907 -->
-
-<!-- helix:source docs/helix/02-design/contracts/CONTRACT-010-platform-assets.md sha256:37a6ebc7946ae5b4 -->
-<!-- helix:source docs/helix/02-design/adr/ADR-012-generic-platform-assets.md sha256:1c38e89475ee2c90 -->
+<!-- helix:source docs/helix/02-design/adr/ADR-003-platform-wheel-distribution.md sha256:a07fd6bd7dc0c142 -->
+<!-- helix:source docs/helix/02-design/contracts/CONTRACT-010-platform-assets.md sha256:b02cf079098d4ad1 -->
+<!-- helix:source docs/helix/02-design/adr/ADR-012-generic-platform-assets.md sha256:e37cd3a67b105565 -->
 
 # A small core, explicit boundaries
 
@@ -19,7 +18,7 @@ Native UMF validation belongs in its adapter. The core receives validated metada
 
 ## Explicit platform modules
 
-Separate wheels follow platform responsibilities. Tables, PostgreSQL, Lakebase, Databricks, gateway, ontology and agent integration have their own dependency boundaries.
+Separate wheels follow platform responsibilities: storage, the local and Databricks hosts with the PostgreSQL provider (`novirhyza-batten-local`), D1, Lintel, Tether agent execution and MCP each ship on their own. Modules inside a wheel, such as `batten.postgres`, `batten.lakebase` and `batten.hosting.databricks`, keep their own import boundaries.
 
 The browser client is independent of Python host objects. Its optional ux-builder adapter owns its upstream UI dependencies.
 
@@ -70,12 +69,4 @@ An admitted operation arrives through a route, tool or UI binding. The host reso
 
 The provider retains its native result or safe refusal. The host records the authorized outcome; an uncertain effect remains uncertain until its owner resolves it.
 
-[Read the architecture record](https://github.com/DocumentDrivenDX/batten/blob/main/docs/helix/02-design/architecture.md) or inspect the quality contract.
-
-## Test the declared behavior
-
-Authors declare desired behavior and refine it for the application. Batten must expose every fully declarative construct through the CLI and automatically generate property-based end-to-end tests.
-
-That includes complete UI journeys and declarative hook outcomes. Generated sequences check declared invariants through the actual client, host and providers. Missing semantics or required coverage blocks qualification.
-
-The same properties must qualify a candidate platform before migration. Results retain exact inputs, replayable failures and exploration bounds. Arbitrary procedural hooks need explicit semantic test contracts.
+[Read the architecture record](https://github.com/DocumentDrivenDX/batten/blob/main/docs/helix/02-design/architecture.md).

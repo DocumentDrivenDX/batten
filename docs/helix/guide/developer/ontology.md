@@ -1,5 +1,7 @@
 # Ontology access
 
+Providers: [`batten.ontology.arras`](provider-ontology-arras.md). This page is the guide to using the capability; each provider page is the reference for its constructor, settings and limits.
+
 `batten.ontology` implements `batten.ontology/1`
 ([CONTRACT-019](../../02-design/contracts/CONTRACT-019-ontology.md)): declared-only reads and
 actions over an ontology, where every read says which backend served it, at what position
