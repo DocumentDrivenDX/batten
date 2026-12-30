@@ -115,7 +115,7 @@ is a later record; `AppCall.records` would then hold fewer rows, and the port wo
 ## 6. Slices
 
 1. **Built with this record:** the port, `AppEnginePostgres`, the local host's entry point, and local
-   re-admission (added fields only), which works as it does for a worker release.
+   re-admission of a changed release (CONTRACT-015 lists the changes it takes), which works as it does for a worker release.
 2. **The Databricks host.** The deployment names the engine as it names a hook, the person comes from the
    workspace, and the engine's distribution is in the host lock by a decision record
    ([ADR-023](../adr/ADR-023-host-module-locks.md), [ADR-024](../adr/ADR-024-the-apps-host-admits-one-application-wheel.md)).

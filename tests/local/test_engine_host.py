@@ -42,6 +42,8 @@ class Engine:
 main(Engine)
 """
 
+PLAIN = "from batten.hosting.local._cli import main; main()"
+
 
 def release(
     root: Path, name: str, fields: str = worker_release.FIELDS, *names: str
@@ -75,13 +77,9 @@ def release(
 
 
 def run(args: list[str], script: str = OPERATOR) -> subprocess.CompletedProcess[str]:
-    source = (
-        worker_release.environment()["PYTHONPATH"]
-        if worker_release.NODE
-        else os.pathsep.join(
-            str(worker_release.ROOT / "packages" / p / "src")
-            for p in ("batten-local", "batten", "batten-storage")
-        )
+    source = os.pathsep.join(
+        str(worker_release.ROOT / "packages" / p / "src")
+        for p in ("batten-local", "batten", "batten-storage")
     )
     return subprocess.run(
         [sys.executable, "-c", script, *args],
@@ -147,7 +145,7 @@ def test_the_plain_command_does_not_run_a_bundle_that_needs_an_engine(
     tmp_path: Path,
 ) -> None:
     base, admit = release(tmp_path, "one")
-    done = run([*base, "--init", *admit], worker_release.CLI)
+    done = run([*base, "--init", *admit], PLAIN)
     assert done.returncode == 1
     assert "app engine (batten.hosting.local.engine)" in done.stderr
     assert not (tmp_path / "store").exists()
@@ -155,6 +153,28 @@ def test_the_plain_command_does_not_run_a_bundle_that_needs_an_engine(
 
 def test_an_engine_host_does_not_run_a_bundle_with_a_worker(tmp_path: Path) -> None:
     base, admit = worker_release.release(tmp_path, "one", worker_release.FIELDS)
+    path = Path(base[1])
+    with ZipFile(path) as archive:
+        files = {name: archive.read(name) for name in archive.namelist()}
+    files["worker.mjs"] = (
+        b"console.log(JSON.stringify({outcome: {ok: true, rows: []}, effects: []}));\n"
+    )
+    manifest = json.loads(files["manifest.json"])
+    manifest["prepared"] = {
+        name: worker_release.digest(body)
+        for name, body in files.items()
+        if name not in {"manifest.json", "application.umf.json"}
+    }
+    files["manifest.json"] = json.dumps(manifest).encode()
+    with ZipFile(path, "w") as archive:
+        for member, body in files.items():
+            archive.writestr(member, body)
+    digest = worker_release.digest(files["manifest.json"])
+    ddl = json.loads(Path(admit[3]).read_bytes())
+    value = json.loads(files["prepared.json"])
+    raw = write_install_plan(PreparedCommand(digest, value), tuple(ddl["statements"]))
+    Path(admit[3]).write_bytes(raw)
+    admit[1], admit[5] = digest, worker_release.digest(raw)
     done = run([*base, "--init", *admit])
     assert done.returncode == 1
     assert "takes a bundle without a worker" in done.stderr
