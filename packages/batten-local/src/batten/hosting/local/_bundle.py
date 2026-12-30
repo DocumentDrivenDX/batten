@@ -152,10 +152,18 @@ def _archive_contents(stream: BinaryIO) -> dict[str, bytes]:
             entries = archive.infolist()
             names = {entry.orig_filename for entry in entries}
             base = {_MANIFEST, _APPLICATION}
-            worker = base | {"prepared.json", "worker.mjs"}
-            core = {name for name in names if not (worker <= names and _extra(name))}
+            engine = base | {"prepared.json"}
+            worker = engine | {"worker.mjs"}
+            core = {
+                name
+                for name in names
+                if not (worker <= names and _extra(name))
+                and not (engine <= names and name == SETTINGS)
+            }
             if len(entries) != len(names) or core not in (
                 base,
+                engine,
+                engine | {"app.js", "app.css"},
                 worker,
                 worker | {"app.js", "app.css"},
             ):

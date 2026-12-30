@@ -242,6 +242,7 @@
         "batten.umf_postgres.generated_relationship",
         "batten.umf_postgres.generated_table",
         "batten.umf_postgres.local.worker_entitlements",
+        "batten.umf_postgres.local.app_engine",
         "batten.umf_postgres.local.app_worker",
         "batten.umf_postgres.local.hosted_worker",
         "batten.umf_postgres.local.install_plan",
@@ -271,6 +272,7 @@
       "kind": "module",
       "package": "novirhyza-batten-local",
       "imports": [
+        "batten.hosting.local.engine",
         "batten.hosting.local",
         "batten.hosting.local.artifacts",
         "batten.hosting.local.graphql"

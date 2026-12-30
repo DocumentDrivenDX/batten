@@ -68,6 +68,38 @@ if the scratch server is still running. Then remove that temporary directory.
 Use the scratch path here. Your application data is in the separate `--data`
 directory.
 
+## Run an app with an engine of your own
+
+An application's logic can be a Python object in the host's process instead of a worker. You install it;
+the bundle carries `prepared.json` (`umf.app.local-postgres/2`) and no `worker.mjs`:
+
+```python
+from batten.hosting.local.engine import main
+from batten.umf_postgres.local.app_engine import AppAnswer, AppCall
+
+
+class Engine:
+    def __init__(self, definition):
+        self.definition = definition
+
+    def answer(self, call: AppCall) -> AppAnswer:
+        if call.operation == "snapshot":
+            return AppAnswer({"ok": True, "records": call.records})
+        change = {"kind": "update", "record": "week", "key": "w1", "values": {"state": "sent"}}
+        return AppAnswer({"ok": True}, [change])
+
+
+main(Engine)
+```
+
+Run that program with the arguments of `batten run`, `--init` and `--readmit` included. Batten checks the
+person and their roles, reads the rows, applies every change of the answer or none, and records the
+receipt, in one transaction. Refuse a call with `AppAnswer({"ok": False, "code": "WEEK_CLOSED"})`.
+
+The engine runs with the host's authority and no time limit: a call that never returns blocks every write.
+Local host only. Proposed in
+[SD-050](../../02-design/solution-designs/SD-050-an-app-engine-in-the-hosts-process.md).
+
 ## Take larger requests in a bundled app
 
 A bundled app takes operation request bodies up to 16 KiB. To take more, start it with
