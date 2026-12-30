@@ -1,4 +1,4 @@
-<!-- helix:publish audience=developer page=hosting-lakebase-shared-role kind=explanation voice=onboarding budget=2050 reviewed=2026-12-30/evaluator-hosting-2/bb48c0b4976e0f5c -->
+<!-- helix:publish audience=developer page=hosting-lakebase-shared-role kind=explanation voice=onboarding budget=2050 reviewed=2026-12-30/evaluator-hosting-2/6a5f6f9bceab3ca8 -->
 <!-- helix:source docs/helix/02-design/contracts/CONTRACT-014-umf-vocabularies.md sha256:feca230e4c1703db -->
 <!-- helix:source docs/helix/02-design/contracts/CONTRACT-004-host-profiles.md sha256:ee1218586757a09d -->
 <!-- helix:source docs/helix/02-design/adr/ADR-008-independent-composition-axes.md sha256:55626555379d1780 -->
@@ -30,9 +30,9 @@ Databricks host and the local host serve a shared installation (below).
 - **What it grants.** The runtime login may act as the person role and the batch role, with `SET` and
   nothing else. UMF then checks that it, the person role and the batch role cannot read the key.
 - **It refuses** with these codes:
-  - `shared_profile`: people named, `--login` is not `identityHostLogin`, an `identityBatchLogin`, or no key store.
-  - `identity-key-logged`: the session's logging settings could record the key. Turn statement, duration and sampled logging with parameters off for the provisioning identity.
-  - `identity-login-invalid`, `identity-key-exposed` and `identity_key_store_failed`.
+- `shared_profile`: people named, `--login` is not `identityHostLogin`, an `identityBatchLogin`, or no key store.
+- `identity-key-logged`: the session's logging settings could record the key. Turn statement, duration and sampled logging with parameters off for the provisioning identity.
+- `identity-login-invalid`, `identity-key-exposed` and `identity_key_store_failed`.
 - **`--add-person`** refuses with `shared_profile`.
 - **Change the key** in two commands, as the provisioning identity:
 

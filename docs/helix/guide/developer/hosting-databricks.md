@@ -1,4 +1,4 @@
-<!-- helix:publish audience=developer page=hosting-databricks kind=explanation voice=onboarding budget=2300 reviewed=2026-12-30/evaluator-hosting-2/616a819af3620665 -->
+<!-- helix:publish audience=developer page=hosting-databricks kind=explanation voice=onboarding budget=2300 reviewed=2026-12-30/evaluator-hosting-2/870a8a9c558e8325 -->
 <!-- helix:source docs/helix/02-design/contracts/CONTRACT-014-umf-vocabularies.md sha256:feca230e4c1703db -->
 <!-- helix:source docs/helix/02-design/contracts/CONTRACT-004-host-profiles.md sha256:ee1218586757a09d -->
 <!-- helix:source docs/helix/02-design/adr/ADR-008-independent-composition-axes.md sha256:55626555379d1780 -->
@@ -41,21 +41,21 @@ batten.serve(app)
 - **`OPTIONS` never reaches your code.** The Databricks Apps proxy passes an anonymous `OPTIONS`
   request to the App on any path, and returns what the App answers. The host answers every
   `OPTIONS` itself, before the gate, with an empty `204`.
-  - `batten.serve(app)` installs that layer in front of the whole application. If you run the server
+- `batten.serve(app)` installs that layer in front of the whole application. If you run the server
     yourself, give it `batten.front(app)` and not `app`: the host does not open when its lifespan did
     not pass through the front layer.
-  - Answers are counted in one audit row a minute (`ingress:options`, with `answered`), never one
+- Answers are counted in one audit row a minute (`ingress:options`, with `answered`), never one
     row per request. The default is no cross-origin policy.
-  - The operator may let a browser on another origin read. Set `BATTEN_CORS_ORIGINS` (in the App's
+- The operator may let a browser on another origin read. Set `BATTEN_CORS_ORIGINS` (in the App's
     `app.yaml` environment) to a comma-separated list of exact `https` origins, for example
     `https://reader.example.org`. A wildcard, `http`, `null` or a path stops the host at start.
-  - The host then answers that origin's preflight for `GET` or `HEAD` itself, still without calling
+- The host then answers that origin's preflight for `GET` or `HEAD` itself, still without calling
     your code. It never allows cookies or other credentials, so the call arrives without a signed-in
     person. It has not been run on a workspace.
 - **Your own routes** call an operation with
   `await batten.invoke(request, "submit", {...}, key=<a UUID>)`. An action that changes data needs the
   key; the same key again returns the first result.
-  - They use a declared capability with `async with batten.capabilities(request) as context:`. Both act as
+- They use a declared capability with `async with batten.capabilities(request) as context:`. Both act as
     the person who sent the request and are recorded. A capability context lasts at most the host's
     time limit, 30 seconds by default.
 - **`batten.api`** serves `session`, `credentials`, `readiness`, `operations/<operation>` and, when the release
@@ -64,12 +64,12 @@ batten.serve(app)
 - **Health.** `/healthz` answers without a person and says only `ok`. Only something inside the
   App can ask it: the Databricks Apps proxy answers that path itself, 200 with no body, whatever
   state the host is in.
-  - From outside, use `readiness`. It tells a signed-in person whether the
+- From outside, use `readiness`. It tells a signed-in person whether the
     host can record the next call, and answers 503 when it cannot.
-  - With UMF tables it also answers 503, with `tables` set to `changed`. That happens when the
+- With UMF tables it also answers 503, with `tables` set to `changed`. That happens when the
     installed tables are no longer the ones the host started with, as after an
     [upgrade](hosting-lakebase-operate.md#upgrade-umf-tables). Restart the App then.
-  - `/readyz` answers a probe without a person: 200 or 503 with `{"ready": true|false}` and nothing
+- `/readyz` answers a probe without a person: 200 or 503 with `{"ready": true|false}` and nothing
     else. Ready means open, not draining, the host running, the audit store ready, the tables ready
     or absent, and the identity source ready.
 - **Prepare** the deployment with `scripts/prepare_databricks_app.py --embedded`, and name the
@@ -142,14 +142,14 @@ bindings = DatabricksBindings(
 - **How long a turn has the token.** A turn runs after the request that started it has been
   answered, so it keeps that request's token until the turn ends.
   Nothing else that the request started keeps it.
-  - The same limits apply, counted from
+- The same limits apply, counted from
     the request: 30 seconds before the token expires, or `BATTEN_PERSON_TOKEN_SECONDS`. A later model
     call or tool is then refused, and the person sends another message to go on.
 - **A session about one resource.** In an embedded host, start it from your own route:
   `await batten.start_session(request, "<agent>", {"workspace": [workspace_id]})`. Resolve the id
   from your data first. Your `AgentOperator(authorize=...)` hook then gets `session_id` and `held`
   at every gate, and must return true only while the person may still use what the session holds.
-  - A browser cannot set this, and a session it creates itself holds nothing, so refuse an empty
+- A browser cannot set this, and a session it creates itself holds nothing, so refuse an empty
     `held` if every session must have a subject.
 - **Two instances.** A person can read and follow a session from any instance. Only the
   instance that runs the turn streams the answer as it is written; the others show each step once

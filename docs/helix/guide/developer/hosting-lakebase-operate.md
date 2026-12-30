@@ -1,4 +1,4 @@
-<!-- helix:publish audience=developer page=hosting-lakebase-operate kind=explanation voice=onboarding budget=1450 reviewed=2026-12-30/evaluator-hosting-2/bc70e5139fa96354 -->
+<!-- helix:publish audience=developer page=hosting-lakebase-operate kind=explanation voice=onboarding budget=1450 reviewed=2026-12-30/evaluator-hosting-2/8f2e5aabd95197cf -->
 <!-- helix:source docs/helix/02-design/contracts/CONTRACT-014-umf-vocabularies.md sha256:feca230e4c1703db -->
 <!-- helix:source docs/helix/02-design/contracts/CONTRACT-004-host-profiles.md sha256:ee1218586757a09d -->
 <!-- helix:source docs/helix/02-design/adr/ADR-008-independent-composition-axes.md sha256:55626555379d1780 -->
@@ -25,25 +25,25 @@ batten-databricks tables-migrate BUNDLE DEPLOYMENT --login ROLE \
   at every sign-in.
 - **What it does,** in one transaction, is create or record the following. Then UMF checks the whole
   role set. Any refusal changes nothing.
-  - A role named `<module>_u<user id>`, never the login, so a login that passes to somebody else cannot
+- A role named `<module>_u<user id>`, never the login, so a login that passes to somebody else cannot
     name the old person's rows.
-  - The person role and each `--group`'s database role (a group name of the UMF configuration's `groupRoles`).
-  - The runtime login's right to act as it.
-  - The installation's list of people.
-  - A row in `batten_tables.people_added` with the login, user id, role, groups, time and the session user
+- The person role and each `--group`'s database role (a group name of the UMF configuration's `groupRoles`).
+- The runtime login's right to act as it.
+- The installation's list of people.
+- A row in `batten_tables.people_added` with the login, user id, role, groups, time and the session user
     who added them.
 - **Again** for the same person, user id and groups, it prints `unchanged` and changes nothing. It does
   not grant again what you revoked by hand, so `unchanged` does not mean the host may use the role. If
   the record and the role are there but the person is missing from the installation's people, it puts
   them back and prints `repaired`.
 - **It refuses** these codes:
-  - `not_admissible`, `malformed` and `unknown_group`.
-  - `collision`: the login, user id or role name is already used, also by the people installed with the tables.
-  - `limit`: 1,024 people.
-  - `not_runtime_login`: `--login` is not the login these tables were installed for.
-  - `runtime_login_too_strong`: the runtime login is a superuser, may create roles or administers any
+- `not_admissible`, `malformed` and `unknown_group`.
+- `collision`: the login, user id or role name is already used, also by the people installed with the tables.
+- `limit`: 1,024 people.
+- `not_runtime_login`: `--login` is not the login these tables were installed for.
+- `runtime_login_too_strong`: the runtime login is a superuser, may create roles or administers any
     table role, a group role included; it must not.
-  - `not_permitted`: this identity may not create or grant the role, for example where the roles were
+- `not_permitted`: this identity may not create or grant the role, for example where the roles were
     adopted at installation.
 - **A login can be given to one person only.** If the roster later gives an added login another
   workspace user id, the host does not start. The new person would act as the first one's role and read

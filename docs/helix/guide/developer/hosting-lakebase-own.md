@@ -1,4 +1,4 @@
-<!-- helix:publish audience=developer page=hosting-lakebase-own kind=explanation voice=onboarding budget=1850 reviewed=2026-12-30/evaluator-hosting-2/79542459e9498401 -->
+<!-- helix:publish audience=developer page=hosting-lakebase-own kind=explanation voice=onboarding budget=1850 reviewed=2026-12-30/evaluator-hosting-2/6479b539ee82b179 -->
 <!-- helix:source docs/helix/02-design/contracts/CONTRACT-014-umf-vocabularies.md sha256:feca230e4c1703db -->
 <!-- helix:source docs/helix/02-design/contracts/CONTRACT-004-host-profiles.md sha256:ee1218586757a09d -->
 <!-- helix:source docs/helix/02-design/adr/ADR-008-independent-composition-axes.md sha256:55626555379d1780 -->
@@ -116,17 +116,17 @@ batten = EmbeddedHost.from_environment(
 - **Table commands are not operations.** A browser, a GraphQL query or an agent tool that names
   one is refused, whatever roles the person holds. An operation may have the same name as a
   command; the application's code answers it.
-  - In an application with its own operations, on the local host and on Databricks, no person can call
+- In an application with its own operations, on the local host and on Databricks, no person can call
     a table command directly. A call is looked up among the application's operations, and a table
     command is not one of them.
-  - Tests cover this over HTTP on both hosts.
-  - An operation id that starts with `tables.` is refused when the `LocalApplication` is built or the
+- Tests cover this over HTTP on both hosts.
+- An operation id that starts with `tables.` is refused when the `LocalApplication` is built or the
     bundle is read.
 - **The table grant.** The table port checks the caller's `tables.<command>` grant. On the local
   host the application lists it in the person's `operations`.
-  - On Databricks batten gives every table command of an own-operations release to every admitted
+- On Databricks batten gives every table command of an own-operations release to every admitted
     person. So the operation lookup, not the grant, keeps a table command from being called directly.
-  - A rule that must hold whatever application code runs belongs in the model or behind a batch-listed
+- A rule that must hold whatever application code runs belongs in the model or behind a batch-listed
     write. Use checks and unique indexes for values and single completion, and related rules for
     another row.
 - **Roles and rows.** The roles decide who may call an operation. What its code then reads or
@@ -137,8 +137,8 @@ batten = EmbeddedHost.from_environment(
 - **Which records.** An operation may name a `resource`, and then the bundle needs the
   application's [entitlement settings](entitlements.md) (`--entitlements`; leave it out when no
   operation names one). The host needs token verification, to read a person's groups.
-  - Run `tables-migrate --grant-batch` once, so the host can read the rows as the batch role.
-  - The host does not start when it cannot read them.
+- Run `tables-migrate --grant-batch` once, so the host can read the rows as the batch role.
+- The host does not start when it cannot read them.
 - **Not there yet.** GraphQL selections
   (`selection_kinds` is left out of the bundle). The standalone command line takes no bindings, so
   such an application is embedded.

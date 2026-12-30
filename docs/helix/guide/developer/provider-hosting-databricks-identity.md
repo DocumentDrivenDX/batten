@@ -3,7 +3,7 @@
 <!-- evidence: Ran as an App on the dev workspace in headers and token modes; group claims and admission only against fakes -->
 <!-- helix:publish audience=developer page=provider-hosting-databricks-identity kind=reference voice=onboarding budget=400 reviewed=2026-12-30/evaluator-providers-1/9cbbe76e4b76a4a9 -->
 <!-- helix:source packages/batten-local/src/batten/hosting/databricks/identity.py sha256:6a801425865f2b8c -->
-<!-- helix:source docs/helix/guide/developer/hosting-identity.md sha256:35b196dd17b4117d -->
+<!-- helix:source docs/helix/guide/developer/hosting-identity.md sha256:51bcb84554698150 -->
 <!-- helix:source docs/helix/02-design/contracts/CONTRACT-001-public-host-api.md sha256:cd84f2ff8ed56efa -->
 
 # batten.hosting.databricks.identity

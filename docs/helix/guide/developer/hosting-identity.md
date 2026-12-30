@@ -1,4 +1,4 @@
-<!-- helix:publish audience=developer page=hosting-identity kind=explanation voice=onboarding budget=1800 reviewed=2026-12-30/evaluator-hosting-1/2c81f9ae5b0ab128 -->
+<!-- helix:publish audience=developer page=hosting-identity kind=explanation voice=onboarding budget=1800 reviewed=2026-12-30/evaluator-hosting-1/07d9fbd5fbddd5c1 -->
 <!-- helix:source docs/helix/02-design/contracts/CONTRACT-014-umf-vocabularies.md sha256:feca230e4c1703db -->
 <!-- helix:source docs/helix/02-design/contracts/CONTRACT-004-host-profiles.md sha256:ee1218586757a09d -->
 <!-- helix:source docs/helix/02-design/adr/ADR-008-independent-composition-axes.md sha256:55626555379d1780 -->
@@ -104,11 +104,11 @@ record.
   in that answer admits nobody.
 - **Leaving the group ends access within 60 seconds** of the workspace reporting it. A call that is
   running then ends as `uncertain` if it changes data.
-  - An agent's turn ends at its next gate, and a
+- An agent's turn ends at its next gate, and a
   session stream at its next event or 15-second heartbeat, also when nothing happens in it. Both
   read the workspace again with the token they still hold, so a person who stays in the group keeps
   them. When the token has gone, after at most 900 seconds, they end too.
-  - An open realtime channel ends at its next
+- An open realtime channel ends at its next
   keepalive (15 seconds) after that, as `revoked`, and the audience `everyone` counts them.
 - **The record has a row for each admission**, `identity:admitted`, about once a minute for somebody who
   is active, with the ids of the groups. A refusal is `identity:refused` with its reason.
@@ -154,14 +154,14 @@ async def exclude_reader(call, context, proceed):
 ```
 
 - **What it can do.** Only the listed commands. The model's batch policy still applies to each.
-  - A listed write is refused to anyone who calls it as an operation or through `TablePort`, whatever
+- A listed write is refused to anyone who calls it as an operation or through `TablePort`, whatever
     they are granted. The hook decides who may cause the write.
 - **A read can serve both.** A listed read stays available to people as an operation or through
   `TablePort`: each needs the usual grant and gets only the rows their own row rules allow. The same
   command through `context.batch_tables()` gets the batch actor's rows.
 - **`write`** returns the number of rows changed, which may be 0. It raises `BatchTablesError`.
   `uncertain` means the change may have been made; the same key asks again safely.
-  - Give each write of one command in a call its own key, for example one derived from `call.key`
+- Give each write of one command in a call its own key, for example one derived from `call.key`
     and the row. An empty key is `invalid`.
 - **`read`** returns `rows` and a `cursor`. It sees what the batch role sees, which may be more than
   the caller sees, so compute with it and do not return it as it is.
@@ -173,9 +173,9 @@ async def exclude_reader(call, context, proceed):
 - **Where.** `LocalRuntime` reads the setting from `capability_settings`. A host that builds
   `HostedTables` itself passes `batch=parse_batch_tables(settings["batch_tables"])` and binds
   `BatchTablesBindingConfig(tables.batch)`.
-  - Hand an execution `tables.provider`, never `tables.batch`, which checks nothing about the caller.
-  - Its login must be allowed to act as the batch
+- Hand an execution `tables.provider`, never `tables.batch`, which checks nothing about the caller.
+- Its login must be allowed to act as the batch
     role: an operator runs `batten-databricks tables-migrate BUNDLE DEPLOYMENT --login ROLE
     --grant-batch` once. The tables do not open without it.
-  - The Databricks hosts bind it when the
+- The Databricks hosts bind it when the
     deployment serves UMF tables and its capability settings hold `batch_tables`.
