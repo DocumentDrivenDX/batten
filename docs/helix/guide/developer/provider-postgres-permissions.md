@@ -19,6 +19,7 @@ Approvers decide through the operator command `batten-databricks permissions` or
 ## Minimal example
 
 ```python
+from batten.permissions import Ledger
 from batten.postgres.permissions import COMPONENT, LedgerKeys, PostgresEventStore
 
 await source.prepare([COMPONENT])

@@ -13,8 +13,7 @@ for services that take an HTTP request, such as a chat webhook or a mail API.
 
 ## Configuration
 
-`HttpsBackend(transport, key, config)` where `key` is an async function returning the credential (back it with `batten.secrets`),
-or `None`. `HttpsBackendConfig` fields:
+`HttpsBackend(transport, key, config)` where `key` is an async function returning the credential as a string (back it with `batten.secrets`). It may be `None` only when `credential_header` is `None`. `HttpsBackendConfig` fields:
 
 | Field | Default | Meaning |
 |---|---|---|

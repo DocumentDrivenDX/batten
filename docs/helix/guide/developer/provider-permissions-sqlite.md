@@ -28,9 +28,9 @@ from batten.permissions import Approver, Ledger
 from batten.permissions.sqlite import SqliteEventStore
 
 ledger = Ledger(SqliteEventStore(path))
-await ledger.submit("review-queue", "r2", artifact_sha256, permission_drafts(settings),
+requests = await ledger.submit("review-queue", "r2", artifact_sha256, permission_drafts(settings),
                     requested_by="author", authors=["author"])
-await ledger.decide(request_id, "approve", Approver("ops", frozenset({"operator"})),
+await ledger.decide(requests[0].id, "approve", Approver("ops", frozenset({"operator"})),
                     decision_id="d-1", expected_version=1)
 grants = await ledger.grants("review-queue", "r2")
 binding = PermissionBindingConfig(ledger, "review-queue", "r2", grants)

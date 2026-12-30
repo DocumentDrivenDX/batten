@@ -20,7 +20,7 @@
 | `reject_reasons` | The reasons a consumer may give when it rejects a message |
 | `Limits` | Bounds for leases held at once and for retention |
 
-`Limits.max_inflight_per_owner` defaults to 1000. `Limits.terminal_retention_ms` defaults to 30 days and is never shorter than `recovery_ms`. The application declares each resource, its `mode` (`queue` or `topic`), its subscriptions, profiles, operations and features.
+`Limits.max_inflight_per_owner` defaults to 1000. `Limits.dedup_ms` sets how long a repeated `message_id` is recognised. `Limits.terminal_retention_ms` defaults to 30 days and is never shorter than `recovery_ms`. The application declares each resource, its `mode` (`queue` or `topic`), its subscriptions, profiles, operations and features.
 
 ## Minimal example
 
@@ -52,4 +52,4 @@ This store is the stand-in for [batten.postgres.messaging](provider-postgres-mes
 - Every provider refuses `transactional_publish` and `stage` as `unsupported`.
 - The one codec is UTF-8 JSON with no UMF schema validation.
 - There is no operator redrive of rejected or exhausted messages and no host-owned consumer loop.
-- Duplicate-publish detection lasts as long as message retention.
+- Duplicate-publish detection lasts `Limits.dedup_ms`, which defaults to 24 hours and may not exceed `message_retention_ms` (7 days).

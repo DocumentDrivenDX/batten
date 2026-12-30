@@ -24,11 +24,13 @@
 
 ```python
 from databricks.sdk.service import jobs as sdk_jobs
+from batten.jobs import parse_jobs, parse_schedules
 from batten.jobs.databricks import DatabricksJobs, SdkFactories
 
 def task_for(name, function):
-    return sdk_jobs.Task(task_key="run", python_wheel_task=...)
+    return sdk_jobs.Task(task_key="run", python_wheel_task=...)   # your task definition
 
+jobs, schedules = parse_jobs(settings["jobs"]), parse_schedules(settings["schedules"])
 backend = DatabricksJobs(w.jobs, SdkFactories(sdk_jobs, task_for), "batten-myapp", jobs, schedules)
 await backend.declare()
 ```

@@ -21,9 +21,9 @@
 | `outputs` | The securable each output maps to |
 | `access_map` | The privilege each access maps to |
 | `readiness` | A typed `Check` for each predicate |
-| `limits` | `Limits(files=200, file_bytes=1048576, total_bytes=8388608, resources=100)` |
+| `limits` | `Limits(files=200, file_bytes=1048576, total_bytes=8388608, resources=100)`; settable in code only |
 
-Put the binding in `operator.json`, with no credentials. Set `BATTEN_PLATFORM_DATABASE_URL`, `BATTEN_PLATFORM_KEY`, `DATABRICKS_HOST` and `DATABRICKS_CONFIG_PROFILE` in the environment. The profile is the only source of the sign-in.
+Put the binding in `operator.json`, with no credentials. The command reads `root_path`, `target`, `environment`, `catalogs`, `outputs`, `access_map` and `readiness` from it, so it always uses the default `limits`. Set `BATTEN_PLATFORM_DATABASE_URL`, `BATTEN_PLATFORM_KEY`, `DATABRICKS_HOST` and `DATABRICKS_CONFIG_PROFILE` in the environment. The profile is the only source of the sign-in.
 
 ## Minimal example
 
