@@ -5,6 +5,7 @@ import asyncio
 import hashlib
 import json
 import shutil
+from collections.abc import Callable, Mapping
 from dataclasses import asdict, replace
 from html import escape
 from pathlib import Path
@@ -27,6 +28,7 @@ from batten.contracts import (
 )
 from batten.entitlements import EntitlementSource
 from batten.runtime import Host, create_host
+from batten.umf_postgres.local.app_engine import AppEngine, AppEnginePostgres
 from batten.umf_postgres.local.app_worker import AppWorkerPostgres
 from batten.umf_postgres.local.prepared import PreparedCommand
 from batten.umf_postgres.local.worker_entitlements import worker_entitlements
@@ -48,6 +50,8 @@ from ._release_entitlements import check_fixture_groups, fixture_groups
 from ._server import GRACE_SECONDS, ReadyServer
 
 BUNDLED_CONCURRENCY = 4
+
+EngineFactory = Callable[[Mapping[str, object]], AppEngine]
 
 REQUEST_BYTES = 16_384
 MAX_REQUEST_BYTES = 1_048_576
@@ -134,9 +138,31 @@ def _prepared(
     return artifact, command, title, extras, action_grants(doc)
 
 
-async def run_bundled_app(args: argparse.Namespace, files: dict[str, bytes]) -> int:
-    if "worker.mjs" not in files:
+def _check_engine(
+    args: argparse.Namespace, files: dict[str, bytes], engine: EngineFactory | None
+) -> None:
+    if "prepared.json" not in files:
         raise ValueError("--readmit applies only to a bundle with a prepared worker")
+    if engine is None and "worker.mjs" not in files:
+        raise ValueError(
+            "this bundle brings no worker: start it from the operator's program, "
+            "with its app engine (batten.hosting.local.engine)"
+        )
+    if engine is not None and (
+        "worker.mjs" in files or args.allow_ungated_network or args.profile
+    ):
+        raise ValueError(
+            "a host with an app engine takes a bundle without a worker, "
+            "and no --allow-ungated-network or --profile"
+        )
+
+
+async def run_bundled_app(
+    args: argparse.Namespace,
+    files: dict[str, bytes],
+    engine: EngineFactory | None = None,
+) -> int:
+    _check_engine(args, files, engine)
     request = request_bytes(args.max_request_bytes)
     artifact, command, title, extras, grants = _prepared(files)
     data = (args.data or Path(".local/bundles") / artifact.digest).resolve()
@@ -153,7 +179,8 @@ async def run_bundled_app(args: argparse.Namespace, files: dict[str, bytes]) -> 
     with TemporaryDirectory(prefix="batten-worker-") as name:
         root = Path(name)
         for path in ("application.umf.json", "worker.mjs"):
-            (root / path).write_bytes(files[path])
+            if path in files:
+                (root / path).write_bytes(files[path])
         _renderer(root, files, title, command)
         hooks = await asyncio.to_thread(
             extras.write_hooks,
@@ -161,7 +188,14 @@ async def run_bundled_app(args: argparse.Namespace, files: dict[str, bytes]) -> 
             allow_ungated_network=args.allow_ungated_network,
             max_message_bytes=hook_message_bytes(request),
         )
-        return await _run(args, artifact, command, data, root, extras, hooks, grants)
+        logic = (
+            None
+            if engine is None
+            else engine(json.loads(files["application.umf.json"]))
+        )
+        return await _run(
+            args, artifact, command, data, root, extras, hooks, grants, logic
+        )
 
 
 def _renderer(
@@ -261,7 +295,7 @@ async def _invoke_once(
 
 async def _admit(
     args: argparse.Namespace,
-    provider: AppWorkerPostgres,
+    provider: AppWorkerPostgres | AppEnginePostgres,
     data: Path,
     stores: BundleStorage,
     ddl: tuple[str, ...],
@@ -289,6 +323,7 @@ async def _run(
     extras: BundleCapabilities,
     hooks: dict[str, Hook],
     grants: Grants,
+    engine: AppEngine | None = None,
 ) -> int:
     if not 1024 <= args.port <= 65535:
         raise ValueError("unprivileged loopback port required")
@@ -312,12 +347,16 @@ async def _run(
         args.operation not in names or args.actor not in people
     ):
         raise ValueError("explicit fixture actor and admitted operation required")
-    provider = AppWorkerPostgres(
-        data,
-        command,
-        root / "worker.mjs",
-        root / "application.umf.json",
-        allow_ungated_network=args.allow_ungated_network,
+    provider = (
+        AppEnginePostgres(data, command, engine)
+        if engine is not None
+        else AppWorkerPostgres(
+            data,
+            command,
+            root / "worker.mjs",
+            root / "application.umf.json",
+            allow_ungated_network=args.allow_ungated_network,
+        )
     )
     ddl = installation_sql(args, command) if args.init or args.readmit else ()
     stores = bundle_storage(data, extras.resources())

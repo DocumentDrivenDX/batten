@@ -27,6 +27,17 @@
   "batten.umf_postgres.local.worker_entitlements": [
     "worker_entitlements"
   ],
+  "batten.umf_postgres.local.app_engine": [
+    "AppAnswer",
+    "AppCall",
+    "AppEngine",
+    "AppEnginePostgres",
+    "AppPostgres"
+  ],
+  "batten.hosting.local.engine": [
+    "EngineFactory",
+    "main"
+  ],
   "batten.umf_postgres.local.app_worker": [
     "AppWorkerPostgres"
   ],

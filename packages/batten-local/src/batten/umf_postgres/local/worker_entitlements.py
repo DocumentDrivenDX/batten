@@ -7,7 +7,7 @@ from batten.entitlements import EntitlementRow, EntitlementSettings, Entitlement
 from batten.umf_postgres.entitlement_rows import FORM, entitlement_rows, statement
 
 from . import settled
-from .app_worker import AppWorkerPostgres
+from ._app_store import AppPostgres
 
 
 def worker_entitlements(
@@ -18,7 +18,7 @@ def worker_entitlements(
 ) -> EntitlementSource | None:
     if settings is None:
         return None
-    if not isinstance(worker, AppWorkerPostgres):
+    if not isinstance(worker, AppPostgres):
         raise ValueError("entitlements need the prepared PostgreSQL worker")
     if settings.grants not in worker.records:
         raise ValueError(

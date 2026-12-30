@@ -9,7 +9,7 @@ from batten.contracts import Execution, Observations
 from batten.governed import Credentials
 from batten.postgres import StoreFamily
 from batten.storage import StorageProvider
-from batten.umf_postgres.local.app_worker import AppWorkerPostgres
+from batten.umf_postgres.local.app_engine import AppPostgres
 
 from ._capabilities import (
     DatabricksBindings,
@@ -25,7 +25,7 @@ def bind_staging(
     stage_status: Callable[[str], Awaitable[str]] | None,
     operator: MessagingOperator | None,
 ) -> None:
-    if isinstance(provider, AppWorkerPostgres):
+    if isinstance(provider, AppPostgres):
         provider.stage_gate = stage_status
         if operator is not None:
             provider.message_limits = operator.limits
