@@ -8,10 +8,12 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC
 from pathlib import Path
+from threading import Timer
 from typing import Any, Protocol
 
 import psycopg
 from batten.contracts import OperationCall
+from psycopg import sql
 
 from . import _snapshot
 from ._app_store import MULTI_FORMAT, AppPostgres
@@ -50,7 +52,10 @@ class AppAnswer:
 
 
 class AppEngine(Protocol):
-    """Decides what a call comes to. It holds no connection and changes nothing itself."""
+    """Decides what a call comes to. It holds no connection and changes nothing itself.
+
+    An answer that takes longer than `AppEnginePostgres.engine_ms` is not applied.
+    """
 
     def answer(self, call: AppCall) -> AppAnswer: ...
 
@@ -63,6 +68,17 @@ class AppEnginePostgres(AppPostgres):
         if not self.multi:
             raise ValueError(f"an app engine needs a {MULTI_FORMAT} release")
         self.engine = engine
+        self.engine_ms = 10_000
+        """How long an answer may take. Then PostgreSQL ends the call's transaction, which frees the
+        write lock. Under `lock_wait_ms`, so that calls already waiting still go through."""
+
+    def _overdue(self, operation: str) -> None:
+        LOG.error(
+            "the app engine has not answered %s in %s ms: its transaction is ended and nothing of it"
+            " is applied. If it never answers, it keeps one of the host's calls until a restart",
+            operation,
+            self.engine_ms,
+        )
 
     def _evaluate(
         self, connection: psycopg.Connection[Any], call: OperationCall
@@ -76,6 +92,15 @@ class AppEnginePostgres(AppPostgres):
             {table["record"]: table["rows"] for table in read["records"]},
             self._now(connection).astimezone(UTC).isoformat(),
         )
+        # The transaction is idle while the engine works, so PostgreSQL can end it where Python can't.
+        connection.execute(
+            sql.SQL("SET LOCAL idle_in_transaction_session_timeout = {}").format(
+                sql.Literal(self.engine_ms)
+            )
+        )
+        overdue = Timer(self.engine_ms / 1000, self._overdue, (call.operation,))
+        overdue.daemon = True
+        overdue.start()
         try:
             answer = self.engine.answer(given)
             raw = json.dumps({
@@ -86,6 +111,8 @@ class AppEnginePostgres(AppPostgres):
         except Exception as error:
             LOG.exception("the app engine failed on %s", call.operation)
             raise ValueError("the app engine failed") from error
+        finally:
+            overdue.cancel()
         if len(raw.encode()) > _snapshot.MAX_MESSAGE:
             raise ValueError("the app engine's answer exceeds the limit")
         return parse_reply(

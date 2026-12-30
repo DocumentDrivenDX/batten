@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from pathlib import Path
+from threading import Event
 from typing import Any
 
 import psycopg
@@ -258,3 +259,32 @@ def test_only_the_several_changes_profile_takes_an_engine(tmp_path: Path) -> Non
             lambda _: AppAnswer({"ok": True}),
             profile="umf.app.local-postgres/1",
         )
+
+
+async def test_an_engine_that_hangs_does_not_block_the_next_write(
+    database: str, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    started, release = Event(), Event()
+
+    def decide(given: AppCall) -> AppAnswer:
+        if given.inputs.get("hang"):
+            started.set()
+            release.wait(30)
+        return AppAnswer({"ok": True}, SUBMIT[:1])
+
+    app, _ = store(tmp_path, database, decide)
+    app.engine_ms = 300
+    hung = asyncio.create_task(app.invoke(call("hung", hang=True)))
+    try:
+        assert await asyncio.to_thread(started.wait, 10)
+        # Sent while the first call holds the write lock, and carried out while it still hangs.
+        assert (await app.invoke(call("next"))).status == "succeeded"
+        assert not hung.done()
+        assert "has not answered submit in 300 ms" in caplog.text
+    finally:
+        release.set()
+    # Its late answer is not applied, and the caller can send it again.
+    late = await hung
+    assert (late.status, late.code) == ("unavailable", "provider_unconfirmed")
+    assert receipts(database) == 1
+    assert (await app.invoke(call("hung"))).status == "succeeded"
