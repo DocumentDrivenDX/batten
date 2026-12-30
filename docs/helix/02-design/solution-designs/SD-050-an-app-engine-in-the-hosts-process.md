@@ -120,7 +120,7 @@ is a later record; `AppCall.records` would then hold fewer rows, and the port wo
 ## 6. What is built
 
 1. **The port and the local host:** `AppEngine`, `AppEnginePostgres`, the entry point, and local
-   re-admission of a changed release (added fields only).
+   re-admission of a changed release (CONTRACT-015 lists the changes it takes).
 2. **The Databricks host:** `HostedEnginePostgres` over the deployment's PostgreSQL, with the person from the
    workspace. Tested on a local PostgreSQL only.
 3. **The worker is removed:** `AppWorkerPostgres`, `HostedWorkerPostgres`, `worker.mjs`, `batten.nodehook`,

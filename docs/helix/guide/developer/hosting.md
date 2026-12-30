@@ -54,9 +54,10 @@ it again and update the pinned digest. An operator cannot add a grant to a deplo
 
 Stop the local host and run `batten run BUNDLE --data STORE --readmit` with
 the reviewed `--prepared-sha256`, `--postgres-install` and
-`--postgres-install-sha256`. You can add nullable fields to existing tables.
-A new required field needs a literal default. Readmission refuses new tables,
-changes to existing fields and rules, and computed defaults. Batten prints the
+`--postgres-install-sha256`. You can add tables, nullable
+fields, links and choice lists on new fields, and values to an existing choice list. A new table starts
+empty. A new required field needs a literal default. Readmission refuses other changes to existing
+fields and rules, and computed defaults (CONTRACT-015). Batten prints the
 generated DDL before applying it. It reserves 64 KiB of the snapshot's 4 MiB
 for operation inputs.
 

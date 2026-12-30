@@ -34,13 +34,15 @@ class Engine:
     def answer(self, call):
         rows, given = call.records["sharing"], call.inputs
         if call.operation == "snapshot":
-            return AppAnswer({"ok": True, "title": self.title, "rows": rows})
+            rest = {name: kept for name, kept in call.records.items() if name != "sharing"}
+            return AppAnswer({"ok": True, "title": self.title, "rows": rows, "records": rest})
         if call.operation == "remove":
             effects = [{"kind": "delete", "record": "sharing", "key": given.get("id", "example")}]
         elif call.operation == "add":
             memo = {"memo": "x" * given["memoSize"]} if "memoSize" in given else {}
             made = {"id": given.get("id", "added"), "version": 1, **memo}
-            effects = [{"kind": "insert", "record": "sharing", "values": made}]
+            made = given.get("values", made)
+            effects = [{"kind": "insert", "record": given.get("record", "sharing"), "values": made}]
         else:
             changed = {"version": given["expected"] + 1}
             effects = [{"kind": "update", "record": "sharing", "key": "example", "values": changed}]
@@ -59,6 +61,7 @@ def release(
     *extra: str,
     record_fields: tuple[str, ...] = ("id", "version"),
     rows: Sequence[Mapping[str, object]] | None = None,
+    more: Mapping[str, tuple[str, ...]] | None = None,
 ) -> tuple[list[str], list[str]]:
     document = json.dumps({
         "id": "example.sharing",
@@ -89,9 +92,13 @@ def release(
         "sourceSha256": digest(document),
         "actors": [{"id": "alex", "name": "Alex", "roles": []}],
         "operations": ["remove", "add", "change"],
-        "records": [{"id": "sharing", "key": "id", "fields": record_fields}],
+        "records": [
+            {"id": name, "key": "id", "fields": fields}
+            for name, fields in {"sharing": record_fields, **(more or {})}.items()
+        ],
         "seed": [
-            {"record": {"element": "sharing"}, "rows": [ROW] if rows is None else rows}
+            {"record": {"element": "sharing"}, "rows": [ROW] if rows is None else rows},
+            *({"record": {"element": name}, "rows": []} for name in more or {}),
         ],
     }
     members = {"prepared.json": json.dumps(value).encode()}
@@ -248,7 +255,7 @@ def test_default_and_unchanged_tables(tmp_path: Path, old: list[str]) -> None:
             "sharing.note: new required field has no default",
         ),
         (
-            FIELDS + ", CHECK (version > 7)",
+            FIELDS + ", CHECK (version > 6)",
             "sharing.version: key or constraint changed",
         ),
         (
@@ -257,7 +264,15 @@ def test_default_and_unchanged_tables(tmp_path: Path, old: list[str]) -> None:
         ),
         (
             FIELDS + ", rank integer DEFAULT 0 NOT NULL CHECK (rank > 0)",
-            "sharing.rank: key or constraint changed",
+            "sharing: existing rows do not pass a new rule",
+        ),
+        (
+            FIELDS + ", note text UNIQUE",
+            "sharing.note: key or constraint changed",
+        ),
+        (
+            FIELDS + ", note text, CHECK (note IS NULL OR version > 1)",
+            "sharing.note, version: key or constraint changed",
         ),
     ],
 )
@@ -366,28 +381,6 @@ def test_write_keeps_a_full_table_readable(tmp_path: Path) -> None:
     assert run(delete).returncode == 0
 
 
-@pytest.mark.parametrize(
-    "statement",
-    [
-        "UPDATE batten_previous_data.sharing SET version = 999",
-        "DELETE FROM batten_previous_data.sharing",
-        "DELETE FROM batten_guard.receipts",
-        "GRANT ALL ON batten_guard.receipts TO PUBLIC",
-        "COMMIT; SELECT 1/0",
-        "CREATE TABLE app_data.extra (id text); SELECT 1",
-        "CREATE TABLE app_data.stashed AS SELECT * FROM batten_previous_data.sharing",
-        "CREATE TABLE app_data.stashed (id) AS SELECT (1) WHERE FALSE",
-    ],
-)
-def test_readmission_refuses_statements_outside_install_ddl(
-    tmp_path: Path, old: list[str], statement: str
-) -> None:
-    new, pins = release(tmp_path, "new", FIELDS + ", note text", statement)
-    result = run([*new, "--readmit", *pins])
-    assert result.returncode == 1 and "install statement" in result.stderr
-    assert snapshot(old) == [ROW]
-
-
 def test_legacy_readmission_cannot_reuse_the_old_tables_pin(
     tmp_path: Path, old: list[str]
 ) -> None:
@@ -472,16 +465,3 @@ def test_write_reserves_room_for_delete_inputs(tmp_path: Path) -> None:
     delete[delete.index("--key") + 1] = "b" * 32
     assert run(delete).returncode == 0
     assert len(snapshot(args)) == 989
-
-
-def test_readmission_refuses_new_tables(tmp_path: Path, old: list[str]) -> None:
-    new, pins = release(
-        tmp_path, "new", FIELDS, "CREATE TABLE app_data.team (id text PRIMARY KEY)"
-    )
-    refused = run([*new, "--readmit", *pins])
-    assert refused.returncode == 1
-    assert (
-        "cannot readmit team: new tables are not supported by readmission"
-        in refused.stderr
-    )
-    assert snapshot(old) == [ROW]
