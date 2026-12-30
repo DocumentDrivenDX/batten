@@ -23,7 +23,7 @@ A handler reference names an installed, admitted implementation. The reference g
 
 A module describes its provided interfaces, dependencies, settings and supported execution placements. The host checks those descriptors against its exact installed cohort.
 
-Required dependencies resolve transitively. Ambiguous providers need an explicit choice. Headless applications can omit UI modules and their dependencies.
+Required dependencies resolve transitively. Ambiguous providers need an explicit choice. The [Providers](providers.html) page lists what each shipped capability can bind to today. Headless applications can omit UI modules and their dependencies.
 
 An optional missing component stays explicitly inactive. An operation that requires it cannot remain eligible.
 

@@ -15,7 +15,7 @@
 
 <!-- helix:source docs/helix/02-design/adr/ADR-015-typescript-app-ui-delivery.md sha256:5e7b255d041b71c3 -->
 
-# Build on the platform
+# Upstream libraries and their boundaries
 
 Batten connects platform capabilities through public boundaries. It depends on upstream libraries and preserves their meaning instead of carrying another implementation of their engines.
 
@@ -25,15 +25,15 @@ UMF supplies native models, typed access and action declarations. It also owns t
 
 Batten binds saga references to explicitly qualified executors. It preserves original outcomes and uncertainty; it does not provide a fallback saga language or claim unsupported execution.
 
-Weft owns query compilation. Arras owns ontology capabilities. Their native types and semantics stay with their modules, outside the platform-neutral core.
+Weft owns query compilation. Arras owns ontology capabilities, and [batten.ontology.arras](provider-ontology-arras.md) adapts an Arras session to Batten's ontology capability. Their native types and semantics stay with their modules, outside the platform-neutral core.
 
 ## Deploy platform assets
 
-Platform assets ship as `batten.platform`. An application declares the packages it owns and the external resources it needs; an operator reads a hash-bound plan, approves it, and applies it once per request, with signed receipts and recovery by observation. The application resolves opaque references and never holds deployment authority. A local files provider ships, and so does a Databricks bundle provider, which owns bundle syntax, workspace bindings and Unity Catalog identities; it ran on the dev workspace with a SQLite ledger, though `batten-databricks platform` and the PostgreSQL ledger have not run together there. Read [platform assets](platform-assets.md).
+Platform assets ship as `batten.platform`. An application declares the packages it owns and the external resources it needs; an operator reads a hash-bound plan, approves it, and applies it once per request, with signed receipts and recovery by observation. The application resolves opaque references and never holds deployment authority. Two providers ship: [batten.platform.local](provider-platform-local.md) and [batten.platform.databricks](provider-platform-databricks.md). The bundle provider on Databricks owns bundle syntax, workspace bindings and Unity Catalog identities; it ran on the dev workspace with a SQLite ledger, though `batten-databricks platform` and the PostgreSQL ledger have not run together there. Read [platform assets](platform-assets.md).
 
 ## Store byte objects
 
-A storage resource gives application hooks relative object keys and streamed byte operations. The host binds it to a local managed directory; a Databricks Volumes adapter also ships.
+A storage resource gives application hooks relative object keys and streamed byte operations. The host binds it to a local managed directory ([batten.storage.local](provider-storage-local.md)) or to a Unity Catalog volume ([batten.databricks.volumes](provider-databricks-volumes.md)).
 
 The optional storage module owns the interface; each backend preserves its native authority. Application filenames and attachment metadata remain UMF records.
 
@@ -45,20 +45,20 @@ Conditional updates, atomic visibility, integrity verification and resumability 
 
 A trusted host supplies identity, current permissions, feature grants, limits and outcome capture. Portable imports load no local or cloud backend.
 
-Local verification covers conditional publication, pinned range reads, bounded listing, integrity and upload recovery on a managed POSIX namespace. It does not establish Databricks behavior or a complete local application host.
+Local verification covers conditional publication, pinned range reads, bounded listing, integrity and upload recovery on a managed POSIX namespace. The Databricks Files API 2.0 ran on a workspace and offers no conditional writes or multipart upload; its page lists what is proven.
 
 
 ## Publish and consume messages
 
-Messaging ships as `batten.messaging` with declared queues and topics, idempotent publish, leased consumers, delayed retry and topic fan-out. Applications never receive a broker or database connection. Stores include a single-machine SQLite file and a PostgreSQL store (`batten.postgres.messaging`); on PostgreSQL, messages stage inside a transaction the caller owns. Delivery retries keep their causal origin, and publication does not grant a consumer the producer's authority. Read [messaging](messaging.md).
+Messaging ships as `batten.messaging` with declared queues and topics, idempotent publish, leased consumers, delayed retry and topic fan-out. Applications never receive a broker or database connection. Stores are a single-machine SQLite file ([batten.messaging.sqlite](provider-messaging-sqlite.md)) and a PostgreSQL store ([batten.postgres.messaging](provider-postgres-messaging.md)). Every provider refuses `transactional_publish` and `stage`. Delivery retries keep their causal origin, and publication does not grant a consumer the producer's authority. Read [messaging](messaging.md).
 
 ## Discover shared application services
 
-Service binding ships as `batten.services`. Records describe interfaces, exports, requirements and host-approved bindings; resolution is exact, with no fallback, and use rechecks the catalog, provider and grants on every call. Seeing an export grants no execution permission. The catalog is supplied by the operator today; discovery through Arras is not built. Read [service binding](service-binding.md).
+Service binding ships as `batten.services`. Records describe interfaces, exports, requirements and host-approved bindings; resolution is exact, with no fallback, and use rechecks the catalog, provider and grants on every call. Seeing an export grants no execution permission. The catalog is supplied by the operator today; discovery through Arras is not built. Read [service binding](service-binding.md), or the providers [batten.services.sqlite](provider-services-sqlite.md) and [batten.postgres.services](provider-postgres-services.md).
 
 ## Execute agents with Tether
 
-Tether agent execution ships as `batten.tether`: model calls through a declared alias, declared operations as tools, sessions with workflow states, policy composition and Tether's web API behind the host's gate. Model access is separate and ships as `batten.model`: the application names an alias, and the host owns the vendor, model, key, budget and endpoint. Read [AI model](ai-model.md). Agent tools still require declared bindings; an agent declared `manual` asks before every change and a tool entry marked always-ask asks for itself, but otherwise an automatic-mode agent runs its tools without confirmation unless policy or the tool entry requires it. An unavailable API fails explicitly rather than switching endpoints.
+Tether agent execution ships as `batten.tether`: model calls through a declared alias, declared operations as tools, sessions with workflow states, policy composition and Tether's web API behind the host's gate. Model access is separate and ships as `batten.model` ([batten.model.https](provider-model-https.md)): the application names an alias, and the host owns the vendor, model, key, budget and endpoint. Read [AI model](ai-model.md). Agent tools still require declared bindings; an agent declared `manual` asks before every change and a tool entry marked always-ask asks for itself, but otherwise an automatic-mode agent runs its tools without confirmation unless policy or the tool entry requires it. An unavailable API fails explicitly rather than switching endpoints.
 
 ## Design with ux-builder
 

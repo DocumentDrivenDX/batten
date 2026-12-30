@@ -1,21 +1,31 @@
-<!-- helix:publish audience=developer page=example-approval-desk kind=how-to voice=onboarding budget=650 reviewed=2026-11-03/microsite_dependency_reader/068d12af7a7b54cf -->
-<!-- helix:source examples/approval-desk/README.md sha256:374ae9808265d4c2 -->
-<!-- helix:source examples/approval-desk/web/index.html sha256:288b5af40a12013e -->
-<!-- helix:source examples/approval-desk/web/app.ts sha256:6c0aff047a0123a8 -->
+<!-- helix:publish audience=developer page=example-approval-desk kind=tutorial voice=onboarding budget=650 -->
+<!-- helix:source README.md sha256:230a5039816ebdd2 -->
+<!-- helix:source examples/approval-desk/README.md sha256:05b486a10ffcc570 -->
+<!-- helix:source examples/approval-desk/web/index.html sha256:7cf947fe25ad94c0 -->
+<!-- helix:source examples/approval-desk/web/app.ts sha256:2c436b48617e1ce3 -->
 
-# Approval desk walkthrough
+# Run the approval desk
 
-Runnable local preview. Follow this journey as a requester and independent approver. Use fabricated data throughout.
+The approval desk is the example application in this release. You install it, create a fabricated local database, and walk one request through submission, revision and independent approval. It uses loopback development identities and PostgreSQL 18. Production authentication and fleet qualification are separate work.
 
-[Install and start the local app](https://github.com/DocumentDrivenDX/batten/blob/main/README.md#install-and-run-the-example) before following these steps. The preview uses loopback development identities and PostgreSQL 18; production authentication and broader fleet qualification remain separate.
+## Install and start
 
-## Capabilities in this journey
+You need Python 3.11 to 3.13 on Linux or macOS arm64. These are the commands CI runs against the built wheels before every release:
 
-tables, actions. These tags describe requested integration boundaries.
+```sh
+python -m venv .venv
+. .venv/bin/activate
+pip install --pre novirhyza-batten-approval-desk
+batten-approval init
+batten-approval call --actor alex --operation list
+batten-approval serve
+```
+
+`init` creates a fabricated local PostgreSQL 18 cluster in `.local/approval`. `call` runs one operation as Alex. `serve` starts the app. Open `http://127.0.0.1:8820/` and choose **Approval desk**.
 
 ## 1. Open the local registry
 
-Follow the install instructions, then explicitly initialize a new fabricated database with `batten-approval init`. Start the host with `batten-approval serve`, open its root registry and choose Approval desk.
+The root page lists the apps the host serves. Choose Approval desk.
 
 ## 2. Submit as Alex
 
@@ -27,7 +37,7 @@ As Alex, change the pending summary and select Save changes. The requester can e
 
 ## 4. Review as Blake
 
-Switch to Blake, the independent reviewer. Refresh and inspect the current request before selecting Approve request or Reject request. A decision based on an older revision must refuse.
+Switch to Blake, the independent reviewer. Refresh and inspect the current request, then select Approve request or Reject request. A decision based on an older revision must refuse.
 
 ## 5. Inspect the original outcome
 
@@ -35,8 +45,10 @@ Confirm the final state and decision identity. If a response is lost, use Check 
 
 ## Check authority and recovery
 
-Repeat inspection as an anonymous, foreign or revoked actor. No private result or unauthorized mutation should appear. If an operation may have taken effect, inspect its original identity and retain uncertainty until the result is known.
+Repeat inspection as an anonymous, foreign or revoked actor. No private result or unauthorized mutation should appear. If an operation may have taken effect, inspect its original identity and keep the uncertainty until the result is known.
 
-## Continue exploring
+## Where to go next
 
-Read the [example app README](https://github.com/DocumentDrivenDX/batten/blob/main/examples/approval-desk/README.md).
+The approval desk binds the tables provider, [batten.umf_postgres](provider-umf-postgres.md), and local identities from [batten.asgi](provider-asgi.md). To add secrets, jobs, notifications, messaging or the other capabilities, pick a provider on the [Providers](providers.html) page. Each provider page shows its configuration and a local stand-in for tests.
+
+Read the [example app README](https://github.com/DocumentDrivenDX/batten/blob/main/examples/approval-desk/README.md), [compose an application](composition.md), or [choose a host](hosting.md).

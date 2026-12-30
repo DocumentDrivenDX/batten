@@ -1,6 +1,6 @@
 <!-- helix:publish audience=developer page=about kind=explanation voice=onboarding budget=600 reviewed=2026-11-03/microsite_dependency_reader/9ee51d5ee1a68955 -->
 <!-- helix:source .helix.yml sha256:6747bb82a643f84b -->
-<!-- helix:source docs/helix/site/build.py sha256:3ecfac6623144f15 -->
+<!-- helix:source docs/helix/site/build.py sha256:df6caec3e056d96f -->
 
 # How this guide is made
 
@@ -12,7 +12,7 @@ Written guide pages translate the design into explanations for application autho
 
 ## A standalone site
 
-A Python standard-library builder renders the guide and a Services page generated from the repository's checked inventory, and copies local CSS, JavaScript and artwork. The site needs no application backend or external assets.
+A Python standard-library builder renders the guide, a Services page and a Providers page generated from the repository's checked inventory, and copies local CSS, JavaScript and artwork. Each provider in the inventory has its own page, and the build fails when a provider has none or a provider page has no inventory entry. The site needs no application backend or external assets.
 
 The architecture explorer changes an illustration of selected capabilities, hosting and execution placement. It does not assess compatibility, execute operations or deploy resources.
 

@@ -11,28 +11,52 @@ from pathlib import Path
 from typing import Any
 
 import mdlite
+from providers import (
+    GUIDE,
+    INVENTORY,
+    PROVIDER_SLUGS,
+    PROVIDERS,
+    REPO,
+    ROOT,
+    badge,
+    check_provider_pages,
+    counts,
+    glance,
+    provider_record,
+    provider_slug,
+    providers_body,
+    providers_home,
+)
 
-ROOT = Path(__file__).resolve().parents[3]
 SITE = Path(__file__).resolve().parent
-GUIDE = ROOT / "docs/helix/guide/developer"
 OUT = SITE / "dist"
 VERSION = tomllib.loads((ROOT / "packages/batten/pyproject.toml").read_text())[
     "project"
 ]["version"]
-REPO = "https://github.com/DocumentDrivenDX/batten"
 PUBLIC_URL = "https://documentdrivendx.github.io/batten/"
 DESCRIPTION = "Batten: declarative AI applications with explicit platform choices. Try the local approval desk preview, or explore the architecture for governed fleets."
 PAGES = [
     ("index", "Overview"),
-    ("composition", "Compose"),
-    ("deployment-schemas", "Schemas"),
-    ("hosting", "Hosting"),
-    ("integrations", "Platform"),
+    ("example-approval-desk", "Get started"),
+    ("providers", "Providers"),
     ("services", "Services"),
+    ("composition", "Compose"),
+    ("hosting", "Hosting"),
     ("architecture", "Architecture"),
+    ("integrations", "Platform libraries"),
+    ("deployment-schemas", "Schemas"),
     ("about", "About this guide"),
 ]
-PAGES.append(("example-approval-desk", "Approval Desk"))
+NAV = [
+    ("index", "Overview"),
+    ("example-approval-desk", "Get started"),
+    ("providers", "Providers"),
+    ("services", "Services"),
+    ("composition", "Compose"),
+    ("hosting", "Hosting"),
+    ("architecture", "Architecture"),
+    ("api-reference", "Reference"),
+]
 SERVICE_PAGES = [
     ("secrets-and-egress", "Secrets and egress"),
     ("jobs", "Jobs and schedules"),
@@ -55,10 +79,8 @@ SERVICE_PAGES = [
     ("api-reference", "API reference"),
 ]
 PAGES.extend(SERVICE_PAGES)
-GENERATED = {"services"}
-INVENTORY: list[dict[str, Any]] = json.loads((ROOT / "docs/services.json").read_text())[
-    "services"
-]
+PAGES.extend(sorted(PROVIDER_SLUGS.items()))
+GENERATED = {"services", "providers"}
 MARK = '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M5 6h22M5 16h22M5 26h22M10 3v26M22 3v26"/></svg>'
 
 
@@ -97,7 +119,7 @@ def sources(text: str) -> str:
     for path in dict.fromkeys(refs):
         if not (ROOT / path).is_file():
             raise ValueError(f"Guide cites a missing source: {path}")
-        label = Path(path).stem.replace("-", " ")
+        label = path if path.endswith(".py") else Path(path).stem.replace("-", " ")
         rows.append(
             f'<li><a href="{REPO}/blob/main/{path}">{html.escape(label)}</a></li>'
         )
@@ -107,15 +129,6 @@ def sources(text: str) -> str:
         '<details class="sources"><summary>Read the design sources <span>↗</span></summary><ul>'
         + "".join(rows)
         + "</ul></details>"
-    )
-
-
-def counts() -> tuple[int, int]:
-    """Shipped and designed capabilities, from the inventory."""
-    found = [s for s in INVENTORY if s["kind"] == "capability"]
-    return (
-        sum(s["status"] == "shipped" for s in found),
-        sum(s["status"] == "designed" for s in found),
     )
 
 
@@ -141,13 +154,9 @@ def gaps(service: dict[str, Any]) -> str:
     return f"<details><summary>{len(found)}</summary><ul>{items}</ul></details>"
 
 
-def badge(status: str) -> str:
-    return f'<span class="badge {status}">{status}</span>'
-
-
 def providers(service: dict[str, Any]) -> str:
     found = [
-        f"<code>{html.escape(str(p['name']))}</code> ({html.escape(str(p['host']))})"
+        f'<a href="{provider_slug(str(p["name"]))}.html"><code>{html.escape(str(p["name"]))}</code></a> ({html.escape(str(p["host"]))})'
         for p in service.get("providers", [])
     ]
     return "<br>".join(found) or "none"
@@ -217,24 +226,32 @@ def services_body() -> tuple[str, list[tuple[str, str]]]:
 def banner_detail() -> str:
     shipped, designed = counts()
     return (
-        f"Approval desk and app registry available. {shipped} capabilities ship and "
-        f"{designed} remain designed; see Services for each one's gaps."
+        f"Approval desk and app registry available. {shipped} capabilities ship with "
+        f"{len(PROVIDERS)} providers and {designed} remain designed; see Providers and "
+        "Services for each one's gaps."
     )
 
 
+def nav_section(slug: str) -> str:
+    """The navigation entry a page belongs under."""
+    if slug == "providers" or slug in PROVIDER_SLUGS:
+        return "providers"
+    if slug == "services" or (slug in dict(SERVICE_PAGES) and slug != "api-reference"):
+        return "services"
+    if slug in ("api-reference", "deployment-schemas"):
+        return "api-reference"
+    if slug == "integrations":
+        return "architecture"
+    return slug
+
+
 def header(slug: str) -> str:
+    here = nav_section(slug)
     links = "".join(
         f'<a href="{key}.html"'
-        + (
-            ' aria-current="page"'
-            if key == slug or (key == "services" and slug in dict(SERVICE_PAGES))
-            else ""
-        )
+        + (' aria-current="page"' if key == here else "")
         + f">{label}</a>"
-        for key, label in PAGES
-        if key != "about"
-        and not key.startswith("example-")
-        and key not in dict(SERVICE_PAGES)
+        for key, label in NAV
     )
     return f'''<a class="skip" href="#main">Skip to content</a>
 <header class="site-header"><a class="brand" href="index.html">{MARK}<span>batten<span class="brand-dot">.</span></span></a>
@@ -316,13 +333,14 @@ def home(body: str, provenance: str) -> str:
     )
     return f"""<main id="main"><section class="hero section-wrap"><div class="hero-copy"><p class="eyebrow"><span class="tiny-cross">+</span> A NOVIRHYZA APPLICATION SDK</p>
 <h1>Declare the app.<br><em>Govern the fleet.</em></h1><p class="hero-description">Compose data, actions, agents and interfaces.<br>Batten’s design packages deep declarative services into a qualified runtime, built for shared operation and governed upgrades.</p>
-<div class="hero-actions"><a class="button primary" href="#explore">Explore the architecture <span>↓</span></a><a class="button secondary" href="architecture.html">Read the design <span>↗</span></a></div>
+<div class="hero-actions"><a class="button primary" href="providers.html">Browse the providers <span>↗</span></a><a class="button secondary" href="example-approval-desk.html">Get started <span>↗</span></a></div>
 <div class="hero-footnote"><span class="footnote-rule"></span>Declarative by default. Typed code where it counts.</div></div>
 <div class="hero-visual" aria-label="Application declarations connect through Batten to a chosen host"><div class="visual-meta"><span>THE APPLICATION, AS INTENT</span><span>01—03</span></div>
 <div class="intent-card"><span class="intent-kind">UMF / APPLICATION</span><h2>review_queue</h2><div class="intent-row"><span>models</span><strong>Review</strong></div><div class="intent-row"><span>actions</span><strong>ApproveReview</strong></div><div class="intent-row"><span>agents</span><strong>RecommendReview</strong></div><div class="intent-row"><span>interface</span><strong>Review screen</strong></div></div>
 <div class="visual-connector"><span></span><span class="connector-label">explicit capability bindings</span><span></span></div><div class="batten-bar">{MARK}<strong>batten core</strong><span>+ selected modules</span></div><div class="host-branch"><span></span><span></span><span></span></div><div class="host-trio"><span>Local</span><span>Standalone</span><span>Embedded</span></div><p class="visual-caption">Same application intent. Different host bindings.</p></div></section>
+{providers_home()}
 <section class="platform-strip" aria-label="Platform responsibilities">{strip}</section>
-<section class="section-wrap services-teaser" aria-labelledby="services-title"><p class="eyebrow">WHAT SHIPS</p><h2 id="services-title">{shipped} capabilities. Every gap listed.</h2><p>Shipping today: {names}. {designed} more stay designed until a provider exists. The catalog is generated from the repository's checked inventory.</p><div class="hero-actions"><a class="button primary" href="services.html">Browse the services <span>↗</span></a></div></section>
+<section class="section-wrap services-teaser" aria-labelledby="services-title"><p class="eyebrow">WHAT SHIPS</p><h2 id="services-title">{shipped} capabilities. Every gap listed.</h2><p>Shipping today: {names}. {designed} more stay designed until a provider exists. The catalog is generated from the repository's checked inventory.</p><div class="hero-actions"><a class="button primary" href="services.html">Browse the services <span>↗</span></a><a class="button secondary" href="architecture.html">Read the architecture <span>↗</span></a></div></section>
 <section class="section-wrap preview-section" aria-labelledby="release-title"><p class="eyebrow">ALPHA / {VERSION}</p><h2 id="release-title">Run the local approval desk.</h2><p>Submit, revise and independently approve requests through native UMF and Weft on PostgreSQL 18. Open the visual app registry and follow decisions through durable receipts and local telemetry.</p><p>Python 3.11 to 3.13 · Local development identities · Fabricated data. Batten ships standalone: it depends on UMF, Weft and pgserver only. Production identity, Databricks runs and a shared multi-host fleet remain roadmap work.</p><div class="hero-actions"><a class="button primary" href="{REPO}/blob/main/README.md#install-and-run-the-example">Install {VERSION} ↗</a><a class="button secondary" href="{REPO}/releases">Releases ↗</a></div></section>
 <section class="principles section-wrap"><div><p class="eyebrow">A DELIBERATE FOUNDATION</p><h2>A small core.<br>Room to compose.</h2></div><div class="principle-grid"><article><span class="principle-index">01 / NATIVE MEANING</span><h3>Build on the platform.</h3><p>Use UMF models and actions, Weft queries, Arras ontology and Tether agents through their public boundaries.</p></article><article><span class="principle-index">02 / EXPLICIT CAPABILITIES</span><h3>Bring what the app needs.</h3><p>Select modules independently. Keep optional platform dependencies out of applications that do not use them.</p></article><article><span class="principle-index">03 / GOVERNED FLEETS</span><h3>Operate a shared fleet.</h3><p>Share declarative services with explicit identity, limits and lifecycle. Qualify runtime upgrades against application evidence.</p></article></div></section>
 {explorer()}
@@ -337,16 +355,30 @@ def article(
     aside = "".join(
         f'<a href="#{anchor}">{html.escape(label)}</a>' for anchor, label in toc
     )
-    return f'''<main id="main" class="article-main section-wrap"><div class="article-heading"><a class="back-link" href="index.html">← Batten / Design guide</a><p class="eyebrow">THE APPLICATION SDK, EXPLAINED</p><h1>{html.escape(title)}</h1></div>
-<div class="article-grid"><article class="prose">{body}{provenance}<a class="button secondary article-next" href="index.html#explore">Explore the composition <span>↗</span></a></article><aside class="on-this-page"><span>ON THIS PAGE</span>{aside}<a class="aside-record" href="{REPO}/tree/main/docs/helix">Open design records ↗</a></aside></div></main>'''
+    if slug in PROVIDER_SLUGS:
+        back, eyebrow = ("providers.html", "← Batten / Providers"), "PROVIDER"
+        onward = ("providers.html", "Compare all providers")
+    else:
+        back, eyebrow = (
+            ("index.html", "← Batten / Design guide"),
+            "THE APPLICATION SDK, EXPLAINED",
+        )
+        onward = ("index.html#explore", "Explore the composition")
+    return f'''<main id="main" class="article-main section-wrap"><div class="article-heading"><a class="back-link" href="{back[0]}">{back[1]}</a><p class="eyebrow">{eyebrow}</p><h1>{html.escape(title)}</h1></div>
+<div class="article-grid"><article class="prose">{body}{provenance}<a class="button secondary article-next" href="{onward[0]}">{onward[1]} <span>↗</span></a></article><aside class="on-this-page"><span>ON THIS PAGE</span>{aside}<a class="aside-record" href="{REPO}/tree/main/docs/helix">Open design records ↗</a></aside></div></main>'''
 
 
 def build() -> None:
+    check_provider_pages()
     OUT.mkdir(exist_ok=True)
     shutil.copytree(SITE / "assets", OUT / "assets", dirs_exist_ok=True)
     for slug, _ in PAGES:
         if slug in GENERATED:
-            title, (body, toc) = "Services", services_body()
+            title, (body, toc) = (
+                ("Services", services_body())
+                if slug == "services"
+                else ("Providers", providers_body())
+            )
             provenance = (
                 f'<details class="sources"><summary>Read the design sources <span>↗</span></summary>'
                 f'<ul><li><a href="{REPO}/blob/main/docs/services.json">services</a></li></ul></details>'
@@ -359,6 +391,12 @@ def build() -> None:
                 raise ValueError("Missing guide heading")
             title = heading.group(1)
             body, toc = markdown(source)
+            if slug in PROVIDER_SLUGS:
+                body = (
+                    glance(PROVIDER_SLUGS[slug], doc_link)
+                    + body
+                    + provider_record(PROVIDER_SLUGS[slug])
+                )
             content = (
                 home(body, sources(source))
                 if slug == "index"
