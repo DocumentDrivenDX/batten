@@ -1,6 +1,6 @@
 # Failure modes from a recorded build session
 
-Source: [evaluation.md](evaluation.md). Each item says what happened and what to do instead.
+Each item says what happened and what to do instead.
 
 | Seen | Do instead |
 |---|---|

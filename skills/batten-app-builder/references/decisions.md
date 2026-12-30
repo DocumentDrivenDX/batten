@@ -49,4 +49,6 @@ A `.bab` is a ZIP that pins an exact application release ([CONTRACT-015](../../.
 
 ## 10. Testing
 
-`batten.testing` carries `FakeWorkspace`, a fake workspace served over HTTPS ([README](../../../README.md), [SD-046](../../../docs/helix/02-design/solution-designs/SD-046-a-local-bridge-to-an-apps-mcp-server.md)). `tests/lakebase/lakebase_fake.py` is the one local database stand-in ([AGENTS.md](../../../AGENTS.md)). Use them; do not build a second stand-in and do not run against a workspace to find out whether a change works.
+Build and test locally behind the same interfaces the host uses: the local host, a local PostgreSQL 18, and stand-ins for workspace services. `tests/lakebase/lakebase_fake.py` is the one local database stand-in ([AGENTS.md](../../../AGENTS.md)); do not build a second. `batten.testing` carries `FakeWorkspace`, a fake workspace served over HTTPS ([README](../../../README.md)). It is built with each release and attached to the GitHub release, not on the package index, and the README says it is for tests on the Databricks host. SD-046 section 4 states the practice: stubs and local processes behind identical interfaces, so no slice needs a workspace sign-in to be verified ([SD-046](../../../docs/helix/02-design/solution-designs/SD-046-a-local-bridge-to-an-apps-mcp-server.md)).
+
+Nothing there bars a workspace. Do not block on one; deploying to a dev workspace is a separate, later step, and the user decides when and which workspace.
