@@ -4,11 +4,11 @@ Each section gives the default, the reason, and where Batten states it.
 
 ## 1. App shape
 
-The shipped example is `examples/approval-desk`: UMF model in `model/approval.umf.json`, Python operations in `src/approval_desk/operations.py`, a CLI, and a TypeScript page in `web/`. The README quickstart installs it as the wheel `novirhyza-batten-approval-desk`. An app is one wheel; the Apps host admits at most one ([ADR-024](../../../docs/helix/02-design/adr/ADR-024-the-apps-host-admits-one-application-wheel.md) decision 3). Changing the example is a repository change, not a new app, so state which one the user wants.
+The shipped example is `examples/approval-desk`: UMF model in `model/approval.umf.json`, Python operations in `src/approval_desk/operations.py`, a CLI, and a TypeScript page in `web/`. Its README quickstart installs it as the wheel `novirhyza-batten-approval-desk`. An app is one wheel; the Apps host admits at most one ([ADR-024](../../../docs/helix/02-design/adr/ADR-024-the-apps-host-admits-one-application-wheel.md) decision 3). Changing the example is a repository change, not a new app, so state which one the user wants.
 
 ## 2. Local first
 
-The local host runs on pgserver PostgreSQL 18 with loopback development identities, which are stubs ([README](../../../README.md)). `batten run BUNDLE` serves a bundle. The local host does not check the lock ([ADR-023](../../../docs/helix/02-design/adr/ADR-023-host-module-locks.md) consequences), so a local pass does not prove the Databricks lock admits the app. Run `scripts/apps_profile.py` to check that.
+The local host runs on pgserver PostgreSQL 18 with loopback development identities, which are stubs ([README](../../../README.md)). `batten run BUNDLE` serves a bundle. This host does not check the lock ([ADR-023](../../../docs/helix/02-design/adr/ADR-023-host-module-locks.md) consequences), so a local pass does not prove the Databricks lock admits the app. Run `scripts/apps_profile.py` to check that.
 
 ## 3. Host profile and lock
 

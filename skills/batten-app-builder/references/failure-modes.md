@@ -1,10 +1,10 @@
 # Failure modes from a recorded build session
 
-Source: an evaluation of a recorded build session (three workspaces, one coordinator chat, summarised in the pull request that added this skill). Each item says what happened and what to do instead.
+Source: [evaluation.md](evaluation.md). Each item says what happened and what to do instead.
 
 | Seen | Do instead |
 |---|---|
-| The brief said "build a small app". The worker added a CLI `digest` command to the approval desk. The user then asked for a web UI. | Ask at the start whether the app is new or an extension, and CLI, web or both. Decision 1. |
+| The brief said "build a small app". The worker added a CLI `digest` command to the approval desk. A web UI was asked for afterwards. | Ask at the start: new app or extension, and CLI, web or both. |
 | The user asked for a "bab" and the coordinator guessed "database", then searched the repository to find that a `.bab` is a bundle. | A `.bab` is the ZIP in CONTRACT-015. Build it with `prepare_databricks_app.py`; the quickstart does not make one. |
 | Two workers started the same job in parallel, one on a local model that failed twice on a memory guard and left no change. | Start one worker per app. Give a bounded task and name the files to read. |
 | A category field was added by editing `approval.umf.json` with a script, then a re-seed with `init`. | Decide the model first. Re-admission allows only nullable or literal-default fields (hosting-local). |
