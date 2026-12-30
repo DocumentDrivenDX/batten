@@ -22,17 +22,15 @@ def release_archive(
         "extensions": {"umf.app": {"roles": [{"id": "member"}, {"id": "worker"}]}},
     }).encode()
     prepared = json.dumps({
-        "format": "umf.app.local-postgres/1",
+        "format": "umf.app.postgres/1",
         "sourceSha256": pin("example.app", source)["sha256"],
         "operations": [action["id"] for action in actions],
     }).encode()
-    worker = b"original worker"
     manifest = json.dumps({
-        "format": "batten.bundle/2",
+        "format": "batten.bundle/3",
         "application": {**pin("example.app", source), "path": "application.umf.json"},
         "prepared": {
             "prepared.json": pin("p", prepared)["sha256"],
-            "worker.mjs": pin("w", worker)["sha256"],
         },
     })
     archive = tmp_path / "app.bab"
@@ -40,7 +38,6 @@ def release_archive(
         bundle.writestr("manifest.json", manifest)
         bundle.writestr("application.umf.json", source)
         bundle.writestr("prepared.json", prepared)
-        bundle.writestr("worker.mjs", worker)
-    for name in ("worker.mjs", "app.js", "app.css"):
+    for name in ("app.js", "app.css"):
         (tmp_path / name).write_bytes(f"hosted {name}".encode())
     return archive

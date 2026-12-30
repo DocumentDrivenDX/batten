@@ -1,12 +1,12 @@
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 from pathlib import Path
 from typing import Any
 
 import pytest
-from _ungated import cli_args
 from batten.contracts import Actor, OperationCall, OperationOutcome
 from batten.hosting.databricks import _deployment, _stage
 from batten.hosting.databricks._deployment import Deployment, load
@@ -20,8 +20,9 @@ from batten.hosting.local._app_cli import run_bundled_app
 from batten.hosting.local._bundle import _archive_contents
 from batten.hosting.local._directory import actors_directory
 from batten.hosting.local._release_entitlements import check_fixture_groups
+from batten.umf_postgres.local.hosted_engine import unbound
 from release_fixture import LOCAL_USER, release
-from test_databricks_groups import hosted_worker, read_me
+from test_databricks_groups import hosted_app, read_me
 from test_databricks_identity import PERSON, TOKEN
 from test_databricks_jobs_deployment import JOBS, SP, build, identities
 
@@ -66,9 +67,9 @@ async def seen(
         deploy(tmp_path, names), Workspace(groups).verifier(), platform=APPS_PLATFORM
     )
     assert await identity.refusal(PERSON, TOKEN) is None
-    worker = hosted_worker(tmp_path, identity.effective_people)
+    worker = hosted_app(identity.effective_people)
     call = OperationCall(operation="submit", inputs={}, actor=PERSON, key="k1")
-    shown = worker._identity_input(call)["identity"]["attributes"]["groups"]
+    shown = worker._person(call)["attributes"]["groups"]
     return shown, worker._receipt_identity(call)
 
 
@@ -109,9 +110,9 @@ async def test_without_group_names_the_worker_and_the_receipt_are_as_before(
         deploy(tmp_path, None), Workspace(NAMED).verifier(), platform=APPS_PLATFORM
     )
     assert await identity.refusal(PERSON, TOKEN) is None
-    worker = hosted_worker(tmp_path, identity.effective_people)
+    worker = hosted_app(identity.effective_people)
     call = OperationCall(operation="submit", inputs={}, actor=PERSON, key="k1")
-    assert "attributes" not in worker._identity_input(call)["identity"]
+    assert "attributes" not in worker._person(call)
     assert len(worker._receipt_identity(call)) == 4
 
 
@@ -122,11 +123,9 @@ async def test_a_stored_id_matches_on_both_hosts(tmp_path: Path) -> None:
     assert await identity.refusal(PERSON, TOKEN) is None
     stored = identity.groups(PERSON)
     assert stored is not None and stored == {EDITORS, OTHER}
-    worker = hosted_worker(tmp_path, identity.effective_people)
+    worker = hosted_app(identity.effective_people)
     call = OperationCall(operation="submit", inputs={}, actor=PERSON, key="k1")
-    assert stored <= set(
-        worker._identity_input(call)["identity"]["attributes"]["groups"]
-    )
+    assert stored <= set(worker._person(call)["attributes"]["groups"])
 
     local, held = "user:alex@example.org", ["g-1"]
     actors: dict[str, dict[str, Any]] = {
@@ -166,15 +165,22 @@ async def test_a_retry_after_any_group_change_is_invocation_conflict(
         clock=lambda: now[0],
         platform=APPS_PLATFORM,
     )
-    worker = hosted_worker(tmp_path, identity.effective_people)
+    worker = hosted_app(identity.effective_people)
     receipts = Receipts()
 
     def commit(_: object, call: OperationCall, binding: str) -> OperationOutcome:
-        receipts.kept = (binding, {"ok": True})
+        receipts.kept = (binding, {"outcome": {"ok": True}, "effects": 0})
         return OperationOutcome("succeeded", call.key or "", {})
 
     worker._commit = commit
-    call = OperationCall(operation="submit", inputs={}, actor=PERSON, key="k1")
+    call = OperationCall(
+        operation="submit",
+        inputs={},
+        actor=PERSON,
+        key="k1",
+        issued_at="2026-01-15T12:00:00Z",
+    )
+    worker._early = lambda *_: None
     assert await identity.refusal(PERSON, TOKEN) is None
     assert worker._write(receipts, call).status == "succeeded"
     again = worker._write(receipts, call)
@@ -244,14 +250,14 @@ def test_a_batch_actor_gets_an_empty_list(
 ) -> None:
     deployment = deploy(tmp_path, LISTED, jobs=JOBS, service=True)
     given: list[Any] = []
-    monkeypatch.setattr(_stage, "HostedWorkerPostgres", lambda *a, **_: given.extend(a))
-    with _stage.stage(deployment, ""):
+    monkeypatch.setattr(_stage, "HostedEnginePostgres", lambda *a, **_: given.extend(a))
+    with _stage.stage(deployment, "", engine=unbound):
         pass
-    worker = hosted_worker(tmp_path, given[4])
+    worker = hosted_app(given[3])
     call = OperationCall(
         operation="submit", inputs={}, actor=Actor(SP, kind="batch"), key="k"
     )
-    assert worker._identity_input(call)["identity"]["attributes"] == {"groups": []}
+    assert worker._person(call)["attributes"] == {"groups": []}
 
 
 def test_a_fixture_actor_whose_groups_disagree_is_refused() -> None:
@@ -304,7 +310,7 @@ async def test_a_call_past_two_windows_reads_the_groups_again_without_group_role
 async def test_the_local_host_refuses_a_release_whose_fixture_groups_disagree(
     tmp_path: Path,
 ) -> None:
-    archive, _, _ = release(tmp_path)
+    archive, _ = release(tmp_path)
     with archive.open("rb") as raw:
         files = _archive_contents(raw)
     prepared = json.loads(files["prepared.json"])
@@ -316,7 +322,7 @@ async def test_the_local_host_refuses_a_release_whose_fixture_groups_disagree(
     pinned = hashlib.sha256(files["prepared.json"]).hexdigest()
     manifest["prepared"]["prepared.json"] = pinned
     files["manifest.json"] = json.dumps(manifest).encode()
-    args = cli_args(
+    args = argparse.Namespace(
         data=tmp_path / "data",
         port=8999,
         init=False,
@@ -328,4 +334,4 @@ async def test_the_local_host_refuses_a_release_whose_fixture_groups_disagree(
         actor=LOCAL_USER,
     )
     with pytest.raises(ValueError, match="attributes.groups differ"):
-        await run_bundled_app(args, files)
+        await run_bundled_app(args, files, unbound)

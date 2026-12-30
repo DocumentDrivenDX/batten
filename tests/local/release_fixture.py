@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from zipfile import ZipFile
 
 from batten.hosting.local._fixture_ids import fixture_id
+from batten.umf_postgres.local.app_engine import AppAnswer, AppCall
 
 WORKSPACE_USER = "workspace-user:123"
 LOCAL_USER = "alex"
@@ -34,25 +35,36 @@ EXPECTED = {
     "writes": ("unavailable", "entitlement_unavailable"),
     None: ("invalid", "resource_required"),
 }
-WORKER = """import { readFileSync } from "node:fs";
-const call = JSON.parse(readFileSync(0, "utf8"));
-const items = call.records.find((r) => r.record === "items").rows;
-const item = items.find((row) => row.id === call.inputs.id);
-const rename = (title) =>
-  ({ kind: "update", record: "items", key: item.id, values: { title } });
-let reply = { outcome: { ok: true, items }, effects: [] };
-if (call.operation !== "snapshot") {
-  if (item === undefined || item.id === "hidden") {
-    reply = { outcome: { ok: false, code: "NOT_FOUND" }, effects: [] };
-  } else if (call.operation === "locate") {
-    const effects = item.id === "writes" ? [rename("read")] : [];
-    reply = { outcome: { ok: true, id: item.id, parent_id: item.workspace }, effects };
-  } else {
-    reply = { outcome: { ok: true }, effects: [rename(call.inputs.title)] };
-  }
-}
-process.stdout.write(JSON.stringify(reply));
-"""
+
+
+class StoreEngine:
+    def __init__(self, definition: Mapping[str, object]) -> None:
+        self.definition = definition
+
+    def answer(self, call: AppCall) -> AppAnswer:
+        items = call.records["items"]
+        if call.operation == "snapshot":
+            return AppAnswer({"ok": True, "items": items})
+        item = next((i for i in items if i["id"] == call.inputs.get("id")), None)
+        if item is None or item["id"] == "hidden":
+            return AppAnswer({"ok": False, "code": "NOT_FOUND"})
+
+        def rename(title: object) -> dict[str, object]:
+            change = {"title": title}
+            return {
+                "kind": "update",
+                "record": "items",
+                "key": item["id"],
+                "values": change,
+            }
+
+        if call.operation == "locate":
+            effects = [rename("read")] if item["id"] == "writes" else []
+            found = {"ok": True, "id": item["id"], "parent_id": item["workspace"]}
+            return AppAnswer(found, effects)
+        return AppAnswer({"ok": True}, [rename(call.inputs["title"])])
+
+
 FIELDS = {
     "items": ("id", "workspace", "title"),
     "entitlements": (
@@ -162,9 +174,7 @@ def _grant(name: str, subject: tuple[str, str], on: tuple[str, str], effect: str
     }
 
 
-def release(
-    directory: Path, capabilities: object = CAPABILITIES
-) -> tuple[Path, str, bytes]:
+def release(directory: Path, capabilities: object = CAPABILITIES) -> tuple[Path, str]:
     source = json.dumps({
         "id": "fixture.store",
         "umf": "0.10.0",
@@ -193,7 +203,7 @@ def release(
         ],
     }
     prepared = {
-        "format": "umf.app.local-postgres/1",
+        "format": "umf.app.postgres/1",
         "sourceSha256": hashlib.sha256(source).hexdigest(),
         "operations": ["locate", "rename"],
         "actors": [
@@ -217,11 +227,10 @@ def release(
     }
     members = {
         "prepared.json": json.dumps(prepared).encode(),
-        "worker.mjs": WORKER.encode(),
         "capabilities.json": json.dumps(capabilities).encode(),
     }
     manifest = json.dumps({
-        "format": "batten.bundle/2",
+        "format": "batten.bundle/3",
         "application": {
             "id": "fixture.store",
             "sha256": hashlib.sha256(source).hexdigest(),
@@ -235,4 +244,4 @@ def release(
         bundle.writestr("application.umf.json", source)
         for name, body in members.items():
             bundle.writestr(name, body)
-    return archive, hashlib.sha256(manifest).hexdigest(), WORKER.encode()
+    return archive, hashlib.sha256(manifest).hexdigest()

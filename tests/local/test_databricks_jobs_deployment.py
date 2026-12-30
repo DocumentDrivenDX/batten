@@ -394,9 +394,7 @@ def test_job_command_runs_the_function_as_the_batch_identity_with_a_stable_key(
         async_password = None
 
     @contextmanager
-    def fabricated_stage(
-        _deployment: Deployment, _database: object
-    ) -> Generator[tuple[Provider, Path], None, None]:
+    def fabricated_stage(*_: object) -> Generator[tuple[Provider, Path], None, None]:
         yield provider, tmp_path
 
     monkeypatch.setattr(

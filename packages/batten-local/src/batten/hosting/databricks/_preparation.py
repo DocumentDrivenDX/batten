@@ -19,7 +19,6 @@ from batten.umf_postgres.local.install_plan import INSTALL_PLAN, write_install_p
 from batten.umf_postgres.local.prepared import PreparedCommand
 
 from ._authors import check_authors
-from ._channels import profile_of
 from ._deployment import (
     CAPABILITIES_MODULE,
     CAPABILITY_REQUIREMENTS,
@@ -196,7 +195,7 @@ def release_artifacts(
     archive: bytes, folder: Path, mode: str, *, tables: bool
 ) -> tuple[ArtifactRef, list[dict[str, str]]]:
     """Pin what the release is made of, and warn about operations nobody may call. A prepared
-    worker also gets its installation plan; tables are installed by `tables-migrate`."""
+    application also gets its installation plan; tables are installed by `tables-migrate`."""
     pages = [pin(name, bounded(folder / name, MAX_ARCHIVE)) for name in RENDERER[mode]]
     if tables:
         found = table_release(archive)
@@ -213,7 +212,6 @@ def release_artifacts(
     return artifact, [
         pin(artifact.id, source),
         pin("bundle", archive),
-        pin(profile_of(command), bounded(folder / "worker.mjs", MAX_ARCHIVE)),
         *pages,
         pin(INSTALL_PLAN, installation),
     ]
@@ -280,7 +278,7 @@ def prepare(
     published: Published | None = None,
     profile: str = LOCK,
 ) -> str:
-    """`data` selects the app-data provider (the prepared worker by DSN when omitted). An
+    """`data` selects the app-data provider (a prepared application by DSN when omitted). An
     `embedded` deployment has no renderer files: the application serves its own pages.
     `operations` are the ones the application gives its local host, and `roles` who may call
     each. They are written into a copy of the bundle, `folder / OWN_BUNDLE`, which is then the

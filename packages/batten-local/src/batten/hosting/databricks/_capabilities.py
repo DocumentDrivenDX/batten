@@ -57,6 +57,7 @@ from batten.postgres.services import PostgresBindingStore
 from batten.postgres.vector import PostgresVectorStore
 from batten.realtime import AudienceAccess, Broker
 from batten.tables import TablePort
+from batten.umf_postgres.local.app_engine import AppEngine
 from batten.vector import Limits as VectorLimits
 
 from ._agent_operator import AgentOperator
@@ -115,14 +116,19 @@ class DatabricksBindings:
     execution: (
         Callable[[TablePort, Mapping[str, InstalledPerson]], Execution] | None
     ) = None
+    engine: Callable[[Mapping[str, object]], AppEngine] | None = None
 
 
 def default_bindings(
     deployment: Deployment, bindings: DatabricksBindings | None
 ) -> DatabricksBindings | None:
     """What the host runs on when the application gives none: empty bindings for a
-    release that composes only the permission ledger, none otherwise."""
+    release that composes only the permission ledger, none otherwise. An app engine is
+    not a capability, so bindings that hold nothing else count as none."""
     plan = deployment.stores
+    if bindings is not None and not deployment.composed:
+        if bindings == DatabricksBindings(engine=bindings.engine):
+            return None
     if (
         bindings is None
         and deployment.composed

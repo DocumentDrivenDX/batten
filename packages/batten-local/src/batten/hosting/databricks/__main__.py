@@ -299,7 +299,7 @@ def definitions_command(argv: list[str]) -> int:
         return 2
 
 
-def main() -> None:
+def main(bindings: DatabricksBindings | None = None) -> None:
     commands = {
         "job": job_command,
         "job-definitions": definitions_command,
@@ -338,6 +338,7 @@ def main() -> None:
                 connection_for(admitted.data, max_concurrent=budget.calls),
                 origin_from_environment(),
                 audit_from_environment(),
+                bindings,
                 verifier=verifier_from_environment(),
                 ledger_key=key_from_environment(admitted),
                 store_connections=budget.stores,

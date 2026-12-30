@@ -115,7 +115,7 @@ def prepare_job_release(
         f"postgres:{names.project}/ledger",
         folder / "jobs.json",
         folder / "capabilities.json",
-        data_binding("batten.lakebase.prepared-worker", settings),
+        data_binding("batten.lakebase.prepared-app", settings),
         mode="embedded",
         wheels=folder / "wheels",
         authors=["user:author@example.invalid"],

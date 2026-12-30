@@ -317,7 +317,7 @@ def _rows(db: psycopg.Connection[Any], table: str, fields: list[str]) -> list[An
         (fields,),
     ).fetchall()
     if len(rows) > 1000:
-        _refuse(table, "", "local worker table limit exceeded")
+        _refuse(table, "", "table limit exceeded")
     return rows
 
 

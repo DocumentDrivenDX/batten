@@ -45,9 +45,10 @@ def _staged(
     identity_key: str | None = None,
 ) -> AbstractContextManager[tuple[Execution, Path]]:
     build = None if bindings is None else bindings.execution
-    check_execution(deployment, build)
+    engine = None if bindings is None else bindings.engine
+    check_execution(deployment, build, engine)
     if not deployment.data.tables:
-        return stage(deployment, hosted)
+        return stage(deployment, hosted, None, engine)
     if material is None or deployment.jobs is None:
         raise ValueError("a job over UMF tables needs the host material")
     authority = JobIdentity(deployment, deployment.jobs)
@@ -78,10 +79,10 @@ async def execute_job(
     host_material: bytes | None = None,
     identity_key: str | None = None,
 ) -> int:
-    bindings = default_bindings(deployment, bindings)
     keys = None if ledger_key is None else LedgerKeys(ledger_key)
     hosted = connected(database)
     staged = _staged(deployment, hosted, bindings, host_material, identity_key)
+    bindings = default_bindings(deployment, bindings)
     with staged as (provider, _):
         audit.mkdir(parents=True, exist_ok=True, mode=0o700)
         log = LocalObservations(audit, deployment.artifact.id, timeout_ms=30_000)

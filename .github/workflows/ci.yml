@@ -222,7 +222,7 @@ jobs:
       - name: Truss graph integration tests
         if: matrix.shard == 'graph-browser-wheels' && steps.classify.outputs.skip-native != 'true'
         run: uv run pytest tests/graph -m integration
-      - name: Prepared-worker integration tests
+      - name: Prepared-application integration tests
         if: matrix.shard == 'graph-browser-wheels' && steps.classify.outputs.skip-native != 'true'
         run: uv run pytest tests/umf_postgres -m integration
       - if: matrix.shard == 'graph-browser-wheels' && steps.classify.outputs.skip-native != 'true'

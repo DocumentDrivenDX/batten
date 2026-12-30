@@ -359,10 +359,8 @@ The local host fills it from what is already declared:
 With two fixture people, one with `all` and one without, an application can test its admin view and
 its refusal without a workspace.
 
-**A bundled application cannot call the port from its own code yet.** A bundle's hooks are
-TypeScript, they reach only the capabilities in the hook's table (`batten.nodehook`), and the bundled
-local host gives that table nothing for a directory. A release that declares one starts. No call is
-planned: SD-037 makes hooks Python and removes the TypeScript hook runtime. The port serves Python hooks.
+**A bundled application on the local host cannot call the port yet.** Hooks reach it, and a bundled app
+there has none (SD-037, CONTRACT-015). A release that declares a directory starts.
 
 ## 8. The Databricks provider: what must be checked
 

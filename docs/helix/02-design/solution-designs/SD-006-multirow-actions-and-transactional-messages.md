@@ -27,11 +27,14 @@ on Databricks and what is not; do not describe anything outside it as supported.
 code differs from sections 3 to 8, the code and the UMF contracts govern (the departures are listed
 in Scope).
 
-**Transitional.** [SD-037](SD-037-python-only-backend-with-a-locked-module-set.md) removes the prepared
-worker, and the two `/2` profiles this design adds are retired with it. Applying several row
-changes and staged messages in one transaction under one receipt is kept; whether UMF's Python
-executor or Batten's existing Python does it is not decided. Nothing new is to be built on the
-worker's reply protocol.
+**The worker is gone.** The prepared Node worker this design was written for is removed
+([SD-037](SD-037-python-only-backend-with-a-locked-module-set.md),
+[SD-050](SD-050-an-app-engine-in-the-hosts-process.md)). What it decides is kept and runs in Batten's
+Python: several row changes and staged messages in one transaction under one receipt, in the shapes of
+section 3. The reply now comes from an app engine in the host's process. Read "the worker" below as that
+engine, `AppWorkerPostgres` as `AppPostgres` with `AppEnginePostgres`, `HostedWorkerPostgres` as
+`HostedEnginePostgres`, and the two `/2` profiles as the one format `umf.app.postgres/1`; the one-change
+`/1` profiles no longer exist.
 
 **The question** (from a Studio app author): "Studio apps lean on actions that change several
 rows at once (submit a week and lock its entries, merge entries, message everyone whose week is

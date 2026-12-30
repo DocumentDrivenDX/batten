@@ -58,7 +58,6 @@ def _deployment() -> Deployment:
         operation_names=(),
         identities={},
         source=b"",
-        worker=b"",
         renderer={},
         title="t",
         resource="res",

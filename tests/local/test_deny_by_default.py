@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import json
 import logging
 from collections.abc import Generator
@@ -8,7 +9,6 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from _ungated import cli_args
 from batten.capabilities import Context, Hook, Proceed
 from batten.contracts import OperationCall, OperationOutcome
 from batten.hosting.databricks import __main__ as standalone
@@ -20,6 +20,7 @@ from batten.hosting.local import _app_cli
 from batten.hosting.local._app_cli import _prepared, _run
 from batten.hosting.local._bundle import _archive_contents
 from batten.permissions import PermissionsError
+from batten.umf_postgres.local.hosted_engine import Unbound
 from starlette.testclient import TestClient
 from test_databricks_capabilities import DurableStore, approve
 from test_databricks_jobs_deployment import JOBS, Log, build, identities
@@ -104,9 +105,9 @@ async def test_the_local_prepared_runner(
         {"id": "alex", "name": "A", "roles": ["member"]},
         {"id": "sam", "name": "S", "roles": ["worker"]},
     ]
-    worker, hooks = Worker(), Hooks()
-    monkeypatch.setattr(_app_cli, "AppWorkerPostgres", lambda *_, **__: worker)
-    args = cli_args(
+    worker = Worker()
+    monkeypatch.setattr(_app_cli, "AppEnginePostgres", lambda *_, **__: worker)
+    args = argparse.Namespace(
         port=8999,
         init=False,
         readmit=False,
@@ -117,14 +118,11 @@ async def test_the_local_prepared_runner(
         phase="invoke",
         issued_at=None,
         cursor=None,
-        profile=None,
     )
     capsys.readouterr()
-    await _run(
-        args, artifact, command, tmp_path, tmp_path, extras, hooks.named(), grants
-    )
+    await _run(args, artifact, command, tmp_path, tmp_path, extras, grants, Unbound())
     assert json.loads(capsys.readouterr().out)["status"] == status
-    assert hooks.ran == worker.ran == ([operation] if status == "succeeded" else [])
+    assert worker.ran == ([operation] if status == "succeeded" else [])
 
 
 @pytest.mark.parametrize("actions", [ACTIONS, ACTIONS[:1]], ids=["mixed", "none"])

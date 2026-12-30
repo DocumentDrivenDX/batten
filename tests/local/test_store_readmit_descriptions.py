@@ -3,13 +3,10 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from test_store_readmit import FIELDS, NODE, ROW, release, run, snapshot
+from test_store_readmit import FIELDS, ROW, release, run, snapshot
 from test_store_readmit import old as old
 
-pytestmark = [
-    pytest.mark.integration,
-    pytest.mark.skipif(NODE is None, reason="requires Node for the local worker"),
-]
+pytestmark = pytest.mark.integration
 
 
 @pytest.mark.parametrize(

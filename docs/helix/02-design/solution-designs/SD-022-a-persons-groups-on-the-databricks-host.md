@@ -36,6 +36,9 @@ so are slice 3, in [#194](https://github.com/DocumentDrivenDX/batten/pull/194) a
 Databricks authenticator, slice 4, realtime channels that ask again
 ([#205](https://github.com/DocumentDrivenDX/batten/pull/205)), and slice 1, the person's groups for a prepared
 worker (`groupNames`, [#206](https://github.com/DocumentDrivenDX/batten/pull/206)). Nothing of it has run on a workspace.
+The prepared worker is since replaced by an app engine in the host's process
+([SD-050](SD-050-an-app-engine-in-the-hosts-process.md)): it is given the same person, `attributes.groups`
+included, as `AppCall.person`, and `HostedEnginePostgres._person` stands where `_identity_input` does below.
 It adds to the group claims of
 [CONTRACT-001](../contracts/CONTRACT-001-public-host-api.md) and covers R11 of the
 [remaining-work record](../databricks-remaining-work.md). It was first proposed in

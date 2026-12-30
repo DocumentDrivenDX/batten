@@ -187,7 +187,8 @@ class Serving:
         check_bindings(deployment, self.bindings)
         check_agents(deployment, self.bindings)
         self._own = None if self.bindings is None else self.bindings.execution
-        check_execution(deployment, self._own)
+        self._engine = None if bindings is None else bindings.engine
+        check_execution(deployment, self._own, self._engine)
         if deployment.entitlements is not None and not identities.verifies_tokens:
             raise ValueError("entitlements need token verification to read groups")
         self._database, self._audit = database, audit
@@ -211,7 +212,9 @@ class Serving:
                 identify=signed_person(self.identities) if shared else None,
                 roster=roster_ids(self.identities.people),
             )
-        return stage(self.deployment, hosted, self.identities.effective_people)
+        return stage(
+            self.deployment, hosted, self.identities.effective_people, self._engine
+        )
 
     def _served(self, family: StoreFamily | None, log: LocalObservations) -> Served:
         identities, plan = self.identities, self.deployment.invitations

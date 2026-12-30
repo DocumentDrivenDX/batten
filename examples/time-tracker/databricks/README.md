@@ -34,27 +34,36 @@ one wheel beside the lock, and only its own package (ADR-024). Do not edit
 `requirements.txt`: the platform installs exactly that file and runs any build code
 it names, which no check at start can undo.
 
-The App supplies Node.js for the bundled worker. [Databricks Apps environment](https://learn.microsoft.com/en-us/azure/databricks/dev-tools/databricks-apps/system-env)
-
 Copy the original `time-tracker.bab` into the app source directory. Build the
-hosted worker and renderer from the Studio checkout with its dependencies
+hosted renderer from the Studio checkout with its dependencies
 installed. This writes deployment sidecars and preserves the archive bytes.
 
 ```sh
 mkdir -p "$APP_SOURCE/deployment"
-bun build packages/app-definition/src/hosted-postgres-worker.mjs --target=node \
-  --outfile="$APP_SOURCE/deployment/worker.mjs"
 bun build packages/app-runtime/src/hosted-postgres.tsx --target=browser --minify \
   --outdir="$APP_SOURCE/deployment"
 mv "$APP_SOURCE/deployment/hosted-postgres.js" "$APP_SOURCE/deployment/app.js"
 mv "$APP_SOURCE/deployment/hosted-postgres.css" "$APP_SOURCE/deployment/app.css"
 ```
 
+The app's rules are Python that you install: ship the engine in the App's own wheel (ADR-024) and start
+the App with a small `run.py` beside `app.yaml`:
+
+```python
+from batten.hosting.databricks.embedded import DatabricksBindings
+from batten.hosting.databricks.__main__ import main
+from your_engine import Engine
+
+main(DatabricksBindings(engine=Engine))
+```
+
+The host refuses to start without the engine. This has not run on a workspace.
+
 Use [identities.example.json](identities.example.json) as the shape for the
 operator's principal mapping. Use the exact email and Databricks user and
 workspace identifier supplied by the Apps proxy. The `key` is the primary
 key of the application's identity record. Assign only roles declared by the
-portable application. The worker receives the mapped principal, key, roles,
+portable application. The app engine receives the mapped principal, key, roles,
 and a host clock from the adapter.
 
 Every action in the release must declare an `authorization`, or every call to it is refused. The
@@ -79,7 +88,7 @@ The script compiles PostgreSQL schema statements into `postgres-install.json`
 and writes three UMF deployment documents under `deployment/`.
 
 - `application.umf.json` pins the unchanged archive, the portable UMF document
-  inside it, the schema install plan, and the hosted worker and renderer files.
+  inside it, the schema install plan, and the renderer files.
 - `host.umf.json` binds the Databricks Apps identity provider and the borrowed
   PostgreSQL resource.
 - `environment.umf.json` pins both deployment documents and the portable
@@ -242,9 +251,9 @@ requests. The ledger rules hold: the approver is never the host or an author of 
 ## Messaging releases
 
 A release whose host document declares `messaging` needs the operator's codecs and reason codes,
-which are code. Start the App with a small launcher instead of `python -P -m batten.hosting.databricks`
-(`command: [python, -P, run.py]`): it builds `DatabricksBindings(messaging=MessagingOperator({"json":
-JsonUtf8Codec()}, frozenset({"denied"})))` and calls `create_app` as `__main__` does. Declare each
+which are code. Add them to the bindings in `run.py`:
+`DatabricksBindings(engine=Engine, messaging=MessagingOperator({"json": JsonUtf8Codec()},
+frozenset({"denied"})))`. Declare each
 emitted channel with the operations `publish` and `stage` (and the features `idempotent_publish`,
 `delayed_retry`); `transactional_publish` is not supported by the host.
 

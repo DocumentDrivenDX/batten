@@ -11,7 +11,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from _ungated import UNGATED
 from batten.contracts import Actor, OperationCall
 from batten.hosting.databricks import _deployment
 from batten.hosting.databricks.__main__ import session
@@ -23,7 +22,8 @@ from batten.hosting.databricks.identity import (
     Verified,
     WorkspaceMe,
 )
-from batten.umf_postgres.local.hosted_worker import HostedWorkerPostgres
+from batten.umf_postgres.local.app_engine import FORMAT
+from batten.umf_postgres.local.hosted_engine import HostedEnginePostgres, Unbound
 from batten.umf_postgres.local.prepared import PreparedCommand
 from starlette.requests import Request
 from test_databricks_identity import PERSON, TOKEN, Log, app_for, call, headers
@@ -259,16 +259,15 @@ async def test_a_malformed_group_list_is_a_failed_read() -> None:
     )
 
 
-def hosted_worker(tmp_path: Path, people: Mapping[str, Mapping[str, Any]]) -> Any:
+def hosted_app(people: Mapping[str, Mapping[str, Any]]) -> Any:
     model = (
         Path(__file__).resolve().parents[2]
         / "examples/time-tracker/time-tracker.umf.json"
     )
-    (tmp_path / "w.mjs").write_text("// not run")
-    (tmp_path / "a.json").write_text("{}")
     prepared = PreparedCommand(
         hashlib.sha256(b"fabricated prepared command").hexdigest(),
         {
+            "format": FORMAT,
             "physical": json.loads(model.read_text()),
             "seed": [],
             "targetTable": "entries",
@@ -282,14 +281,7 @@ def hosted_worker(tmp_path: Path, people: Mapping[str, Mapping[str, Any]]) -> An
             "sql": "",
         },
     )
-    return HostedWorkerPostgres(
-        tmp_path / "w.mjs",
-        tmp_path / "a.json",
-        prepared,
-        None,
-        people,
-        allow_ungated_network=UNGATED,
-    )
+    return HostedEnginePostgres(prepared, Unbound(), None, people)
 
 
 async def test_the_worker_the_receipt_and_session_see_the_effective_roles(
@@ -303,11 +295,11 @@ async def test_the_worker_the_receipt_and_session_see_the_effective_roles(
         clock=lambda: now[0],
         platform=APPS_PLATFORM,
     )
-    worker = hosted_worker(tmp_path, identity.effective_people)
+    worker = hosted_app(identity.effective_people)
     call = OperationCall(operation="submit", inputs={}, actor=PERSON, key="k1")
-    assert worker._identity_input(call)["identity"]["roles"] == ["member"]
+    assert worker._person(call)["roles"] == ["member"]
     assert await enter(identity)
-    assert worker._identity_input(call)["identity"]["roles"] == ["member", "worker"]
+    assert worker._person(call)["roles"] == ["member", "worker"]
     assert worker._receipt_identity(call) == [
         USER,
         "123@456",
@@ -323,7 +315,7 @@ async def test_the_worker_the_receipt_and_session_see_the_effective_roles(
     assert shown["actor"]["roles"] == ["member", "worker"]
     assert deployment.identities[USER]["roles"] == ["member"]
     now[0] = 61.0
-    assert worker._identity_input(call)["identity"]["roles"] == ["member"]
+    assert worker._person(call)["roles"] == ["member"]
 
 
 async def test_a_slow_drip_response_is_cut_off_by_the_total_deadline() -> None:

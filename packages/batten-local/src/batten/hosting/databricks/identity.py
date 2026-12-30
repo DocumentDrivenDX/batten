@@ -29,7 +29,7 @@ from ._admission import (
 from ._credentials import CEILING_SECONDS, ForwardedCredentials, TokenVault
 from ._deployment import IDENTITY, Deployment
 from ._documents import identity_form, user_id, workspaces
-from ._group_names import EffectivePeople, GroupNames, worker_groups
+from ._group_names import EffectivePeople, GroupNames, app_groups
 from ._invited import UNAVAILABLE, InvitedPeople
 from ._job_identity import JobIdentity
 from ._platforms import Platform
@@ -198,7 +198,7 @@ class DatabricksPersonIdentities:
             roles = {*cast(list[str], entry["roles"]), *self._roles_of(held[0])}
             found["roles"] = sorted(roles)
         if self.group_names is not None:
-            groups = worker_groups(self.group_names, self._held(subject) or {})
+            groups = app_groups(self.group_names, self._held(subject) or {})
             found["attributes"] = {"groups": groups}
         return found
 
@@ -374,7 +374,7 @@ class DatabricksIdentities(DatabricksPersonIdentities):
             and deployment.invitations.allowance is not None,
             platform=platform,
         )
-        self._worker = deployment.command is not None
+        self._prepared = deployment.command is not None
         if deployment.data.per_person:
             self._added = {}
         self._jobs = (
@@ -394,7 +394,7 @@ class DatabricksIdentities(DatabricksPersonIdentities):
         return await super().check(actor, operation)
 
     def _granted(self, entry: Mapping[str, object], operation: str) -> bool:
-        return (self._worker and operation == SNAPSHOT) or super()._granted(
+        return (self._prepared and operation == SNAPSHOT) or super()._granted(
             entry, operation
         )
 

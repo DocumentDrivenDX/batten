@@ -131,12 +131,7 @@ def _model(document: dict[str, object]) -> tuple[str, tuple[Operation, ...]]:
     return _name(module.get("id")), _operations(tables)
 
 
-HOOK = re.compile(r"hooks/([A-Za-z0-9][A-Za-z0-9_.-]*)\.mjs")
 SETTINGS = "capabilities.json"
-
-
-def _extra(name: str) -> bool:
-    return name == SETTINGS or HOOK.fullmatch(name) is not None
 
 
 def archive_files(path: Path) -> dict[str, bytes]:
@@ -152,20 +147,12 @@ def _archive_contents(stream: BinaryIO) -> dict[str, bytes]:
             entries = archive.infolist()
             names = {entry.orig_filename for entry in entries}
             base = {_MANIFEST, _APPLICATION}
-            engine = base | {"prepared.json"}
-            worker = engine | {"worker.mjs"}
-            core = {
-                name
-                for name in names
-                if not (worker <= names and _extra(name))
-                and not (engine <= names and name == SETTINGS)
-            }
+            prepared = base | {"prepared.json"}
+            core = names - {SETTINGS} if prepared <= names else names
             if len(entries) != len(names) or core not in (
                 base,
-                engine,
-                engine | {"app.js", "app.css"},
-                worker,
-                worker | {"app.js", "app.css"},
+                prepared,
+                prepared | {"app.js", "app.css"},
             ):
                 raise ValueError(
                     "expected exactly manifest.json and application.umf.json or a supported prepared inventory"
@@ -368,7 +355,9 @@ def table_release(raw: bytes) -> TableRelease:
         or manifest["format"] != "batten.bundle/1"
         or set(files) != {_MANIFEST, _APPLICATION}
     ):
-        raise ValueError("a table deployment needs a bundle with tables and no worker")
+        raise ValueError(
+            "a table deployment needs a bundle with tables and no prepared application"
+        )
     artifact, source, document = check_application(
         manifest["application"], files[_APPLICATION]
     )

@@ -21,7 +21,7 @@ def slow() -> None:
 async def test_a_retry_of_a_key_still_in_flight_waits_and_replays_its_receipt(
     database: str, tmp_path: Path
 ) -> None:
-    one, two = (worker(tmp_path, database, multi=True) for _ in range(2))
+    one, two = (worker(tmp_path, database) for _ in range(2))
     one.raw = two.raw = reply(SUBMIT[:1])
     one.after_evaluate = slow
     started = asyncio.ensure_future(one.invoke(call("k1")))
@@ -37,9 +37,7 @@ async def test_a_retry_of_a_key_still_in_flight_waits_and_replays_its_receipt(
 async def test_as_many_writers_as_the_host_serves_all_update_one_row_in_turn(
     database: str, tmp_path: Path
 ) -> None:
-    workers = [
-        worker(tmp_path, database, multi=True) for _ in range(BUNDLED_CONCURRENCY)
-    ]
+    workers = [worker(tmp_path, database) for _ in range(BUNDLED_CONCURRENCY)]
     for number, app in enumerate(workers):
         app.raw = reply([
             {

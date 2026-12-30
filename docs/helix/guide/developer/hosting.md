@@ -42,8 +42,8 @@ the Databricks host and its jobs. Each action in the release's `umf.actions` mus
 | Declared | What the host does |
 |---|---|
 | `roles` | Only a caller holding one of the roles passes: a person, a local fixture actor, or the job's service principal. Anyone else is refused before a hook runs |
-| `policy` | The call reaches the worker, which decides |
-| nothing | Every call is refused, and the worker never sees it |
+| `policy` | The call reaches the app engine, which decides |
+| nothing | Every call is refused, and the engine never sees it |
 
 The caller sees `denied`. To find the cause, read the host's log or the output of
 `prepare_databricks_app.py`: each names every action that will be refused. The fix belongs to
@@ -57,8 +57,8 @@ the reviewed `--prepared-sha256`, `--postgres-install` and
 `--postgres-install-sha256`. You can add nullable fields to existing tables.
 A new required field needs a literal default. Readmission refuses new tables,
 changes to existing fields and rules, and computed defaults. Batten prints the
-generated DDL before applying it. It reserves 64 KiB of the worker's 4 MiB
-message budget for operation inputs.
+generated DDL before applying it. It reserves 64 KiB of the snapshot's 4 MiB
+for operation inputs.
 
 If readmission is killed, its disposable PostgreSQL cluster can remain in
 a `batten-readmit-*` directory under your system's temporary directory.
@@ -68,10 +68,11 @@ if the scratch server is still running, then remove that temporary directory.
 Use the scratch path here. Your application data is in the separate `--data`
 directory.
 
-### Run an app with an engine of your own
+### Give an app its engine
 
-An application's logic can be a Python object in the host's process instead of a worker. You install it;
-the bundle carries `prepared.json` (`umf.app.local-postgres/2`) and no `worker.mjs`:
+A prepared application's own rules are a Python object, the app engine, in the host's process. You install
+it; the bundle (`batten.bundle/3`) carries `prepared.json` (`umf.app.postgres/1`) and no code. `batten run`
+therefore does not start such a bundle; a program of yours does:
 
 ```python
 from batten.hosting.local.engine import main
@@ -102,24 +103,18 @@ If the action never answers, its caller waits and it keeps one of the host's fou
 such a line, restart the host. It waits for the hung call when asked to stop, so kill it. Committed changes and receipts are kept. Then fix that action, or it
 will hang again.
 
-Local host only. Proposed in
+On Databricks, bind the same class: `DatabricksBindings(engine=Engine)`, given to
+`batten.hosting.databricks.__main__.main` or to `EmbeddedHost.from_environment`. The host refuses to start a
+prepared application without one. This has not run on a workspace. Proposed in
 [SD-050](../../02-design/solution-designs/SD-050-an-app-engine-in-the-hosts-process.md).
 
 ### Take larger requests in a bundled app
 
 A bundled app takes operation request bodies up to 16 KiB. To take more, start it with
 `batten run BUNDLE --max-request-bytes BYTES`, up to 1048576. The release cannot raise
-the bound itself. Hooks get a message bound to match (four times the request bound, at
-least 1 MiB). The worker still takes at most 64 KiB of operation and inputs, because the
-rest of its message is the snapshot; a larger call is refused as `invalid`
-(`inputs_too_large`) unless a hook proceeds with smaller inputs. Send a large structure
-as one JSON string. See CONTRACT-015.
-
-The hooks of a bundled app are TypeScript modules run in a Node process, on the local host
-only. They and the prepared worker are transitional:
-[SD-037](../../02-design/solution-designs/SD-037-python-only-backend-with-a-locked-module-set.md)
-rules that no Node process runs on a host and withdraws them. Write new hooks in Python,
-as operator-installed code that the deployment names. Do not build on bundled `.mjs` hooks.
+the bound itself. The local host still takes at most 64 KiB of operation and inputs, because the rest of
+the 4 MiB is the snapshot; a larger call is refused as `invalid` (`inputs_too_large`). Send a large
+structure as one JSON string. See CONTRACT-015.
 
 ### Keep agent sessions
 
@@ -619,7 +614,7 @@ Profiles contain typed settings and opaque resource references. Trusted host ser
 The deployed Databricks host takes the signed-in person from the headers Databricks Apps
 forwards and checks them against the deployment's roster. A person may invoke an operation
 only when they hold a role that the application declares for that action (`authorization` of
-kind `roles`); an action with a `policy` authorization is left to the hosted worker. An
+kind `roles`); an action with a `policy` authorization is left to the app engine. An
 action that declares no `authorization` is refused for everyone, also as a job function. The
 service principal is admitted only as the batch actor, for declared job functions. A person's
 forwarded access token is held for the one request and handed to governed data for that
@@ -636,22 +631,22 @@ who is not in the roster. If the read fails the request is refused. A group head
 and `groupRoles` without `token` verification is refused at start. The `Me` read now has a
 64 KiB cap (was 4 KiB), a 5 s total deadline and a stricter parse (a malformed `groups` list
 fails verification); these apply to every `token`-mode deployment, including the approval
-app. The effective roles (roster plus group-granted) reach the hosted worker's identity
+app. The effective roles (roster plus group-granted) reach the app engine's person
 input, its receipts and `/session`, so a `policy` authorization sees them; a receipt
 records the roles held at the call, so a retry after a group change is a different identity.
 
 On the Databricks hosts `/session` answers `actor` with `id`, `name`, `email` and `roles`, and
 `attributes` when `groupNames` is set; nothing else is sent. A person's `key` is not sent.
 
-### Let the worker see a person's groups
+### Let the app engine see a person's groups
 
-A prepared worker's rules read `user.groups`. Set `groupNames` in the operator's identity map
-(beside `groupRoles`) and the host passes the person's groups to the worker as
-`attributes.groups`, from the same `Me` answer. It applies only to a prepared worker: a
+An engine's rules read the person it is given (`AppCall.person`). Set `groupNames` in the operator's identity map
+(beside `groupRoles`) and the host passes the person's groups to the engine as
+`attributes.groups`, from the same `Me` answer. It applies only to a prepared application: a
 deployment that serves UMF tables has none, and its tables never see the list, so there
 `groupNames` decides nothing (it only adds the list to what `/session` shows).
 
-| `groupNames` | The worker sees |
+| `groupNames` | The engine sees |
 | --- | --- |
 | absent | no `groups` attribute |
 | `[{"group": "123456789012345", "name": "editors"}]` | the id of every group, and the `name` of each listed one. `[]` gives ids alone |
@@ -684,7 +679,7 @@ empty:
 "groupRoles": [{"group": "123456789012345", "roles": ["member"], "admit": true}]
 ```
 
-It needs `token` verification, a prepared worker or UMF tables, and a stores binding whose `components` list
+It needs `token` verification, a prepared application or UMF tables, and a stores binding whose `components` list
 `audit` and `identity` (run `stores-migrate`). `audit` keeps the record of each admission in the
 database, because an App's own disk does not outlive a restart. The start is refused otherwise, for
 `"admit"` with any value other than `true` (leave it out instead of writing `false`). With UMF tables a group admits only the people you
@@ -774,8 +769,8 @@ async def exclude_reader(call, context, proceed):
 
 ## Relational data on Lakebase
 
-The prepared worker ran on a workspace, as an App under its service principal, past one token's
-lifetime (2026-12-15). `HostedTables` ran on a workspace on 2026-12-23, on a shared installation
+The prepared application ran on a workspace, as an App under its service principal, past one token's
+lifetime (2026-12-15), with the Node worker it had then; it has not run there with an app engine. `HostedTables` ran on a workspace on 2026-12-23, on a shared installation
 over the DSN binding (SD-035 5.2); not yet on the Lakebase binding.
 Everything else below was exercised only against a PostgreSQL 18 cluster that imitates
 Lakebase (TLS, password tokens, a cold start).
@@ -784,8 +779,8 @@ The `app-data` binding in the pinned host document names its provider:
 
 | Provider id | Settings | Meaning |
 |---|---|---|
-| `batten.postgres.prepared-worker` | none | the prepared worker on a PostgreSQL DSN (`BATTEN_DATABASE_URL`, `sslmode=verify-full`) |
-| `batten.lakebase.prepared-worker` | `endpoint`, `host`, `database` | the prepared worker on Lakebase |
+| `batten.postgres.prepared-app` | none | the prepared application on a PostgreSQL DSN (`BATTEN_DATABASE_URL`, `sslmode=verify-full`) |
+| `batten.lakebase.prepared-app` | `endpoint`, `host`, `database` | the prepared application on Lakebase |
 | `batten.umf_postgres.hosted` | `{"connection": "dsn"}` or `{"connection": "lakebase", "endpoint", "host", "database"}` | `HostedTables`, the `TablePort` provider over UMF |
 
 For Lakebase the document pins which endpoint the app's service principal may mint credentials
@@ -1266,7 +1261,7 @@ at the previous model. This ran on local PostgreSQL 18 only, with two upgrades i
 
 With the provider `batten.umf_postgres.hosted`, the standalone and the embedded host answer the
 model's own table operations: read, insert, update and delete, with UMF's row policies. There is
-no worker. The standalone host still needs the page files `app.js` and `app.css`. The release is a table-only `.bab` (`batten.bundle/1`), and its manifest
+no app engine. The standalone host still needs the page files `app.js` and `app.css`. The release is a table-only `.bab` (`batten.bundle/1`), and its manifest
 says who may call what:
 
 ```json
@@ -1282,7 +1277,7 @@ says who may call what:
 
 An operation with no entry is refused for everyone, and preparation and start both name it. The
 deployment pins the whole bundle by digest, so a grant can come only from a new release. `policy`
-is not accepted here, because no worker would decide it.
+is not accepted here, because no app engine would decide it.
 
 1. Prepare with `scripts/prepare_databricks_app.py`, and the `batten.umf_postgres.hosted` binding in
    the host document. Preparation prints the deployment's digest. Set `BATTEN_ENVIRONMENT_SHA256` to

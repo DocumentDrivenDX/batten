@@ -24,12 +24,10 @@ ddx:
 
 **Status**: Withdrawn whole, slice 1 included, by
 [SD-037](SD-037-python-only-backend-with-a-locked-module-set.md): no Node process runs on
-any Batten host, and hooks are Python. Slices 2, 3 and 4 will not be built. Slice 1's code
-(`batten.nodehook`, bundled `.mjs` hooks, `--allow-ungated-network`) is still in the tree
-and still runs on the local host. It is transitional: fixes only, and it is removed with
-the prepared worker. The Node 25 gate stays until then. The rest of this document is the
-design as it stood, kept as a record of what that code does. It is not a plan, and its
-amendment to SD-002 ends with the code.
+any Batten host, and hooks are Python. Slice 1's code (`batten.nodehook`, bundled `.mjs` hooks,
+`--allow-ungated-network`) is removed ([SD-050](SD-050-an-app-engine-in-the-hosts-process.md)), and
+slices 2, 3 and 4 will not be built. The rest of this document is the design as it stood, kept as a
+record. It is not a plan, and its amendment to SD-002 ended with the code.
 
 **Before withdrawal**: Slice 1 is built: `batten.nodehook` in `batten-local` (`node_hook`,
 `NodeHook`, `NodeRun`, `PROTOCOL`), the runner, and protocol `batten.hook.node/1` with

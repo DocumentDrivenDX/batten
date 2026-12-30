@@ -16,7 +16,6 @@ from batten.hosting.local.artifacts import (
 from batten.umf_postgres.local.install_plan import INSTALL_PLAN, read_install_plan
 from batten.umf_postgres.local.prepared import PreparedCommand
 
-from ._channels import profile_of
 from ._documents import bounded, pin
 
 MAX_ARCHIVE = 4 * 1024 * 1024
@@ -32,7 +31,6 @@ class Release:
     grants: dict[str, frozenset[str] | None]
     roles: frozenset[str]
     command: PreparedCommand | None = None
-    worker: bytes = b""
     ddl: tuple[str, ...] = ()
     own_operations: bool = False
     jobs: frozenset[str] | None = None
@@ -61,14 +59,12 @@ def read_release(
     artifact, command, title, source, grants, slots, entitled = prepare_release(
         archived
     )
-    worker = bounded(directory / "worker.mjs", MAX_ARCHIVE)
     installation = bounded(directory / INSTALL_PLAN, MAX_ARCHIVE)
     _check(
         approved,
         [
             pin(artifact.id, source),
             pin("bundle", archived),
-            pin(profile_of(command), worker),
             *pages,
             pin(INSTALL_PLAN, installation),
         ],
@@ -84,7 +80,6 @@ def read_release(
         grants,
         frozenset(role["id"] for role in doc["extensions"]["umf.app"]["roles"]),
         command,
-        worker,
         read_install_plan(command, installation),
         entitlements=entitled.settings,
     )

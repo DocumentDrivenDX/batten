@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import pytest
-from batten.hosting.databricks._channels import declared_settings, profile_of
+from batten.hosting.databricks._channels import declared_settings
 from batten.hosting.databricks._stores_binding import StoresPlan
 from batten.umf_postgres.local.prepared import PreparedCommand
 
@@ -24,17 +24,11 @@ STORES = StoresPlan("batten_store", ("messaging",))
 
 
 def command(**extra: object) -> PreparedCommand:
-    return PreparedCommand("0" * 64, {"format": "umf.app.local-postgres/2", **extra})
+    return PreparedCommand("0" * 64, {"format": "umf.app.postgres/1", **extra})
 
 
 def extras(declared: object) -> dict[str, dict[str, object]]:
     return {"messaging": {"settings": {"messaging": declared}}}
-
-
-def test_the_profile_follows_the_command_format() -> None:
-    assert profile_of(command()) == "umf.app.hosted-postgres/2"
-    old = PreparedCommand("0" * 64, {"format": "umf.app.local-postgres/1"})
-    assert profile_of(old) == "umf.app.hosted-postgres/1"
 
 
 def test_declared_channels_pass_and_no_channels_need_nothing() -> None:

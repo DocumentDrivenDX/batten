@@ -33,7 +33,7 @@ RUNTIME_MODULES = [
     "batten.hosting.databricks._deployment",
     "batten.hosting.databricks._stage",
     "batten.umf_postgres.local.prepared",
-    "batten.umf_postgres.local.hosted_worker",
+    "batten.umf_postgres.local.hosted_engine",
     "batten.umf_postgres.local.tables",
 ]
 

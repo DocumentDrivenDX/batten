@@ -11,7 +11,7 @@
     "format": {
       "enum": [
         "batten.bundle/1",
-        "batten.bundle/2"
+        "batten.bundle/3"
       ]
     },
     "application": {
@@ -39,20 +39,19 @@
     "prepared": {
       "type": "object",
       "required": [
-        "prepared.json",
-        "worker.mjs"
+        "prepared.json"
       ],
       "properties": {
         "prepared.json": {
-          "$ref": "#/$defs/sha256"
-        },
-        "worker.mjs": {
           "$ref": "#/$defs/sha256"
         },
         "app.js": {
           "$ref": "#/$defs/sha256"
         },
         "app.css": {
+          "$ref": "#/$defs/sha256"
+        },
+        "capabilities.json": {
           "$ref": "#/$defs/sha256"
         }
       },
@@ -229,7 +228,7 @@
   "if": {
     "properties": {
       "format": {
-        "const": "batten.bundle/2"
+        "const": "batten.bundle/3"
       }
     }
   },

@@ -14,7 +14,7 @@ from batten.hosting.databricks._people import PinnedRoster
 from batten.hosting.databricks._platforms import APPS_PLATFORM
 from batten.hosting.databricks.identity import DatabricksIdentities, Verified
 from table_deployment import table_deployment
-from test_databricks_groups import GROUP, hosted_worker
+from test_databricks_groups import GROUP, hosted_app
 from test_databricks_identity import PERSON, TOKEN, app_for, call, headers
 from test_databricks_jobs_deployment import SP, USER, build, identities
 
@@ -146,7 +146,7 @@ async def test_a_member_of_an_admitting_group_is_admitted_without_being_named(
     }
     assert place.log.frames == [(ANA.subject, "identity:admitted", "admitted")]
     assert place.log.groups == [GROUP]
-    worker = hosted_worker(tmp_path, place.identity.effective_people)
+    worker = hosted_app(place.identity.effective_people)
     asked = OperationCall("run", {}, ANA, "k1")
     assert worker._accepts(asked)
     assert worker._receipt_identity(asked)[2:] == ["workspace-user:11", ["worker"]]
@@ -262,12 +262,12 @@ async def test_a_long_call_reads_again_with_the_token_it_holds(place: Place) -> 
 async def test_the_worker_finds_the_entry_of_a_call_that_was_just_allowed(
     place: Place, tmp_path: Path
 ) -> None:
-    worker = hosted_worker(tmp_path, place.identity.effective_people)
+    worker = hosted_app(place.identity.effective_people)
     asked = OperationCall("run", {}, ANA, "k1")
     assert await place.get() == 200
     place.now = WINDOW + 1
     assert worker._accepts(asked)
-    assert worker._identity_input(asked)["identity"]["roles"] == ["worker"]
+    assert worker._person(asked)["roles"] == ["worker"]
     assert not await place.identity.check(ANA, "run")
     place.now = 2 * WINDOW
     assert not worker._accepts(asked)

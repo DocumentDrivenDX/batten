@@ -2,14 +2,14 @@
 
 Accepts only the CLI profile `ashlar-dev`. Creates only one resource, a Lakebase Autoscaling
 project named `batten-test-actions-<id>`, runs `pytest -m workspace tests/umf_postgres`
-against it (the hosted worker, the outbox, lookup, selectors and the stage gate, with
+against it (the hosted application store, the outbox, lookup, selectors and the stage gate, with
 fabricated rows), then deletes the project, including after a failure. Nothing it produces
 is committed.
 
     uv run python scripts/workspace_actions.py --plan     # print what it would create; no calls
     uv run python scripts/workspace_actions.py --run      # create, run, clean up
 
-This exercises the data tier of the hosted worker (roles, grants, `SERIALIZABLE`, advisory
+This exercises the data tier of the hosted application store (roles, grants, `SERIALIZABLE`, advisory
 locks, the outbox) on Lakebase. It does not deploy a Databricks App."""
 
 from __future__ import annotations

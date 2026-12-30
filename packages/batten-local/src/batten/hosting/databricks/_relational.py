@@ -13,8 +13,8 @@ from batten.umf_postgres.hosted import (
     require_tls_dsn,
 )
 
-PREPARED = "batten.postgres.prepared-worker"
-PREPARED_LAKEBASE = "batten.lakebase.prepared-worker"
+PREPARED = "batten.postgres.prepared-app"
+PREPARED_LAKEBASE = "batten.lakebase.prepared-app"
 HOSTED = "batten.umf_postgres.hosted"
 SHARED = "shared"
 PROVIDERS = (PREPARED, PREPARED_LAKEBASE, HOSTED)
@@ -63,7 +63,7 @@ class DataBinding:
 
     @property
     def placement(self) -> str:
-        return "in-process" if self.tables else "child-process"
+        return "in-process"
 
 
 def data_binding(provider: object, settings: object) -> DataBinding:

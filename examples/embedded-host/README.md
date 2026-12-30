@@ -18,8 +18,9 @@ request whose answer you lost, and the action is not run twice.
 ## Prepare it
 
 You need a release bundle `app.bab` with an action named `submit` that declares an
-`authorization`, its hosted worker as `deployment/worker.mjs`, and a Lakebase database. The
-[time-tracker example](../time-tracker/databricks/README.md) shows how to build the worker and the
+`authorization`, and a Lakebase database. The example's own `Engine` in [app.py](app.py) decides
+what `submit` comes to. The
+[time-tracker example](../time-tracker/databricks/README.md) shows how to build the
 wheels, write `identities.json` and upload the source. An embedded deployment has no `app.js` or
 `app.css`.
 

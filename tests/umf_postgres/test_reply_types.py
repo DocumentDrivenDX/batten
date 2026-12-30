@@ -31,4 +31,4 @@ def test_wrong_typed_worker_members_are_a_value_error_not_a_host_fault(
     bad: dict[str, object],
 ) -> None:
     with pytest.raises(ValueError):
-        parse_reply(reply([bad]), RECORDS, multi=True)
+        parse_reply(reply([bad]), RECORDS)

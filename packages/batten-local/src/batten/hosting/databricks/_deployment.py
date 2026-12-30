@@ -16,7 +16,6 @@ from batten.umf_postgres.local.prepared import PreparedCommand
 from . import _declared, _lock, _stores_binding
 from ._admission import check_admission
 from ._authors import check_authors
-from ._channels import PROFILE as PROFILE
 from ._channels import declared_settings
 from ._documents import (
     admitting_groups,
@@ -178,7 +177,6 @@ class Deployment:
     operation_names: tuple[str, ...]
     identities: dict[str, dict[str, Any]]
     source: bytes
-    worker: bytes
     renderer: dict[str, bytes]
     title: str
     resource: str
@@ -406,7 +404,6 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
         operations,
         people,
         release.source,
-        release.worker,
         renderer,
         release.title,
         resource,

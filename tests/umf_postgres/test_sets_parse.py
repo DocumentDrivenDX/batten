@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import shutil
 from typing import Any
 
 import pytest
@@ -28,9 +27,9 @@ def lock(**extra: Any) -> dict[str, Any]:
     }
 
 
-def accepted(*effects: dict[str, Any], multi: bool = True) -> int:
+def accepted(*effects: dict[str, Any]) -> int:
     body = {"outcome": {"ok": True}, "effects": list(effects), "messages": []}
-    return len(parse_reply(body, RECORDS, multi=multi).effects)
+    return len(parse_reply(body, RECORDS).effects)
 
 
 def test_set_assert_and_delete_by_where_are_accepted_with_an_id_and_expect() -> None:
@@ -48,11 +47,6 @@ def test_set_assert_and_delete_by_where_are_accepted_with_an_id_and_expect() -> 
         "limit": 2,
     }
     assert accepted(lock(id="lock", expect={"min": 1}), check, drop) == 3
-
-
-def test_profile_one_has_no_selectors() -> None:
-    with pytest.raises(ValueError):
-        accepted(lock(), multi=False)
 
 
 @pytest.mark.parametrize(
@@ -102,22 +96,18 @@ def test_a_predicate_is_bounded() -> None:
         accepted(lock(where={"in": ["week", [str(n) for n in range(65)]]}))
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs a Node executable")
 def test_the_executor_declares_what_it_guarantees(tmp_path: Any) -> None:
-    from batten.umf_postgres.local.app_worker import MULTI_FORMAT, AppWorkerPostgres
+    from batten.umf_postgres.local.app_engine import FORMAT, AppEnginePostgres
+    from batten.umf_postgres.local.hosted_engine import Unbound
     from batten.umf_postgres.local.prepared import PreparedCommand
 
     value = {
-        "format": MULTI_FORMAT,
+        "format": FORMAT,
         "records": list(RECORDS.values()),
         "operations": [],
     }
-    capabilities = AppWorkerPostgres(
-        tmp_path,
-        PreparedCommand("0" * 64, value),
-        tmp_path,
-        tmp_path,
-        allow_ungated_network=True,
+    capabilities = AppEnginePostgres(
+        tmp_path, PreparedCommand("0" * 64, value), Unbound()
     ).executor_capabilities()
     assert capabilities["protocol"] == "umf.actions.tx/2"
     assert (capabilities["isolation"], capabilities["supports_step"]) == (
@@ -131,29 +121,3 @@ def test_the_executor_declares_what_it_guarantees(tmp_path: Any) -> None:
         "evaluation",
         "predicate_protection",
     } <= set(capabilities)
-
-
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs a Node executable")
-def test_a_profile_1_executor_declares_no_tx2_guarantees(tmp_path: Any) -> None:
-    from batten.umf_postgres.local.app_worker import AppWorkerPostgres
-    from batten.umf_postgres.local.prepared import PreparedCommand
-
-    value = {
-        "format": "umf.app.local-postgres/1",
-        "records": list(RECORDS.values()),
-        "operations": [],
-    }
-    capabilities = AppWorkerPostgres(
-        tmp_path,
-        PreparedCommand("0" * 64, value),
-        tmp_path,
-        tmp_path,
-        allow_ungated_network=True,
-    ).executor_capabilities()
-    assert capabilities == {
-        "protocol": None,
-        "isolation": "serializable",
-        "evaluation": "external-snapshot",
-        "profiles": [],
-        "supports_step": False,
-    }

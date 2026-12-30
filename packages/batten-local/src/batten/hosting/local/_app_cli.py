@@ -14,7 +14,6 @@ from typing import Any, cast
 
 import uvicorn
 from batten.asgi import LocalIdentities, create_app
-from batten.capabilities import Hook
 from batten.capabilities.compose import CapabilityBindings, LateGate, compose
 from batten.contracts import (
     ArtifactRef,
@@ -28,16 +27,14 @@ from batten.contracts import (
 )
 from batten.entitlements import EntitlementSource
 from batten.runtime import Host, create_host
-from batten.umf_postgres.local.app_engine import AppEngine, AppEnginePostgres
-from batten.umf_postgres.local.app_worker import AppWorkerPostgres
+from batten.umf_postgres.local.app_engine import FORMAT, AppEngine, AppEnginePostgres
+from batten.umf_postgres.local.app_entitlements import app_entitlements
 from batten.umf_postgres.local.prepared import PreparedCommand
-from batten.umf_postgres.local.worker_entitlements import worker_entitlements
 
 from ._bundle import check_application, parse_json
 from ._bundle_capabilities import (
     BundleCapabilities,
     BundleStorage,
-    bindings,
     bundle_storage,
 )
 from ._directory import actors_directory
@@ -53,6 +50,7 @@ BUNDLED_CONCURRENCY = 4
 
 EngineFactory = Callable[[Mapping[str, object]], AppEngine]
 
+BUNDLE = "batten.bundle/3"
 REQUEST_BYTES = 16_384
 MAX_REQUEST_BYTES = 1_048_576
 
@@ -65,10 +63,6 @@ def request_bytes(given: int | None) -> int:
             f"--max-request-bytes must be from {REQUEST_BYTES} to {MAX_REQUEST_BYTES}"
         )
     return given
-
-
-def hook_message_bytes(request: int) -> int:
-    return max(1_048_576, 4 * request)
 
 
 def bundled_host(
@@ -96,7 +90,7 @@ def _prepared(
     manifest = cast(dict[str, Any], parse_json(files["manifest.json"].decode("utf-8")))
     if (
         set(manifest) != {"format", "application", "prepared"}
-        or manifest["format"] != "batten.bundle/2"
+        or manifest["format"] != BUNDLE
     ):
         raise ValueError("unsupported prepared app manifest")
     pins = {
@@ -110,10 +104,7 @@ def _prepared(
         manifest["application"], files["application.umf.json"]
     )
     value = cast(dict[str, Any], parse_json(files["prepared.json"].decode("utf-8")))
-    if (
-        value["format"] not in {"umf.app.local-postgres/1", "umf.app.local-postgres/2"}
-        or value["sourceSha256"] != artifact.digest
-    ):
+    if value["format"] != FORMAT or value["sourceSha256"] != artifact.digest:
         raise ValueError("prepared app profile or source differs")
     declarations = doc["modules"]
     operations = [
@@ -134,27 +125,8 @@ def _prepared(
     if not isinstance(title, str):
         raise ValueError("invalid app title")
     command = PreparedCommand(_digest(files["manifest.json"]), value)
-    extras = BundleCapabilities.read(files, pins)
+    extras = BundleCapabilities.read(files)
     return artifact, command, title, extras, action_grants(doc)
-
-
-def _check_engine(
-    args: argparse.Namespace, files: dict[str, bytes], engine: EngineFactory | None
-) -> None:
-    if "prepared.json" not in files:
-        raise ValueError("--readmit applies only to a bundle with a prepared worker")
-    if engine is None and "worker.mjs" not in files:
-        raise ValueError(
-            "this bundle brings no worker: start it from the operator's program, "
-            "with its app engine (batten.hosting.local.engine)"
-        )
-    if engine is not None and (
-        "worker.mjs" in files or args.allow_ungated_network or args.profile
-    ):
-        raise ValueError(
-            "a host with an app engine takes a bundle without a worker, "
-            "and no --allow-ungated-network or --profile"
-        )
 
 
 async def run_bundled_app(
@@ -162,8 +134,16 @@ async def run_bundled_app(
     files: dict[str, bytes],
     engine: EngineFactory | None = None,
 ) -> int:
-    _check_engine(args, files, engine)
-    request = request_bytes(args.max_request_bytes)
+    if "prepared.json" not in files:
+        raise ValueError(
+            "--readmit applies only to a bundle with a prepared application"
+        )
+    if engine is None:
+        raise ValueError(
+            "a bundle carries no code: start this one from the operator's program, "
+            "with its app engine (batten.hosting.local.engine)"
+        )
+    request_bytes(args.max_request_bytes)
     artifact, command, title, extras, grants = _prepared(files)
     data = (args.data or Path(".local/bundles") / artifact.digest).resolve()
     if args.init and args.readmit:
@@ -176,26 +156,11 @@ async def run_bundled_app(
         )
     if args.prepared is not None or args.prepared_sha256 not in (None, command.digest):
         raise ValueError("prepared sidecars are unavailable for this manifest")
-    with TemporaryDirectory(prefix="batten-worker-") as name:
+    with TemporaryDirectory(prefix="batten-app-") as name:
         root = Path(name)
-        for path in ("application.umf.json", "worker.mjs"):
-            if path in files:
-                (root / path).write_bytes(files[path])
         _renderer(root, files, title, command)
-        hooks = await asyncio.to_thread(
-            extras.write_hooks,
-            root,
-            allow_ungated_network=args.allow_ungated_network,
-            max_message_bytes=hook_message_bytes(request),
-        )
-        logic = (
-            None
-            if engine is None
-            else engine(json.loads(files["application.umf.json"]))
-        )
-        return await _run(
-            args, artifact, command, data, root, extras, hooks, grants, logic
-        )
+        logic = engine(json.loads(files["application.umf.json"]))
+        return await _run(args, artifact, command, data, root, extras, grants, logic)
 
 
 def _renderer(
@@ -230,14 +195,13 @@ def _renderer(
     )
 
 
-def _hooked_host(
+def _composed_host(
     artifact: ArtifactRef,
     operations: tuple[Operation, ...],
     identities: LocalIdentities,
     observations: LocalObservations,
     provider: Execution,
     extras: BundleCapabilities,
-    hooks: dict[str, Hook],
     bound: CapabilityBindings,
     entitlements: EntitlementSource | None = None,
 ) -> Host:
@@ -248,7 +212,7 @@ def _hooked_host(
         extras.settings,
         bound,
         provider,
-        hooks,
+        {},
         [operation.id for operation in operations],
     )
     host = bundled_host(
@@ -295,7 +259,7 @@ async def _invoke_once(
 
 async def _admit(
     args: argparse.Namespace,
-    provider: AppWorkerPostgres | AppEnginePostgres,
+    provider: AppEnginePostgres,
     data: Path,
     stores: BundleStorage,
     ddl: tuple[str, ...],
@@ -321,9 +285,8 @@ async def _run(
     data: Path,
     root: Path,
     extras: BundleCapabilities,
-    hooks: dict[str, Hook],
     grants: Grants,
-    engine: AppEngine | None = None,
+    engine: AppEngine,
 ) -> int:
     if not 1024 <= args.port <= 65535:
         raise ValueError("unprivileged loopback port required")
@@ -347,23 +310,13 @@ async def _run(
         args.operation not in names or args.actor not in people
     ):
         raise ValueError("explicit fixture actor and admitted operation required")
-    provider = (
-        AppEnginePostgres(data, command, engine)
-        if engine is not None
-        else AppWorkerPostgres(
-            data,
-            command,
-            root / "worker.mjs",
-            root / "application.umf.json",
-            allow_ungated_network=args.allow_ungated_network,
-        )
-    )
+    provider = AppEnginePostgres(data, command, engine)
     ddl = installation_sql(args, command) if args.init or args.readmit else ()
     stores = bundle_storage(data, extras.resources())
-    bound = await asyncio.to_thread(bindings, args.profile or [], stores.binding)
+    bound = CapabilityBindings(storage=stores.binding)
     identities = LocalIdentities(people, max_sessions=128, ttl_seconds=3600.0)
     identities.ids = {login: fixture_id(login) for login in people}
-    entitlements = worker_entitlements(
+    entitlements = app_entitlements(
         extras.entitled.settings,
         provider,
         lambda actor: fixture_groups(command.actors, actor),
@@ -373,14 +326,13 @@ async def _run(
         directory = actors_directory(command.actors, identities.revoked)
         bound = replace(bound, directory=directory)
     observations = LocalObservations(data, artifact.id, timeout_ms=30_000)
-    host = _hooked_host(
+    host = _composed_host(
         artifact,
         operations,
         identities,
         observations,
         provider,
         extras,
-        hooks,
         bound,
         entitlements,
     )
@@ -397,7 +349,6 @@ async def _run(
                         root / "web",
                         origin=origin,
                         max_body_bytes=request_bytes(args.max_request_bytes),
-                        scoped=bool(hooks),
                     ),
                     host="127.0.0.1",
                     port=args.port,

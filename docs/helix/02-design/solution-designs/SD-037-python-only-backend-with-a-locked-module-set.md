@@ -27,8 +27,7 @@ ddx:
 # SD-037: Python-only backend with a locked module set
 
 **Status**: Accepted. This is the owner's decision and it is final. It is a decision record:
-it changes no code. The code it rules out is still in the tree and is listed in §4 as
-transitional. Nothing in §5 is built.
+it changes no code itself. §4 says what became of the code it rules out, and §5 what is built.
 
 Where this record and an older document disagree, this record governs. §6 lists the
 documents edited with it and the ones that still need an edit.
@@ -69,8 +68,7 @@ other secondary runtime beside a host:
    `umf` executable, `batten.tether`). Any future mechanism that gives application code
    its own process goes through the proposed `batten.workers` (transport, signed authority
    envelope, process supervision and limits, see `ROADMAP.md`) and a decision record that
-   accepts a design in that slot first. The §4 exception for the transitional Node code
-   stands as it was; the addendum neither widens nor narrows it.
+   accepts a design in that slot first. §4 has no exception left: the transitional Node code is removed.
 
 ## 2. Rulings
 
@@ -108,16 +106,13 @@ here. An outside rendering service reached through egress is the option the repo
 
 ## 4. Interim
 
-- **The Node 25 gate stays on `main`.** PR 239 put the prepared worker under Node's
-  permission model, and the Databricks host passes no opt-in for an older Node. Do not
-  weaken either. Until the worker is removed, the gate is the only containment it has.
-- **The deployed studio stays on the Batten commit it vendors, from before PR 239,** until
-  the Node-free path exists. No newer Batten is deployed for it in the meantime.
-- **Transitional code.** The prepared worker classes, the four `umf.app.*-postgres`
-  profiles, `batten.nodehook`, bundled `.mjs` hooks and `--allow-ungated-network` still
-  ship and still run on the local host, and the prepared worker also runs on the
-  Databricks host. They get fixes only, no new features, and they
-  are removed when the Node-free path serves a studio document.
+- **The Node code is removed** ([SD-050](SD-050-an-app-engine-in-the-hosts-process.md)): the prepared
+  worker classes, the four `umf.app.*-postgres` profiles, `batten.nodehook`, bundled `.mjs` hooks,
+  `--allow-ungated-network` and the Node 25 gate that contained them. This record first tied the removal
+  to the Node-free path serving a studio document. It is not waited for: nothing deployed runs the worker
+  from this Batten (next item), so keeping it served no release.
+- **The deployed studio stays on the Batten commit it vendors, from before PR 239.** That commit still
+  has its worker. The studio takes a newer Batten once its records run on an app engine or on UMF tables.
 - **SD-007 is withdrawn whole,** slice 1 included.
 
 ## 5. What is not built
@@ -131,11 +126,11 @@ here. An outside rendering service reached through egress is the option the repo
    compares names and versions.
 2. **The import allow-list for hooks**: which standard-library modules, Batten public
    names and locked modules a hook may import.
-3. **The Node-free path for a studio document.** Batten serves UMF tables on both hosts
-   with no worker today. The studio's own vocabulary (derived values, access, steps,
-   checks, connections, the per-person snapshot) is defined only by the studio's
-   JavaScript and has no host implementation in Python or Rust.
-4. **Removal** of the transitional code in §4, and of `batten.chromium` from hosts.
+3. **The Node-free path for a studio document** is the app engine of
+   [SD-050](SD-050-an-app-engine-in-the-hosts-process.md): the operator installs it, on either host. The
+   studio's engine in Python covers derived values, access, steps and checks; connections are not in
+   it yet, and where it lives is open (SD-050 section 7).
+4. **Removal** of `batten.chromium` from hosts. The transitional Node code of §4 is removed.
 5. **The contract for generated hooks** under the permission ledger.
 
 ## 6. Documents

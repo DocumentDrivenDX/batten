@@ -26,7 +26,7 @@ from ._receipts import admit_issued, capabilities, prune_sync
 from ._rowwrite import write_row
 from .prepared import PreparedCommand
 
-MULTI_FORMAT = "umf.app.local-postgres/2"
+FORMAT = "umf.app.postgres/1"
 RETENTION_MS = 86_400_000
 FUTURE_SKEW_MS = 300_000
 
@@ -54,9 +54,10 @@ class AppPostgres(AdmittedPostgres):
         self.records: dict[str, dict[str, Any]] = {
             record["id"]: record for record in command.value["records"]
         }
-        self.multi = command.value.get("format") == MULTI_FORMAT
-        self.channels: dict[str, dict[str, Any]] = (
-            dict(command.value.get("channels", {})) if self.multi else {}
+        if command.value.get("format") != FORMAT:
+            raise ValueError(f"an application store needs a {FORMAT} release")
+        self.channels: dict[str, dict[str, Any]] = dict(
+            command.value.get("channels", {})
         )
         _emit.requirements(self.channels)
         self.retention = timedelta(
@@ -83,20 +84,19 @@ class AppPostgres(AdmittedPostgres):
         adopt_roles: bool = False,
     ) -> None:
         super()._install(connection, steps, seed=seed, adopt_roles=adopt_roles)
-        if self.multi:
-            connection.execute(
-                "ALTER TABLE batten_guard.receipts ADD COLUMN issued_at timestamptz"
-            )
-            connection.execute(
-                "CREATE TABLE batten_guard.receipt_horizon (id boolean PRIMARY KEY"
-                " DEFAULT TRUE CHECK (id), horizon timestamptz NOT NULL)"
-            )
-            connection.execute(
-                "INSERT INTO batten_guard.receipt_horizon (horizon) VALUES ('epoch')"
-            )
-            connection.execute(
-                "GRANT SELECT ON batten_guard.receipt_horizon TO batten_guard_runner"
-            )
+        connection.execute(
+            "ALTER TABLE batten_guard.receipts ADD COLUMN issued_at timestamptz"
+        )
+        connection.execute(
+            "CREATE TABLE batten_guard.receipt_horizon (id boolean PRIMARY KEY"
+            " DEFAULT TRUE CHECK (id), horizon timestamptz NOT NULL)"
+        )
+        connection.execute(
+            "INSERT INTO batten_guard.receipt_horizon (horizon) VALUES ('epoch')"
+        )
+        connection.execute(
+            "GRANT SELECT ON batten_guard.receipt_horizon TO batten_guard_runner"
+        )
         if self.installs_outbox:
             if self.channels:
                 _emit.install(connection, self.channels)
@@ -106,8 +106,8 @@ class AppPostgres(AdmittedPostgres):
     def _verify_profile(self, db: psycopg.Connection[Any]) -> None:
         if db.execute(
             "SELECT to_regclass('batten_guard.receipt_horizon') IS NOT NULL"
-        ).fetchone() != (self.multi,):
-            raise ValueError("installed worker receipt profile differs")
+        ).fetchone() != (True,):
+            raise ValueError("the installed store has another receipt profile")
         if self.channels:
             _emit.verify(db, self.target)
 
@@ -134,9 +134,6 @@ class AppPostgres(AdmittedPostgres):
     def _accepts(self, call: OperationCall) -> bool:
         return call.actor.subject in self.command.actors
 
-    def _identity_input(self, call: OperationCall) -> dict[str, Any]:
-        return {"actor": call.actor.subject}
-
     def _receipt_identity(self, call: OperationCall) -> object:
         return call.actor.subject
 
@@ -161,8 +158,7 @@ class AppPostgres(AdmittedPostgres):
                     connection.execute("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
                     connection.execute("SET LOCAL statement_timeout = '20s'")
                     connection.execute("SET LOCAL ROLE batten_guard_runner")
-                    if self.multi:
-                        connection.execute("SET LOCAL search_path = pg_catalog")
+                    connection.execute("SET LOCAL search_path = pg_catalog")
                     if read or call.phase == "observe":
                         connection.execute("SET LOCAL transaction_read_only = on")
                     if read:
@@ -179,14 +175,10 @@ class AppPostgres(AdmittedPostgres):
         except NotConnected:
             return OperationOutcome("unavailable", key, {}, "provider_unconfirmed")
         except self.failures as error:
-            return refused(
-                error, key, multi=self.multi, read=read, committing=committing
-            )
+            return refused(error, key, read=read, committing=committing)
 
     def executor_capabilities(self) -> dict[str, Any]:
-        return capabilities(
-            self.multi, bool(self.channels), self.retention, self.future_skew
-        )
+        return capabilities(bool(self.channels), self.retention, self.future_skew)
 
     async def prune(self, dsn: str | None = None) -> int:
         if dsn is None and not self._uri:
@@ -220,7 +212,7 @@ class AppPostgres(AdmittedPostgres):
         self, connection: psycopg.Connection[Any], call: OperationCall
     ) -> OperationOutcome:
         key = call.key or ""
-        if self.multi and (early := self._early(connection, call)):
+        if early := self._early(connection, call):
             return early
         binding = hashlib.sha256(
             json.dumps(
@@ -228,7 +220,7 @@ class AppPostgres(AdmittedPostgres):
                     self._receipt_identity(call),
                     call.operation,
                     dict(call.inputs),
-                    *([self._issued(call).isoformat()] if self.multi else []),
+                    self._issued(call).isoformat(),
                     *([call.cursor] if call.cursor is not None else []),
                 ],
                 sort_keys=True,
@@ -241,11 +233,7 @@ class AppPostgres(AdmittedPostgres):
         if prior is not None:
             if prior[0] != binding:
                 return OperationOutcome("invalid", key, {}, "invocation_conflict")
-            if self.multi:
-                return replayed(key, prior[1])
-            return result(key, prior[1], "recovered")
-        if call.phase == "observe":
-            return OperationOutcome("uncertain", key, {}, "outcome_not_observed")
+            return replayed(key, prior[1])
         return self._commit(connection, call, binding)
 
     def _commit(
@@ -255,16 +243,6 @@ class AppPostgres(AdmittedPostgres):
         reply = self._evaluate(connection, call)
         if reply.messages and not self.channels:
             raise ValueError("this prepared command declares no channels")
-        if not self.multi:
-            for effect in reply.effects:
-                self._apply(connection, effect)
-            self._check_write_size(connection, reply)
-            response = result(key, reply.outcome, "applied")
-            connection.execute(
-                "INSERT INTO batten_guard.receipts (key, binding, result) VALUES (%s, %s, %s)",
-                (key, binding, Jsonb(reply.outcome)),
-            )
-            return response
         steps = any(e.get("on_limit") == "step" for e in reply.effects)
         if call.cursor is not None and not steps:
             return OperationOutcome("invalid", key, {}, "invalid")
@@ -426,4 +404,4 @@ class AppPostgres(AdmittedPostgres):
             raise ValueError("prepared effect did not change exactly one row")
 
 
-__all__ = ["MULTI_FORMAT", "AppPostgres"]
+__all__ = ["FORMAT", "AppPostgres"]

@@ -10,25 +10,25 @@ from . import settled
 from ._app_store import AppPostgres
 
 
-def worker_entitlements(
+def app_entitlements(
     settings: EntitlementSettings | None,
-    worker: Execution,
+    store: Execution,
     groups: Callable[[Actor], Collection[str] | None],
     person: Callable[[Actor], str | None],
 ) -> EntitlementSource | None:
     if settings is None:
         return None
-    if not isinstance(worker, AppPostgres):
-        raise ValueError("entitlements need the prepared PostgreSQL worker")
-    if settings.grants not in worker.records:
+    if not isinstance(store, AppPostgres):
+        raise ValueError("entitlements need an application's PostgreSQL store")
+    if settings.grants not in store.records:
         raise ValueError(
             f"invalid_declaration: the release has no record {settings.grants}"
         )
-    worker.queries |= settings.resolves
+    store.queries |= settings.resolves
     query = statement("app_data", settings.grants)
 
     def read(subjects: list[str], ids: list[str]) -> list[EntitlementRow]:
-        with worker.session(autocommit=True) as db, db.transaction():
+        with store.session(autocommit=True) as db, db.transaction():
             db.execute("SET TRANSACTION READ ONLY")
             db.execute("SET LOCAL statement_timeout = '20s'")
             db.execute("SET LOCAL ROLE batten_guard_batch")
@@ -43,4 +43,4 @@ def worker_entitlements(
     return EntitlementSource(settings, rows, groups, person)
 
 
-__all__ = ["worker_entitlements"]
+__all__ = ["app_entitlements"]

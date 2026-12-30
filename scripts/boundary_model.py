@@ -49,7 +49,6 @@ ROOTS = {
     "browser": ("contracts",),
     "executables": ("contracts",),
     "pinned": ("contracts", "executables"),
-    "nodehook": ("contracts", "capabilities", "network.egress", "jobs", "storage"),
     "chromium": (
         "contracts",
         "browser",
@@ -88,7 +87,6 @@ ROOTS = {
         "umf_postgres",
         "umf_postgres.hosted",
         "messaging",
-        "nodehook",
         "postgres",
         "postgres.messaging",
     ),
@@ -191,7 +189,6 @@ ROOTS = {
         "storage",
         "storage.local",
         "chromium",
-        "nodehook",
         "lintel",
         "tether",
         "mcp",
@@ -203,7 +200,7 @@ ROOTS = {
         "postgres.invitations",
     ),
     "app.approval": ("contracts", "runtime", "tables", "asgi", "hosting.local"),
-    "app.embedded": ("hosting.databricks",),
+    "app.embedded": ("hosting.databricks", "umf_postgres.local"),
     "app.studio": (
         "contracts",
         "capabilities",

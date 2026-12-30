@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import secrets
-import shutil
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -12,15 +11,13 @@ import pytest
 from batten.contracts import Actor, OperationCall, OperationOutcome
 from batten.umf_postgres.local import _emit
 from batten.umf_postgres.local._effects import Reply, parse_reply
-from batten.umf_postgres.local.app_worker import MULTI_FORMAT, AppWorkerPostgres
+from batten.umf_postgres.local.app_engine import FORMAT, AppEnginePostgres
+from batten.umf_postgres.local.hosted_engine import Unbound
 from batten.umf_postgres.local.prepared import PreparedCommand
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
-pytestmark = [
-    pytest.mark.integration,
-    pytest.mark.skipif(shutil.which("node") is None, reason="needs a Node executable"),
-]
+pytestmark = pytest.mark.integration
 
 RECORDS = [
     {"id": "week", "key": "id", "fields": ["id", "state"]},
@@ -54,16 +51,14 @@ GRANT SELECT, INSERT ON batten_guard.receipts TO batten_guard_runner;
 """
 
 
-class Scripted(AppWorkerPostgres):
+class Scripted(AppEnginePostgres):
     raw: dict[str, Any]
     runs = 0
     after_evaluate: Callable[[], None] | None = None
 
     def _evaluate(self, connection: Any, call: OperationCall) -> Reply:
         self.runs += 1
-        found = parse_reply(
-            self.raw, self.records, multi=self.multi, channels=self.channels
-        )
+        found = parse_reply(self.raw, self.records, channels=self.channels)
         if self.after_evaluate is not None:
             self.after_evaluate()
         return found
@@ -95,17 +90,15 @@ CHANNELS = {
 }
 
 
-def worker(
-    tmp_path: Path, uri: str, *, multi: bool, channels: bool = False
-) -> Scripted:
+def worker(tmp_path: Path, uri: str, *, channels: bool = False) -> Scripted:
     value = {
-        "format": MULTI_FORMAT if multi else "umf.app.local-postgres/1",
+        "format": FORMAT,
         "records": RECORDS,
         "operations": ["submit"],
         "actors": [{"id": "ana", "key": "ana", "roles": []}],
         **({"channels": CHANNELS} if channels else {}),
     }
-    found = Scripted(tmp_path, PreparedCommand("0" * 64, value), tmp_path, tmp_path)
+    found = Scripted(tmp_path, PreparedCommand("0" * 64, value), Unbound())
     found._uri = uri
     found.clock = lambda: NOW
     return found
@@ -122,11 +115,9 @@ def call(key: str = "k1", issued_at: str = ISSUED) -> OperationCall:
 def reply(
     effects: list[dict[str, Any]],
     messages: list[Any] | None = None,
-    *,
-    multi: bool = True,
 ) -> dict[str, Any]:
     body: dict[str, Any] = {"outcome": {"ok": True, "week": "w1"}, "effects": effects}
-    return {**body, "messages": messages or []} if multi else body
+    return {**body, "messages": messages or []}
 
 
 def rows(uri: str, table: str) -> list[tuple[Any, ...]]:
@@ -148,7 +139,7 @@ SUBMIT = [
 async def test_several_effects_commit_together_and_replay(
     database: str, tmp_path: Path
 ) -> None:
-    app = worker(tmp_path, database, multi=True)
+    app = worker(tmp_path, database)
     app.raw = reply(SUBMIT)
     done = await app.invoke(call())
     assert (done.status, done.result["effects"], done.result["status"]) == (
@@ -178,7 +169,7 @@ async def test_several_effects_commit_together_and_replay(
 async def test_a_failing_effect_rolls_back_every_effect(
     database: str, tmp_path: Path
 ) -> None:
-    app = worker(tmp_path, database, multi=True)
+    app = worker(tmp_path, database)
     missing = {"record": "entry", "kind": "delete", "key": "nope"}
     app.raw = reply([*SUBMIT[:2], missing])
     outcome = await app.invoke(call())
@@ -194,7 +185,7 @@ async def test_a_failing_effect_rolls_back_every_effect(
 async def test_deferred_foreign_keys_allow_any_order_and_still_reject(
     database: str, tmp_path: Path
 ) -> None:
-    app = worker(tmp_path, database, multi=True)
+    app = worker(tmp_path, database)
     child_first = [
         {"record": "entry", "kind": "insert", "values": {"id": "e9", "week": "w2"}},
         {"record": "week", "kind": "insert", "values": {"id": "w2", "state": "open"}},
@@ -213,18 +204,9 @@ async def test_deferred_foreign_keys_allow_any_order_and_still_reject(
 async def test_messages_are_refused_until_the_host_stages_them(
     database: str, tmp_path: Path
 ) -> None:
-    app = worker(tmp_path, database, multi=True)
+    app = worker(tmp_path, database)
     app.raw = reply(SUBMIT[:1], [{"resource": "events"}])
     assert (await app.invoke(call("k4"))).code == "effects_rejected"
-    assert rows(database, "week") == [("w1", "open")]
-
-
-async def test_profile_one_still_applies_one_effect_only(
-    database: str, tmp_path: Path
-) -> None:
-    app = worker(tmp_path, database, multi=False)
-    app.raw = reply(SUBMIT[:2], multi=False)
-    assert (await app.invoke(call("k5"))).status == "uncertain"
     assert rows(database, "week") == [("w1", "open")]
 
 
@@ -256,7 +238,7 @@ def staged(database: str, tmp_path: Path) -> Scripted:
     with psycopg.connect(database, autocommit=True) as db:
         _emit.install(db, CHANNELS)
         _emit.verify(db)
-    return worker(tmp_path, database, multi=True, channels=True)
+    return worker(tmp_path, database, channels=True)
 
 
 async def test_an_emitted_message_commits_with_the_rows_and_replays(
@@ -324,7 +306,7 @@ async def test_an_undeclared_channel_or_a_chosen_id_is_refused(
 async def test_a_command_without_channels_cannot_emit(
     database: str, tmp_path: Path
 ) -> None:
-    app = worker(tmp_path, database, multi=True)
+    app = worker(tmp_path, database)
     app.raw = reply(SUBMIT[:1])
     app.raw["messages"] = [EMIT]
     refused = await app.invoke(call())
@@ -348,7 +330,7 @@ ORPHAN = {"record": "entry", "kind": "insert", "values": {"id": "e9", "week": "n
 async def test_a_constraint_rejection_is_recorded_and_replays(
     database: str, tmp_path: Path
 ) -> None:
-    app = worker(tmp_path, database, multi=True)
+    app = worker(tmp_path, database)
     app.raw = reply([SUBMIT[0], ORPHAN])
     first = await app.invoke(call())
     assert (first.status, first.code, first.result["status"]) == (
@@ -373,7 +355,7 @@ async def test_a_constraint_rejection_is_recorded_and_replays(
 async def test_an_immediate_violation_names_the_effect_index(
     database: str, tmp_path: Path
 ) -> None:
-    app = worker(tmp_path, database, multi=True)
+    app = worker(tmp_path, database)
     duplicate = {
         "record": "entry",
         "kind": "insert",
@@ -390,7 +372,7 @@ async def test_an_immediate_violation_names_the_effect_index(
 
 
 async def test_issued_at_is_required_and_bounded(database: str, tmp_path: Path) -> None:
-    app = worker(tmp_path, database, multi=True)
+    app = worker(tmp_path, database)
     app.raw = reply(SUBMIT[:1])
     for bad in (
         "",
@@ -407,7 +389,7 @@ async def test_issued_at_is_required_and_bounded(database: str, tmp_path: Path) 
 async def test_a_different_issued_at_conflicts_with_the_retained_key(
     database: str, tmp_path: Path
 ) -> None:
-    app = worker(tmp_path, database, multi=True)
+    app = worker(tmp_path, database)
     app.raw = reply(SUBMIT[:1])
     assert (await app.invoke(call())).status == "succeeded"
     other = await app.invoke(call("k1", "2026-01-15T12:00:01Z"))
@@ -418,7 +400,7 @@ async def test_a_different_issued_at_conflicts_with_the_retained_key(
 async def test_pruning_advances_the_horizon_and_expiry_survives_a_clock_rewind(
     database: str, tmp_path: Path
 ) -> None:
-    app = worker(tmp_path, database, multi=True)
+    app = worker(tmp_path, database)
     app.raw = reply(SUBMIT[:1])
     assert (await app.invoke(call())).status == "succeeded"
     app.clock = lambda: datetime(2026, 1, 17, 12, 0, tzinfo=UTC)
@@ -460,11 +442,11 @@ def test_a_channel_the_messaging_contract_refuses_is_refused_at_construction(
         "profile": "json",
     }
     value = {
-        "format": MULTI_FORMAT,
+        "format": FORMAT,
         "records": RECORDS,
         "operations": ["submit"],
         "actors": [],
         "channels": {"jobs": queue},
     }
     with pytest.raises(ValueError, match="not a valid messaging requirement"):
-        Scripted(tmp_path, PreparedCommand("0" * 64, value), tmp_path, tmp_path)
+        Scripted(tmp_path, PreparedCommand("0" * 64, value), Unbound())

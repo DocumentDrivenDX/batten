@@ -89,7 +89,7 @@ settings and each `Operation(resource=...)` into the bundle's manifest; see
 }
 ```
 
-In a prepared release `locate_item` is an ordinary action of the worker that answers
+In a prepared release `locate_item` is an ordinary action of the app engine that answers
 `{"ok": true, "id": ..., "parent_id": ...}` with no effects, or the code `NOT_FOUND`. It becomes a
 read, so it takes no key. A Databricks host needs token verification (`BATTEN_IDENTITY_VERIFICATION`)
 for this, because the groups come with it. The approval desk is a worked example.

@@ -4,11 +4,11 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
 from collections.abc import Iterator, Mapping, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -17,29 +17,38 @@ from batten.umf_postgres.local.install_plan import write_install_plan
 from batten.umf_postgres.local.prepared import PreparedCommand
 from pgserver.postgres_server import POSTGRES_BIN_PATH
 
-NODE = shutil.which("node")
-pytestmark = [
-    pytest.mark.integration,
-    pytest.mark.skipif(NODE is None, reason="requires Node for the local worker"),
-]
+pytestmark = pytest.mark.integration
 
 RUNTIME = tempfile.TemporaryDirectory(prefix="batten-", dir="/tmp")
-CLI = "from batten.hosting.local._cli import main; main()"
 ROOT = Path(__file__).resolve().parents[2]
 FIELDS = "id text PRIMARY KEY, version integer NOT NULL"
 ROW: dict[str, object] = {"id": "example", "version": 7}
-WORKER = """
-import { readFileSync } from 'node:fs';
-const {operation, records, inputs} = JSON.parse(readFileSync(0, 'utf8'));
-const rows = records[0].rows;
-const effects = {
-  remove: [{kind: 'delete', record: 'sharing', key: inputs.id ?? 'example'}],
-  add: [{kind: 'insert', record: 'sharing', values: {id: 'added', version: 1, ...(inputs.memoSize ? {memo: 'x'.repeat(inputs.memoSize)} : {})}}],
-  change: rows[0].version === inputs.expected
-    ? [{kind: 'update', record: 'sharing', key: 'example', values: {version: inputs.expected + 1}}]
-    : [],
-}[operation] ?? [];
-console.log(JSON.stringify({outcome: {ok: true, rows: operation === "snapshot" ? rows : []}, effects}));
+CLI = """
+from batten.hosting.local.engine import main
+from batten.umf_postgres.local.app_engine import AppAnswer
+
+class Engine:
+    def __init__(self, definition):
+        self.title = definition["title"]
+
+    def answer(self, call):
+        rows, given = call.records["sharing"], call.inputs
+        if call.operation == "snapshot":
+            return AppAnswer({"ok": True, "title": self.title, "rows": rows})
+        if call.operation == "remove":
+            effects = [{"kind": "delete", "record": "sharing", "key": given.get("id", "example")}]
+        elif call.operation == "add":
+            memo = {"memo": "x" * given["memoSize"]} if "memoSize" in given else {}
+            made = {"id": given.get("id", "added"), "version": 1, **memo}
+            effects = [{"kind": "insert", "record": "sharing", "values": made}]
+        else:
+            changed = {"version": given["expected"] + 1}
+            effects = [{"kind": "update", "record": "sharing", "key": "example", "values": changed}]
+            if rows[0]["version"] != given["expected"]:
+                effects = []
+        return AppAnswer({"ok": True}, effects)
+
+main(Engine)
 """
 
 
@@ -76,7 +85,7 @@ def release(
         ],
     }).encode()
     value = {
-        "format": "umf.app.local-postgres/1",
+        "format": "umf.app.postgres/1",
         "sourceSha256": digest(document),
         "actors": [{"id": "alex", "name": "Alex", "roles": []}],
         "operations": ["remove", "add", "change"],
@@ -85,12 +94,9 @@ def release(
             {"record": {"element": "sharing"}, "rows": [ROW] if rows is None else rows}
         ],
     }
-    members = {
-        "prepared.json": json.dumps(value).encode(),
-        "worker.mjs": WORKER.encode(),
-    }
+    members = {"prepared.json": json.dumps(value).encode()}
     manifest = json.dumps({
-        "format": "batten.bundle/2",
+        "format": "batten.bundle/3",
         "application": {
             "id": "example.sharing",
             "sha256": digest(document),
@@ -146,10 +152,9 @@ def command(args: list[str], script: str = CLI) -> list[str]:
 
 
 def environment() -> dict[str, str]:
-    assert NODE is not None
     return {
         "XDG_RUNTIME_DIR": RUNTIME.name,
-        "PATH": os.pathsep.join((str(Path(NODE).parent), os.defpath)),
+        "PATH": os.defpath,
         "PYTHONPATH": os.pathsep.join(
             str(ROOT / path)
             for path in (
@@ -272,7 +277,7 @@ def test_refused_changes_leave_the_old_build_usable(
 KILL_SCRIPT = """
 import time
 from pathlib import Path
-from batten.umf_postgres.local import app_worker
+from batten.umf_postgres.local import app_engine
 
 def pause():
     print("kill here", flush=True)
@@ -287,11 +292,11 @@ if sys.argv.pop(1) == "before":
         return result
     Path.replace = interrupted
 else:
-    readmit = app_worker.AppWorkerPostgres._readmit
+    readmit = app_engine.AppEnginePostgres._readmit
     def interrupted(self, ddl):
         readmit(self, ddl)
         pause()
-    app_worker.AppWorkerPostgres._readmit = interrupted
+    app_engine.AppEnginePostgres._readmit = interrupted
 """
 
 
@@ -340,7 +345,8 @@ def test_killed_process_leaves_one_complete_release(
 def operation(args: list[str], name: str, inputs: str = "{}") -> list[str]:
     call = [*args]
     call[call.index("snapshot")] = name
-    return [*call, "--key", "a" * 32, "--inputs", inputs]
+    at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return [*call, "--key", "a" * 32, "--inputs", inputs, "--issued-at", at]
 
 
 def test_write_keeps_a_full_table_readable(tmp_path: Path) -> None:
@@ -451,7 +457,7 @@ def test_readmission_keeps_snapshot_below_byte_limit(tmp_path: Path) -> None:
         fields + f", note text DEFAULT '{'x' * 80}' NOT NULL",
     )
     refused = run([*new, "--readmit", *pins])
-    assert refused.returncode == 1 and "worker inputs exceed limit" in refused.stderr
+    assert refused.returncode == 1 and "reserved for operation inputs" in refused.stderr
     assert len(snapshot(args)) == 990
 
 

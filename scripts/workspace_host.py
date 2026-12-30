@@ -3,7 +3,7 @@
 Accepts only the CLI profile `ashlar-dev` and creates only `batten-test-host-<id>` resources: a
 Lakebase project, a secret scope (a fabricated ledger key and a fabricated probe value) and three
 Apps. Apps `a` and `b` run the host (`batten.hosting.databricks.__main__`: the identity gate,
-permission ledger, store family and realtime relay on Lakebase) with the Studio worker replaced
+permission ledger, store family and realtime relay on Lakebase) with the application's store and engine replaced
 by a stand-in, plus probe routes (`probes/host_app`). App `c` is the permission approval app.
 
     uv run python scripts/workspace_host.py --state S up

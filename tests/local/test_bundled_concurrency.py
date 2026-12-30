@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import asyncio
 import hashlib
 import json
@@ -8,7 +9,6 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import pytest
-from _ungated import cli_args
 from batten.contracts import (
     Actor,
     ArtifactRef,
@@ -24,6 +24,7 @@ from batten.hosting.local._app_cli import (
     bundled_host,
 )
 from batten.hosting.local._bundle_capabilities import BundleCapabilities
+from batten.umf_postgres.local.hosted_engine import Unbound
 from batten.umf_postgres.local.prepared import PreparedCommand
 
 POLICY = {"kind": "policy", "profile": "p", "resources": []}
@@ -105,9 +106,9 @@ def bundle_files(profile: str) -> dict[str, bytes]:
         "sourceSha256": hashlib.sha256(source).hexdigest(),
         "operations": ["note"],
     }).encode()
-    members = {"prepared.json": prepared, "worker.mjs": b"w"}
+    members = {"prepared.json": prepared}
     manifest = json.dumps({
-        "format": "batten.bundle/2",
+        "format": "batten.bundle/3",
         "application": {
             "id": "example.app",
             "sha256": hashlib.sha256(source).hexdigest(),
@@ -118,17 +119,16 @@ def bundle_files(profile: str) -> dict[str, bytes]:
     return {"manifest.json": manifest, "application.umf.json": source, **members}
 
 
-@pytest.mark.parametrize(
-    "profile", ["umf.app.local-postgres/1", "umf.app.local-postgres/2"]
-)
-def test_both_prepared_profiles_are_admitted(profile: str) -> None:
+def test_the_prepared_profile_is_admitted() -> None:
+    profile = "umf.app.postgres/1"
     found = _prepared(bundle_files(profile))
     assert found[0].id == "example.app" and found[1].value["format"] == profile
 
 
-def test_an_unknown_prepared_profile_is_refused() -> None:
+@pytest.mark.parametrize("profile", ["umf.app.postgres/2", "umf.app.local-postgres/2"])
+def test_an_unknown_prepared_profile_is_refused(profile: str) -> None:
     with pytest.raises(ValueError, match="profile or source differs"):
-        _prepared(bundle_files("umf.app.local-postgres/3"))
+        _prepared(bundle_files(profile))
 
 
 class Recording(Worker):
@@ -148,12 +148,12 @@ async def test_operation_passes_issued_at_and_cursor_to_the_worker(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     worker = Recording()
-    monkeypatch.setattr(_app_cli, "AppWorkerPostgres", lambda *_, **__: worker)
+    monkeypatch.setattr(_app_cli, "AppEnginePostgres", lambda *_, **__: worker)
     command = PreparedCommand(
         "d" * 64,
         {"operations": ["note"], "actors": [{"id": "alex", "name": "A", "roles": []}]},
     )
-    args = cli_args(
+    args = argparse.Namespace(
         port=8999,
         init=False,
         readmit=False,
@@ -164,7 +164,6 @@ async def test_operation_passes_issued_at_and_cursor_to_the_worker(
         phase="invoke",
         issued_at="2026-01-17T12:00:00Z",
         cursor="c1",
-        profile=None,
     )
     status = await _run(
         args,
@@ -172,9 +171,9 @@ async def test_operation_passes_issued_at_and_cursor_to_the_worker(
         command,
         tmp_path,
         tmp_path,
-        BundleCapabilities({}, {}),
-        {},
+        BundleCapabilities({}),
         {"note": None},
+        Unbound(),
     )
     assert status == 0
     assert worker.seen[0].issued_at == "2026-01-17T12:00:00Z"
@@ -182,10 +181,9 @@ async def test_operation_passes_issued_at_and_cursor_to_the_worker(
     assert json.loads(capsys.readouterr().out)["status"] == "succeeded"
 
 
-@pytest.mark.parametrize("multi", [False, True])
 @pytest.mark.parametrize("committing", [False, True])
 def test_a_serialization_failure_is_a_certain_rollback_even_at_commit(
-    multi: bool, committing: bool
+    committing: bool,
 ) -> None:
     import psycopg
     from batten.umf_postgres.local._outcome import refused
@@ -194,5 +192,5 @@ def test_a_serialization_failure_is_a_certain_rollback_even_at_commit(
         psycopg.errors.SerializationFailure(),
         psycopg.errors.DeadlockDetected(),
     ):
-        outcome = refused(error, "k", multi=multi, read=False, committing=committing)
+        outcome = refused(error, "k", read=False, committing=committing)
         assert outcome.status == "unavailable"

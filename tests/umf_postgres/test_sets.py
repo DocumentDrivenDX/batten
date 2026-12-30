@@ -108,7 +108,7 @@ async def test_delete_by_where_and_effects_see_earlier_effects(
 async def test_a_row_committed_by_another_session_mid_action_is_not_seen(
     database: str, tmp_path: Path
 ) -> None:
-    app = worker(tmp_path, database, multi=True)
+    app = worker(tmp_path, database)
     exactly_two = {**check(min=2, max=2), "where": WEEK}
     app.raw = reply([exactly_two])
 

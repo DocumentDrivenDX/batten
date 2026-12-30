@@ -1,18 +1,20 @@
 """A prepared release's entitlements on the three hosts that serve one, against real
-PostgreSQL 18 and the real Node worker (CONTRACT-035). Nothing here ran on a workspace."""
+PostgreSQL 18 (CONTRACT-035). Nothing here ran on a workspace."""
 
 from __future__ import annotations
 
+import argparse
 import json
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
-from _ungated import cli_args
 from batten.hosting.databricks import __main__ as standalone
 from batten.hosting.databricks import _deployment
+from batten.hosting.databricks._capabilities import DatabricksBindings
 from batten.hosting.databricks._deployment import Deployment, load
 from batten.hosting.databricks._platforms import APPS_PLATFORM
 from batten.hosting.databricks._preparation import prepare
@@ -23,12 +25,19 @@ from batten.hosting.local._bundle import _archive_contents
 from batten.hosting.local.artifacts import prepare_release
 from batten.testing import FakeWorkspace, Me, embedded_host
 from batten.umf_postgres import hosted
-from batten.umf_postgres.local import hosted_worker
+from batten.umf_postgres.local import hosted_engine
 from batten.umf_postgres.local.install_plan import write_install_plan
 from batten.umf_postgres.local.prepared import PreparedCommand
 from pgsupport import LOGIN, PgServer
 from prepare_postgres_install import compile_install_statements
-from release_fixture import CAPABILITIES, ENTITLEMENTS, EXPECTED, LOCAL_USER, release
+from release_fixture import (
+    CAPABILITIES,
+    ENTITLEMENTS,
+    EXPECTED,
+    LOCAL_USER,
+    StoreEngine,
+    release,
+)
 from starlette.testclient import TestClient
 from starlette.types import ASGIApp
 from test_databricks_embedded import example
@@ -60,10 +69,9 @@ RELEASED: dict[str, tuple[Path, Path, str]] = {}
 def deployed(directory: Path, mode: str) -> Deployment:
     folder = directory / mode
     folder.mkdir()
-    archive, _, worker = release(folder)
+    archive, _ = release(folder)
     for name in ("app.js", "app.css"):
         (folder / name).write_text("")
-    (folder / "worker.mjs").write_bytes(worker)
     people, stores = folder / "people.json", folder / "stores.json"
     people.write_text(json.dumps(identities(service=False)))
     stores.write_text(json.dumps(STORES))
@@ -102,7 +110,12 @@ def served(
 ) -> Generator[ASGIApp]:
     if deployment.mode == "standalone":
         yield standalone.create_app(
-            deployment, database, ORIGIN, audit, verifier=Workspace(groups)
+            deployment,
+            database,
+            ORIGIN,
+            audit,
+            DatabricksBindings(engine=StoreEngine),
+            verifier=Workspace(groups),
         )
         return
     archive, folder, approval = RELEASED[deployment.mode]
@@ -116,12 +129,14 @@ def served(
             database=database,
             origin=ORIGIN,
             audit=audit,
+            bindings=DatabricksBindings(engine=StoreEngine),
         )
         yield host.front(example().create_app(host))
 
 
 def renamed(http: TestClient, item: str | None, key: int) -> tuple[str, str | None]:
-    body = {"inputs": inputs(item), "key": f"{key:032x}"}
+    at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    body = {"inputs": inputs(item), "key": f"{key:032x}", "issued_at": at}
     answer = http.post("/api/operations/rename", json=body).json()
     return answer["status"], answer["code"]
 
@@ -133,12 +148,12 @@ def test_the_databricks_hosts(
     pg_server: PgServer,
     new_database: Callable[[bool], str],
 ) -> None:
-    for module in (hosted, hosted_worker):
+    for module in (hosted, hosted_engine):
         monkeypatch.setattr(module, "require_tls_dsn", lambda dsn: dsn)
     name = new_database(True)
     database = pg_server.conninfo(LOGIN, name)
     alone, inside = deployed(tmp_path, "standalone"), deployed(tmp_path, "embedded")
-    with stage(alone, database) as (worker, _):
+    with stage(alone, database, engine=StoreEngine) as (worker, _):
         worker.provision(pg_server.conninfo("postgres", name), LOGIN, seed=True)
     key = 0
     headers = {**SIGNED_IN, "origin": ORIGIN, "x-forwarded-access-token": TOKEN}
@@ -165,7 +180,10 @@ def test_the_databricks_hosts(
             ):
                 key += 1
                 assert renamed(http, "a1", key)[1] == code, deployment.mode
-    with stage(alone, database) as (worker, _), worker.session() as db:
+    with (
+        stage(alone, database, engine=StoreEngine) as (worker, _),
+        worker.session() as db,
+    ):
         db.execute("SET ROLE batten_guard_runner")
         titles = dict(db.execute("SELECT id, title FROM app_data.items").fetchall())
     assert {i for i, title in titles.items() if title != "old"} == {"a1"}
@@ -176,7 +194,7 @@ async def test_the_local_prepared_runner(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     directory = {"directory": {"read": ["self", "people"]}}
-    archive, digest, _ = release(tmp_path, {**CAPABILITIES, **directory})
+    archive, digest = release(tmp_path, {**CAPABILITIES, **directory})
     with archive.open("rb") as raw:
         files = _archive_contents(raw)
     command = PreparedCommand(digest, json.loads(files["prepared.json"]))
@@ -185,7 +203,7 @@ async def test_the_local_prepared_runner(
 
     async def run(actor: str, item: str | None, key: int) -> tuple[str, str | None]:
         capsys.readouterr()
-        args = cli_args(
+        args = argparse.Namespace(
             data=tmp_path / "data",
             port=8999,
             init=key == 1,
@@ -200,11 +218,11 @@ async def test_the_local_prepared_runner(
             inputs=json.dumps(inputs(item)),
             key=f"{key:032x}",
             phase="invoke",
-            issued_at=None,
+            issued_at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
             cursor=None,
             profile=None,
         )
-        await run_bundled_app(args, files)
+        await run_bundled_app(args, files, StoreEngine)
         answer = json.loads(capsys.readouterr().out)
         return answer["status"], answer["code"]
 
@@ -235,7 +253,7 @@ def test_entitlements_need_verified_tokens(tmp_path: Path) -> None:
 def test_a_release_with_an_invalid_declaration_is_refused(
     tmp_path: Path, capabilities: object, refusal: str
 ) -> None:
-    archive, _, _ = release(tmp_path, capabilities)
+    archive, _ = release(tmp_path, capabilities)
     with pytest.raises(ValueError, match=refusal):
         prepare_release(archive.read_bytes())
 

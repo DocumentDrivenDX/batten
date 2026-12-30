@@ -27,14 +27,11 @@ identifies the release and pins its contents. Separate deployment documents
 under CONTRACT-014 select the host and bind environment-specific identity,
 data, providers and policy to the release.
 
-**End state ([SD-037](../solution-designs/SD-037-python-only-backend-with-a-locked-module-set.md)).**
-A bundle is a UMF document plus declarations, and the host interprets it in Python. The
-prepared worker (`prepared.json`, `worker.mjs`, the worker members of `batten.bundle/2`)
-and bundled hook modules (`hooks/<operation>.mjs`) are removed from this contract. No Node
-process runs on any host. Hooks are Python code the operator installs and the deployment
-names; a deployed host never takes hook code from a bundle. The sections marked
-transitional below describe code that still ships. They stay true until that code is
-removed, and nothing new is to be built on them.
+**No code in a bundle ([SD-037](../solution-designs/SD-037-python-only-backend-with-a-locked-module-set.md)).**
+A bundle is a UMF document plus declarations and an optional browser page. Its server logic is Python
+that the operator installs: an app engine
+([SD-050](../solution-designs/SD-050-an-app-engine-in-the-hosts-process.md)) and, on the Databricks host,
+hooks. No Node process runs on any host.
 
 Local PostgreSQL is the first execution target. Its runner chooses a built-in
 local fixture profile and takes its port and data directory from the operator.
@@ -149,18 +146,17 @@ returns exact declared business codes. The guard decision, write and
 receipt share a transaction. Observe uses the same operation, actor, key
 and inputs. Unqualified operations refuse before opening PostgreSQL.
 
-### Bundled application worker
+### Prepared applications
 
-**Transitional.** SD-037 removes the prepared worker. This section describes the code
-until it is removed.
+An application archive uses the separate `batten.bundle/3` manifest. Its portable application member
+retains its original bytes and digest. The manifest adds a digest-pinned `prepared.json` of format
+`umf.app.postgres/1`, which identifies the app, table and action inventory, and local sample identity.
+`batten.bundle/2` and the four earlier `umf.app.*-postgres` formats, which carried a Node worker, are
+refused.
 
-An application archive may use the separate `batten.bundle/2` manifest. Its
-portable application member retains its original bytes and digest. The
-manifest adds a digest-pinned `prepared.json` and `worker.mjs`. The local
-runner admits `umf.app.local-postgres/1`, whose preparation identifies the
-app, table and action inventory, and local sample identity and clock.
-Application semantics belong to the worker's vocabulary. An execution target
-must qualify the preparation profile before it admits the prepared artifacts.
+The application's own rules belong to its app engine (SD-050), which the operator passes to
+`batten.hosting.local.engine.main` or binds on the Databricks host. A bundle never carries one, and
+`batten run` refuses to start a prepared application without one.
 
 The host serves up to four calls at once, as the plain local host does. Each call is
 its own transaction on its own connection. A write takes the store's advisory lock before
@@ -168,19 +164,19 @@ its SERIALIZABLE transaction begins, so a write that waits runs on a snapshot ta
 the write it waited for committed; reads are read-only. Native PostgreSQL tests run
 overlapping writes: several writers updating one row, and a retry of a key still in flight.
 
-The operator authorizes the exact prepared contract at explicit local
-initialization. An embedded digest detects corruption but does not authorize
-code. Later startup compares the admitted preparation and worker digests
-against the local store. A mismatched archive refuses before process execution.
-The worker is executable code from the trusted compiler. It receives a bounded
-snapshot and returns a read result or a typed row change. The host identity,
-PostgreSQL connection, SQL statement construction, transaction, and receipts
-stay with the native adapter. Neither the portable source nor browser input can
-select an executable or database principal.
+The operator authorizes the exact prepared contract at explicit local initialization. An embedded digest
+detects corruption but does not authorize a release. Later startup compares the admitted digest with the
+local store and refuses a mismatched archive. The engine receives a bounded snapshot and returns an
+outcome with typed row changes and messages. The host identity, PostgreSQL connection, SQL statement
+construction, transaction and receipts stay with Batten. Neither the portable source nor browser input
+can select an executable or database principal.
 
-SD-006 designs several row changes and staged messages in one action transaction ([SD-006](../solution-designs/SD-006-multirow-actions-and-transactional-messages.md); first slice built in PR 36, not yet merged).
+A write carries `issued_at`; one without it is `invalid`.
 
-The prepared map names each executable member and its SHA-256. With a renderer,
+Several row changes and staged messages are one transaction under one receipt
+([SD-006](../solution-designs/SD-006-multirow-actions-and-transactional-messages.md)).
+
+The prepared map names each other member and its SHA-256. With a renderer,
 the map also pins both app.js and app.css. They are served as same-origin
 static assets. The renderer receives a projection of the portable app with
 sample rows removed. It obtains record data from the actor-scoped snapshot
@@ -193,9 +189,8 @@ Afterward, batten run FILE starts the app on loopback using the installed
 admission. Stop the running host before re-admission. Use `--readmit` with the
 new manifest's reviewed digest and the approved PostgreSQL install plan and its
 digest. The host prints the generated DDL, including literal defaults and grants,
-before applying it. The reviewed manifest also authorizes the incoming worker
-and its application access rules. Batten does not compare the behavior of two
-workers. A build may keep the tables unchanged or add a nullable field or a
+before applying it. The reviewed manifest also authorizes the incoming
+application access rules. Batten does not compare the behavior of two engines. A build may keep the tables unchanged or add a nullable field or a
 required field with a literal storage default. Re-admission refuses new tables
 and changes to existing fields, types, keys or database rules. Refusals identify
 the affected table and field when applicable.
@@ -205,7 +200,7 @@ reference. Batten interprets the supported install statements in a disposable
 PostgreSQL cluster with no application data. It generates the additions from
 that catalog and runs them on the store as its non-login application owner.
 Batten checks that the original rows and their version marks are unchanged
-and that the incoming worker's snapshot fits the 1,000-row-per-table and 4 MiB
+and that the incoming release's snapshot fits the 1,000-row-per-table and 4 MiB
 limits, with 64 KiB reserved for operation inputs. A write that would cross
 either limit rolls back.
 
@@ -216,81 +211,46 @@ or re-admit a database-managed store. The current Batten also refuses the
 older bundle after a schema upgrade. To return to the earlier schema, restore
 a pre-upgrade backup.
 
-Bundled worker execution is limited to this explicitly trusted local profile and, as
-transitional code under SD-037, the Databricks host's prepared worker.
+### Capabilities in a bundled app
 
-### Hooks and capabilities in a bundled app
+A prepared inventory may also carry `capabilities.json`, the capability settings the app declares (the
+same shape as an application's requirement settings), pinned like any other member. No other member names
+are accepted.
 
-**Transitional.** SD-037 removes bundled hook modules and withdraws SD-007. This section
-describes the local host's code until it is removed. Bundled `.mjs` hooks run on the
-local host and will not be admitted anywhere else.
-
-A prepared inventory may also carry TypeScript hook modules (SD-007), one per
-operation as `hooks/<operation>.mjs`, and `capabilities.json`, the capability
-settings the app declares (the same shape as an application's requirement
-settings). They are members like any other: the manifest pins each by SHA-256, so
-the operator admits them with the manifest digest at initialization, as it admits
-the worker. No other member names are accepted, and neither may appear without a
-prepared worker.
-
-The local host builds each hook with `node_hook` from the admitted bytes and wraps
-the worker with them. Hooks need a Node that denies the network to the hook (25 or
-later); `--allow-ungated-network` is a local-development opt-in for Node 22.13 or later,
-without egress containment at the process boundary. A hook naming an operation the app
-does not declare refuses start. The host binds each declared storage resource to a local
-object store under the app's store (`storage/<resource>`), and secrets and connections
-from the operator's profile layers (`--profile`, repeatable; later wins). It fills a declared
-`directory` from the release's fixture actors (CONTRACT-036); TypeScript hooks cannot call it
-yet. A resource name must be a valid storage resource name (never a path) and names may not
-differ only by case; both are checked before any directory is named. Any other declared capability
-refuses start.
+The local host binds each declared storage resource to a local object store under the app's store
+(`storage/<resource>`) and fills a declared `directory` from the release's fixture actors (CONTRACT-036).
+Capabilities are reached from hooks, and a bundled app on the local host has none, so nothing uses these
+two there yet. A resource name must be a valid storage resource name (never a path) and names may not
+differ only by case; both are checked before any directory is named. Any other declared capability refuses
+start.
 
 `capabilities.json` may also hold `audit`, the attribute slots of each action (CONTRACT-001).
 It may also hold `entitlements` and `resources`, who may act on which record (CONTRACT-035). None
-of these is a capability or needs a binding. A deployed Databricks host never takes hook code
-from a bundle: it refuses a release that carries hook modules or capability settings, and admits
-one whose `capabilities.json` holds only these. It runs the operator's Python hooks, which the
-deployment descriptor names by operation.
+of these is a capability or needs a binding. A deployed Databricks host refuses a release that carries
+capability settings and admits one whose `capabilities.json` holds only these. It runs the operator's
+Python hooks, which the deployment descriptor names by operation.
 
-Everything that can refuse the release (storage names, profile, hooks, composition) runs
-before the store is admitted to it: a refused release preserves the admitted digest,
-and a `--init` that cannot finish removes the store it made. Storage directories are made
-only by `--init` and `--readmit`; an ordinary start refuses a missing one rather than
-opening an empty store. `--profile`, `--allow-ungated-network` and `--max-request-bytes`
-are refused on a plain bundle and with `--prepared`. The HTTP route opens a scope per call when the app has
-hooks, and `--operation` runs its call in a scope of its own. A failed hook's stderr is
-never logged; it reaches only an explicit `observe` callback.
-A deployment host that does not admit bundled hooks or capability settings refuses a
-release that carries them.
+Everything that can refuse the release (storage names, composition) runs before the store is admitted to
+it: a refused release preserves the admitted digest, and a `--init` that cannot finish removes the store
+it made. Storage directories are made only by `--init` and `--readmit`; an ordinary start refuses a
+missing one rather than opening an empty store. `--max-request-bytes` is refused on a plain bundle and
+with `--prepared`.
 
 ### Request size in a bundled app
 
-**Transitional** where it describes hook messages and the worker's message.
-
-Three bounds lie on the path of a call, and the operator sets the first:
+Two bounds lie on the path of a call, and the operator sets the first:
 
 | Bound | Default | Set by |
 | --- | --- | --- |
 | HTTP request body | 16384 bytes | `--max-request-bytes BYTES`, from 16384 to 1048576 |
-| Hook `start` message (and every other hook message) | 1 MiB | four times the request bound, never less than 1 MiB |
-| Operation and inputs in the worker's message | 64 KiB | fixed: the reserve the store keeps free of rows |
+| Operation and inputs, on the local host | 64 KiB | fixed: the reserve the store keeps free of rows |
 
-The release cannot raise any of them. A body over the request bound is HTTP 400
-`invalid` and is not parsed. The hook bound follows the request bound because the
-`start` message carries the inputs as ASCII JSON, where a string can grow to three times
-its bytes in the body. A call whose `start` message is still over the hook bound (an
-`--operation` call has no body bound) is `invalid` (`inputs_too_large`), and no hook
-process runs.
+The release cannot raise either. A body over the request bound is HTTP 400 `invalid` and is not parsed.
 
-The worker's message is its snapshot plus the call. Admission and every write keep the
-snapshot under 4 MiB less 64 KiB, so the worker refuses a call whose operation and
-inputs (JSON, as the worker's message carries them) exceed 64 KiB: `invalid`
-(`inputs_too_large`, HTTP 400), before the store is read. A larger call therefore
-needs a hook that proceeds with smaller inputs: for example, one that stores the
-large value through its declared storage, or that turns a batch of edits into the
-rows it writes. A hook that proceeds with the caller's inputs unchanged gets the
-worker's refusal. The host's own input bound (16384 values, 8 MiB of text) applies
-as before, so a large structure is best sent as one JSON string.
+Admission and every write keep the snapshot under 4 MiB less 64 KiB, so the local host refuses a call
+whose operation and inputs, as ASCII JSON, exceed 64 KiB: `invalid` (`inputs_too_large`, HTTP 400), before
+the store is read. The host's own input bound (16384 values, 8 MiB of text) applies as before, so a large
+structure is best sent as one JSON string.
 
 The plain local host's file transfer route (single-use tokens) is not served by a
 bundled app.

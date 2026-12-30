@@ -170,28 +170,24 @@ def release(folder: Path) -> Path:
         "extensions": {"umf.app": {"roles": [{"id": "member"}, {"id": "admin"}]}},
     }).encode()
     prepared = json.dumps({
-        "format": "umf.app.local-postgres/1",
+        "format": "umf.app.postgres/1",
         "sourceSha256": pin("example.app", source)["sha256"],
         "operations": ["read", "write"],
         "physical": PHYSICAL,
     }).encode()
     manifest = json.dumps({
-        "format": "batten.bundle/2",
+        "format": "batten.bundle/3",
         "application": {**pin("example.app", source), "path": "application.umf.json"},
-        "prepared": {
-            "prepared.json": pin("prepared.json", prepared)["sha256"],
-            "worker.mjs": pin("worker.mjs", b"stand-in worker")["sha256"],
-        },
+        "prepared": {"prepared.json": pin("prepared.json", prepared)["sha256"]},
     })
     archive = folder / "app.bab"
     with zipfile.ZipFile(archive, "w") as bundle:
         bundle.writestr("manifest.json", manifest)
         bundle.writestr("application.umf.json", source)
         bundle.writestr("prepared.json", prepared)
-        bundle.writestr("worker.mjs", b"stand-in worker")
     deployment = folder / "deployment"
     deployment.mkdir()
-    for name in ("worker.mjs", "app.js", "app.css"):
+    for name in ("app.js", "app.css"):
         (deployment / name).write_bytes(f"stand-in {name}".encode())
     return archive
 
@@ -276,7 +272,7 @@ def prepared_release(
         resource,
         None,
         folder / "capabilities.json",
-        data_binding("batten.lakebase.prepared-worker", settings),
+        data_binding("batten.lakebase.prepared-app", settings),
         wheels=folder / "wheels",
         authors=["user:author@example.invalid"],
     )

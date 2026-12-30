@@ -21,11 +21,10 @@ def prepare_release(raw: bytes):
         raise ValueError("bundle archive exceeds size limit")
     files = _archive_contents(BytesIO(raw))
     artifact, command, title, extras, grants = _prepared(files)
-    if extras.hooks or extras.settings:
-        carried = [*(f"hooks/{name}.mjs" for name in extras.hooks), *extras.settings]
+    if extras.settings:
         raise ValueError(
-            "this host does not admit hook modules or capability settings from a bundle yet: "
-            + ", ".join(sorted(carried))
+            "this host does not admit capability settings from a bundle yet: "
+            + ", ".join(sorted(extras.settings))
         )
     source = files["application.umf.json"]
     return artifact, command, title, source, grants, extras.slots, extras.entitled

@@ -34,7 +34,7 @@ PIN_UNAVAILABLE = "pin_unavailable"
 def check_admission(stores: StoresPlan | None, served: bool) -> None:
     if not served:
         raise ValueError(
-            "a group can admit people only to a deployment with a prepared worker or UMF tables"
+            "a group can admit people only to a deployment with a prepared application or UMF tables"
         )
     if stores is None or not {"audit", "identity"} <= set(stores.components):
         raise ValueError(

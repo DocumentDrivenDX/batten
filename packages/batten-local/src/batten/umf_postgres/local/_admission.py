@@ -80,7 +80,7 @@ def readmit(
 
     def show(changes: list[str]) -> None:
         print(
-            f"Readmit {command.digest} (includes worker and app authorization): "
+            f"Readmit {command.digest} (includes app authorization): "
             f"{', '.join(changes) or 'tables unchanged'}",
             flush=True,
         )

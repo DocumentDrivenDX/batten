@@ -34,7 +34,7 @@ from batten.network.egress import (
     create_egress,
 )
 from batten.runtime import create_host
-from test_bundle_hooks import release
+from test_bundle_capabilities import release
 
 TRACE, CALLER = "ab" * 16, "cd" * 8
 REPLY = json.dumps({"choices": [{"message": {"content": "ok"}}]}).encode()
@@ -119,7 +119,7 @@ def test_a_release_declares_its_slots_for_every_host() -> None:
     assert prepare_release(release({"capabilities.json": raw}))[5] == {
         "save": (("engagement", "engagement_id"),)
     }
-    read = BundleCapabilities.read({"capabilities.json": raw}, {})
+    read = BundleCapabilities.read({"capabilities.json": raw})
     assert (read.settings, dict(read.slots)) == (
         {},
         {"save": (("engagement", "engagement_id"),)},

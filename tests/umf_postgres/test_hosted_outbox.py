@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import shutil
 from pathlib import Path
 from typing import Any
 
@@ -10,8 +9,8 @@ from batten.contracts import OperationCall
 from batten.umf_postgres.hosted import HostedConnection
 from batten.umf_postgres.local import _emit
 from batten.umf_postgres.local._effects import Reply, parse_reply
-from batten.umf_postgres.local.app_worker import MULTI_FORMAT
-from batten.umf_postgres.local.hosted_worker import HostedWorkerPostgres
+from batten.umf_postgres.local.app_engine import FORMAT
+from batten.umf_postgres.local.hosted_engine import HostedEnginePostgres, Unbound
 from batten.umf_postgres.local.prepared import PreparedCommand
 from test_multirow import (
     CHANNELS,
@@ -25,10 +24,7 @@ from test_multirow import (
     sent,
 )
 
-pytestmark = [
-    pytest.mark.integration,
-    pytest.mark.skipif(shutil.which("node") is None, reason="needs a Node executable"),
-]
+pytestmark = pytest.mark.integration
 
 
 def local(dsn: str) -> HostedConnection:
@@ -38,18 +34,16 @@ def local(dsn: str) -> HostedConnection:
     )
 
 
-class ScriptedHosted(HostedWorkerPostgres):
+class ScriptedHosted(HostedEnginePostgres):
     raw: dict[str, Any]
     runs = 0
 
     def _evaluate(self, connection: Any, call: OperationCall) -> Reply:
         self.runs += 1
-        return parse_reply(
-            self.raw, self.records, multi=self.multi, channels=self.channels
-        )
+        return parse_reply(self.raw, self.records, channels=self.channels)
 
 
-async def test_the_hosted_worker_stages_into_the_stores_outbox_where_consumers_read(
+async def test_the_hosted_app_stages_into_the_stores_outbox_where_consumers_read(
     store_database: str, pg_server: Any, tmp_path: Path
 ) -> None:
     from batten.messaging import Limits, Requirement
@@ -81,7 +75,7 @@ async def test_the_hosted_worker_stages_into_the_stores_outbox_where_consumers_r
             )
             db.execute(SCHEMA)
         value = {
-            "format": MULTI_FORMAT,
+            "format": FORMAT,
             "records": RECORDS,
             "operations": ["submit"],
             "actors": [],
@@ -90,13 +84,10 @@ async def test_the_hosted_worker_stages_into_the_stores_outbox_where_consumers_r
         command = PreparedCommand("0" * 64, value)
         people = {"ana": {"id": "ana", "key": "ana", "roles": []}}
         with pytest.raises(ValueError, match="stores schema"):
-            ScriptedHosted(
-                tmp_path / "w.mjs", tmp_path / "s.json", command, local(admin), people
-            )
+            ScriptedHosted(command, Unbound(), local(admin), people)
         app = ScriptedHosted(
-            tmp_path / "w.mjs",
-            tmp_path / "s.json",
             command,
+            Unbound(),
             local(admin),
             people,
             StageTarget(STORE_SCHEMA, "release-1"),

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 from pathlib import Path
 from typing import Any
@@ -12,12 +11,11 @@ from batten.hosting.local import _app_cli
 from batten.hosting.local._app_cli import _run
 from batten.hosting.local._bundle_capabilities import BundleCapabilities, BundleStorage
 from batten.hosting.local._cli import _run as run_cli
+from batten.umf_postgres.local.hosted_engine import Unbound
 from batten.umf_postgres.local.prepared import PreparedCommand
-from test_bundle_hooks import FIXTURES, NOTES, UNGATED, needs_node
+from test_bundle_capabilities import NOTES
 
 ARTIFACT = ArtifactRef("app", "digest")
-MODULE = (FIXTURES / "save.mjs").read_bytes()
-DIGEST = hashlib.sha256(MODULE).hexdigest()
 
 
 def command() -> PreparedCommand:
@@ -30,9 +28,7 @@ def command() -> PreparedCommand:
 class Provider:
     admitted: list[str]
 
-    def __init__(
-        self, data: Path, *_: object, allow_ungated_network: bool = False
-    ) -> None:
+    def __init__(self, data: Path, *_: object) -> None:
         self.data = data
 
     async def initialize(self, *, ddl: tuple[str, ...]) -> None:
@@ -60,7 +56,7 @@ class Provider:
 def admitted(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     calls: list[str] = []
     Provider.admitted = calls
-    monkeypatch.setattr(_app_cli, "AppWorkerPostgres", Provider)
+    monkeypatch.setattr(_app_cli, "AppEnginePostgres", Provider)
     monkeypatch.setattr(_app_cli, "installation_sql", lambda *_: ("SELECT 1",))
     return calls
 
@@ -71,13 +67,11 @@ def namespace(**given: Any) -> argparse.Namespace:
         init=False,
         readmit=False,
         shared=False,
-        profile=None,
         operation=None,
         actor=None,
         inputs="{}",
         key=None,
         phase="invoke",
-        allow_ungated_network=UNGATED,
         max_request_bytes=None,
         prepared=None,
         prepared_sha256=None,
@@ -91,12 +85,8 @@ def namespace(**given: Any) -> argparse.Namespace:
     return argparse.Namespace(**{**values, **given})
 
 
-def extras(operation: str = "save", *, storage: bool = True) -> BundleCapabilities:
-    name = f"hooks/{operation}.mjs"
-    files = {name: MODULE}
-    if storage:
-        files["capabilities.json"] = json.dumps(NOTES).encode()
-    return BundleCapabilities.read(files, {name: DIGEST})
+def extras() -> BundleCapabilities:
+    return BundleCapabilities.read({"capabilities.json": json.dumps(NOTES).encode()})
 
 
 async def start(
@@ -104,7 +94,6 @@ async def start(
 ) -> int:
     root = tmp_path / "root"
     root.mkdir(exist_ok=True)
-    hooks = release.write_hooks(root, allow_ungated_network=UNGATED)
     return await _run(
         args,
         ARTIFACT,
@@ -112,33 +101,11 @@ async def start(
         tmp_path / "data",
         root,
         release,
-        hooks,
         {"save": None},
+        Unbound(),
     )
 
 
-@needs_node
-async def test_a_refused_release_leaves_no_store_on_init(
-    tmp_path: Path, admitted: list[str]
-) -> None:
-    with pytest.raises(ValueError, match="does not admit"):
-        await start(tmp_path, namespace(init=True), extras("undeclared"))
-    assert admitted == [] and not (tmp_path / "data").exists()
-
-
-@needs_node
-async def test_a_refused_release_leaves_prepared_sha256_on_readmit(
-    tmp_path: Path, admitted: list[str]
-) -> None:
-    data = tmp_path / "data"
-    data.mkdir()
-    (data / "prepared.sha256").write_text("old")
-    with pytest.raises(ValueError, match="does not admit"):
-        await start(tmp_path, namespace(readmit=True), extras("undeclared"))
-    assert admitted == [] and (data / "prepared.sha256").read_text() == "old"
-
-
-@needs_node
 async def test_a_store_that_cannot_be_finished_is_removed_so_init_can_run_again(
     tmp_path: Path, admitted: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -151,7 +118,6 @@ async def test_a_store_that_cannot_be_finished_is_removed_so_init_can_run_again(
     assert admitted == ["initialize"] and not (tmp_path / "data").exists()
 
 
-@needs_node
 async def test_an_ordinary_start_refuses_a_missing_storage_root(
     tmp_path: Path, admitted: list[str]
 ) -> None:
@@ -161,81 +127,12 @@ async def test_an_ordinary_start_refuses_a_missing_storage_root(
     assert admitted == []
 
 
-class Server:
-    configs: list[Any] = []
-
-    def __init__(self, config: Any) -> None:
-        self.configs.append(config)
-
-    async def serve(self) -> None:
-        return None
-
-
-@needs_node
-@pytest.mark.parametrize("hooked", [True, False])
-async def test_the_http_route_is_scoped_exactly_when_the_app_has_hooks(
-    tmp_path: Path,
-    admitted: list[str],
-    monkeypatch: pytest.MonkeyPatch,
-    hooked: bool,
-) -> None:
-    seen: list[dict[str, Any]] = []
-
-    def create_app(*args: Any, **kwargs: Any) -> object:
-        seen.append(kwargs)
-        return object()
-
-    monkeypatch.setattr(_app_cli, "create_app", create_app)
-    monkeypatch.setattr(_app_cli, "ReadyServer", lambda config: Server(config))
-    release = extras() if hooked else BundleCapabilities({}, {})
-    assert await start(tmp_path, namespace(init=True), release) == 0
-    assert seen[0]["scoped"] is hooked
-    assert seen[0]["max_body_bytes"] == 16_384
-
-
-@needs_node
-async def test_operation_runs_one_hooked_call_in_a_scope_of_its_own(
-    tmp_path: Path, admitted: list[str], capsys: pytest.CaptureFixture[str]
-) -> None:
-    args = namespace(
-        init=True,
-        operation="save",
-        actor="ana",
-        key="0123456789abcdef0123456789abcdef",
-        inputs=json.dumps({"id": "n1", "text": "hello"}),
-    )
-    assert await start(tmp_path, args, extras()) == 0
-    printed = json.loads(capsys.readouterr().out)
-    assert printed["status"] == "succeeded"
-    stored = tmp_path / "data" / "storage" / "notes"
-    assert any(p.is_file() and p.read_bytes() == b"hello" for p in stored.rglob("*"))
-
-
-@pytest.mark.parametrize(
-    "option",
-    [
-        {"profile": [Path("p.json")]},
-        {"allow_ungated_network": True},
-        {"max_request_bytes": 65_536},
-    ],
-)
-async def test_worker_only_options_are_refused_on_a_plain_bundle(
-    tmp_path: Path, option: dict[str, Any]
-) -> None:
+async def test_an_app_only_option_is_refused_on_a_plain_bundle(tmp_path: Path) -> None:
     from test_app_bundle import bundle
 
     path = tmp_path / "plain.bab"
     bundle(path)
-    with pytest.raises(ValueError, match="only to a bundle with a prepared worker"):
-        await run_cli(namespace(bundle=path, **option))
-
-
-async def test_worker_only_options_are_refused_with_prepared(tmp_path: Path) -> None:
-    from test_app_bundle import bundle
-
-    path = tmp_path / "plain.bab"
-    bundle(path)
-    with pytest.raises(ValueError, match="only to a bundle with a prepared worker"):
-        await run_cli(
-            namespace(bundle=path, prepared=tmp_path / "x", profile=[Path("p.json")])
-        )
+    with pytest.raises(ValueError, match="only to a bundle with a prepared app"):
+        await run_cli(namespace(bundle=path, max_request_bytes=65_536))
+    with pytest.raises(ValueError, match="only to a bundle with a prepared app"):
+        await run_cli(namespace(bundle=path, readmit=True))

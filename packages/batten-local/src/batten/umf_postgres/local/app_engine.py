@@ -16,7 +16,8 @@ from batten.contracts import OperationCall
 from psycopg import sql
 
 from . import _snapshot
-from ._app_store import MULTI_FORMAT, AppPostgres
+from ._app_store import FORMAT as FORMAT
+from ._app_store import AppPostgres
 from ._effects import Reply, parse_reply
 from .prepared import PreparedCommand
 
@@ -61,12 +62,10 @@ class AppEngine(Protocol):
 
 
 class AppEnginePostgres(AppPostgres):
-    """An application's store whose logic is an engine in this process, with no worker."""
+    """An application's store whose logic is an engine in this process."""
 
     def __init__(self, data: Path, command: PreparedCommand, engine: AppEngine) -> None:
         super().__init__(data, command)
-        if not self.multi:
-            raise ValueError(f"an app engine needs a {MULTI_FORMAT} release")
         self.engine = engine
         self.engine_ms = 10_000
         """How long an answer may take. Then PostgreSQL ends the call's transaction, which frees the
@@ -80,6 +79,9 @@ class AppEnginePostgres(AppPostgres):
             self.engine_ms,
         )
 
+    def _person(self, call: OperationCall) -> Mapping[str, Any]:
+        return self.command.actors[call.actor.subject]
+
     def _evaluate(
         self, connection: psycopg.Connection[Any], call: OperationCall
     ) -> Reply:
@@ -87,7 +89,7 @@ class AppEnginePostgres(AppPostgres):
         read = json.loads(_snapshot.payload(connection, self.records.values(), {}))
         given = AppCall(
             call.operation,
-            self.command.actors[call.actor.subject],
+            self._person(call),
             dict(call.inputs),
             {table["record"]: table["rows"] for table in read["records"]},
             self._now(connection).astimezone(UTC).isoformat(),
@@ -118,9 +120,7 @@ class AppEnginePostgres(AppPostgres):
         return parse_reply(
             json.loads(raw),
             self.records,
-            multi=True,
             channels=self.channels,
-            snapshot=call.operation in self.queries,
         )
 
 

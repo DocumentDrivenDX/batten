@@ -19,7 +19,7 @@ def result(
         )
     code = outcome.get("code")
     if outcome["ok"] is not False or not isinstance(code, str):
-        raise ValueError("worker did not return a bounded outcome")
+        raise ValueError("the engine did not return a bounded outcome")
     status = "denied" if code in {"FORBIDDEN", "NOT_FOUND"} else "precondition_failed"
     marker = "rejected" if phase == "applied" else phase
     return OperationOutcome(status, key, {**outcome, "status": marker}, code)
@@ -70,7 +70,7 @@ def _bad_reply(error: Exception) -> bool:
 
 
 def refused(
-    error: Exception, key: str, *, multi: bool, read: bool, committing: bool
+    error: Exception, key: str, *, read: bool, committing: bool
 ) -> OperationOutcome:
     if isinstance(
         error, psycopg.errors.ForeignKeyViolation | psycopg.errors.UniqueViolation
@@ -82,25 +82,18 @@ def refused(
         )
         return OperationOutcome("precondition_failed", key, {}, code)
     if isinstance(error, MessagingError):
-        if multi and error.code == "limit_exceeded":
+        if error.code == "limit_exceeded":
             return OperationOutcome("unavailable", key, {}, "backpressure")
-        return OperationOutcome(
-            "unavailable" if multi else "invalid",
-            key,
-            {},
-            ("effects_rejected" if multi else error.code),
-        )
+        return OperationOutcome("unavailable", key, {}, "effects_rejected")
     if isinstance(
         error, (psycopg.errors.SerializationFailure, psycopg.errors.DeadlockDetected)
     ):
-        return OperationOutcome(
-            "unavailable", key, {}, "backpressure" if multi else "serialization_failure"
-        )
-    if read or (multi and not committing):
+        return OperationOutcome("unavailable", key, {}, "backpressure")
+    if read or not committing:
         code = "provider_unconfirmed"
-        if multi and isinstance(error, _TRANSIENT):
+        if isinstance(error, _TRANSIENT):
             code = "backpressure"
-        elif multi and _bad_reply(error):
+        elif _bad_reply(error):
             code = "effects_rejected"
         return OperationOutcome("unavailable", key, {}, code)
     return OperationOutcome("uncertain", key, {}, "provider_unconfirmed")

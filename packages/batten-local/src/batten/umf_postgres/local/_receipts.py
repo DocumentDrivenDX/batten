@@ -34,16 +34,8 @@ def prune_sync(
 
 
 def capabilities(
-    multi: bool, emits: bool, retention: timedelta, future_skew: timedelta
+    emits: bool, retention: timedelta, future_skew: timedelta
 ) -> dict[str, Any]:
-    if not multi:
-        return {
-            "protocol": None,
-            "isolation": "serializable",
-            "evaluation": "external-snapshot",
-            "profiles": [],
-            "supports_step": False,
-        }
     return {
         "protocol": "umf.actions.tx/2",
         "isolation": "serializable",
@@ -56,7 +48,7 @@ def capabilities(
         ],
         "retention_ms": int(retention.total_seconds() * 1000),
         "future_skew_ms": int(future_skew.total_seconds() * 1000),
-        "supports_step": multi,
+        "supports_step": True,
     }
 
 

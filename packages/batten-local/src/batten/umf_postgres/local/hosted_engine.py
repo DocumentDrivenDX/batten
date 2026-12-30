@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -16,35 +15,38 @@ from batten.umf_postgres.hosted import (
 )
 
 from . import _emit, settled
-from .app_worker import AppWorkerPostgres
+from .app_engine import AppAnswer, AppCall, AppEngine, AppEnginePostgres
 from .prepared import PreparedCommand
 from .provision import grant_runtime, preflight
 
 
-class HostedWorkerPostgres(AppWorkerPostgres):
+class Unbound:
+    """For the operator's commands, which install and prune a store and call nothing."""
+
+    def answer(self, call: AppCall) -> AppAnswer:
+        raise ValueError("no app engine is bound")
+
+
+def unbound(_definition: Mapping[str, object]) -> AppEngine:
+    return Unbound()
+
+
+class HostedEnginePostgres(AppEnginePostgres):
     installs_outbox = False
     bounds_inputs = False
 
     def __init__(
         self,
-        worker: Path,
-        source: Path,
         command: PreparedCommand,
+        engine: AppEngine,
         connection: HostedConnection | None,
         principals: Mapping[str, Mapping[str, Any]],
         messaging: _emit.StageTarget | None = None,
         *,
         ddl: tuple[str, ...] = (),
         entitlements: bool = False,
-        allow_ungated_network: bool = False,
     ):
-        super().__init__(
-            source.parent,
-            command,
-            worker,
-            source,
-            allow_ungated_network=allow_ungated_network,
-        )
+        super().__init__(Path(), command, engine)
         if self.channels and messaging is None:
             raise ValueError("emitted channels need the stores schema for messaging")
         if messaging is not None:
@@ -140,11 +142,8 @@ class HostedWorkerPostgres(AppWorkerPostgres):
             found.append(sorted(identity["attributes"].get("groups", [])))
         return found
 
-    def _identity_input(self, call: OperationCall) -> dict[str, Any]:
-        return {
-            "identity": dict(self.principals[call.actor.subject]),
-            "now": datetime.now(UTC).isoformat(),
-        }
+    def _person(self, call: OperationCall) -> Mapping[str, Any]:
+        return dict(self.principals[call.actor.subject])
 
 
-__all__ = ["HostedWorkerPostgres", "require_tls_dsn"]
+__all__ = ["HostedEnginePostgres", "Unbound", "require_tls_dsn", "unbound"]

@@ -28,11 +28,11 @@ def payload(
             (MAX_ROWS + 1,),
         ).fetchall()
         if len(result) > MAX_ROWS:
-            raise SnapshotLimit(f"{record['id']}: local worker table limit exceeded")
+            raise SnapshotLimit(f"{record['id']}: table limit exceeded")
         tables.append({"record": record["id"], "rows": [row[0] for row in result]})
     raw = json.dumps({**call, "records": tables}).encode()
     if len(raw) > MAX_MESSAGE:
-        raise SnapshotLimit("prepared worker inputs exceed limit")
+        raise SnapshotLimit("the application's rows exceed the limit")
     return raw
 
 
@@ -52,5 +52,5 @@ def check(
     )
     if len(snapshot) > MAX_MESSAGE - INPUT_RESERVE:
         raise SnapshotLimit(
-            "prepared worker inputs exceed limit with 64 KiB reserved for operation inputs"
+            "the application's rows exceed the limit with 64 KiB reserved for operation inputs"
         )

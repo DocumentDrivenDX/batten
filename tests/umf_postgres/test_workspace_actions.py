@@ -15,7 +15,8 @@ from batten.postgres.messaging import COMPONENT as MESSAGING
 from batten.postgres.messaging import PostgresMessageStore, StageTarget
 from batten.umf_postgres.hosted import HostedConnection, root_store
 from batten.umf_postgres.local._emit import requirements
-from batten.umf_postgres.local.app_worker import MULTI_FORMAT
+from batten.umf_postgres.local.app_engine import FORMAT
+from batten.umf_postgres.local.hosted_engine import Unbound
 from batten.umf_postgres.local.prepared import PreparedCommand
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
@@ -117,7 +118,7 @@ async def app(tmp_path: Path) -> ScriptedHosted:
             db.execute(SCHEMA)
         STATE["dsn"] = dsn
     value = {
-        "format": MULTI_FORMAT,
+        "format": FORMAT,
         "records": RECORDS,
         "operations": ["submit"],
         "actors": [],
@@ -125,9 +126,8 @@ async def app(tmp_path: Path) -> ScriptedHosted:
     }
     people = {"ana": {"id": "ana", "key": "ana", "roles": []}}
     found = ScriptedHosted(
-        tmp_path / "w.mjs",
-        tmp_path / "s.json",
         PreparedCommand("0" * 64, value),
+        Unbound(),
         HostedConnection(STATE["dsn"]),
         people,
         StageTarget(STORE, "release-1"),

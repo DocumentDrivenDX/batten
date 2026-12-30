@@ -61,7 +61,7 @@ def _shown(display: str) -> bool:
     )
 
 
-def worker_groups(names: GroupNames, groups: Mapping[str, str]) -> list[str]:
+def app_groups(names: GroupNames, groups: Mapping[str, str]) -> list[str]:
     if names is None:
         return []
     if names == WORKSPACE:
@@ -140,5 +140,5 @@ __all__ = [
     "displays",
     "group_names",
     "without_reads",
-    "worker_groups",
+    "app_groups",
 ]

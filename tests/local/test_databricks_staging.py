@@ -4,15 +4,15 @@ from batten.hosting.databricks._capabilities import MessagingOperator
 from batten.hosting.databricks._composition import bind_staging
 from batten.messaging import Limits
 from batten.messaging.codecs import JsonUtf8Codec
-from batten.umf_postgres.local.app_worker import AppWorkerPostgres
+from batten.umf_postgres.local.app_engine import AppEnginePostgres
 
 
 async def granted(resource: str) -> str:
     return "approved"
 
 
-def test_the_worker_gets_the_stage_gate_and_the_operators_message_limits() -> None:
-    worker = AppWorkerPostgres.__new__(AppWorkerPostgres)
+def test_the_store_gets_the_stage_gate_and_the_operators_message_limits() -> None:
+    worker = AppEnginePostgres.__new__(AppEnginePostgres)
     worker.stage_gate, worker.message_limits = None, None
     bounds = Limits(max_payload_bytes=64)
     operator = MessagingOperator({"json": JsonUtf8Codec()}, frozenset(), bounds)
@@ -24,7 +24,7 @@ def test_the_worker_gets_the_stage_gate_and_the_operators_message_limits() -> No
 def test_without_an_operator_the_defaults_stand_and_other_providers_are_untouched() -> (
     None
 ):
-    worker = AppWorkerPostgres.__new__(AppWorkerPostgres)
+    worker = AppEnginePostgres.__new__(AppEnginePostgres)
     worker.stage_gate, worker.message_limits = None, None
     bind_staging(worker, granted, None)
     assert (worker.stage_gate, worker.message_limits) == (granted, None)

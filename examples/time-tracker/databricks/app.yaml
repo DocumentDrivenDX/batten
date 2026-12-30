@@ -1,8 +1,7 @@
 command:
   - python
   - -P
-  - -m
-  - batten.hosting.databricks
+  - run.py
   - time-tracker.bab
   - deployment
 env:

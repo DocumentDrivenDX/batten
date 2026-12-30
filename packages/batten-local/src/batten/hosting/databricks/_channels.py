@@ -8,14 +8,6 @@ from batten.umf_postgres.local.prepared import PreparedCommand
 
 from ._stores_binding import StoresPlan
 
-PROFILE = "umf.app.hosted-postgres/1"
-PROFILE_2 = "umf.app.hosted-postgres/2"
-LOCAL_2 = "umf.app.local-postgres/2"
-
-
-def profile_of(command: PreparedCommand) -> str:
-    return PROFILE_2 if command.value["format"] == LOCAL_2 else PROFILE
-
 
 def declared_settings(
     extras: Mapping[str, dict[str, Any]],

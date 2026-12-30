@@ -64,16 +64,15 @@ def release(tmp_path: Path) -> Deployment:
         "extensions": {"umf.app": {"roles": [{"id": "member"}, {"id": "admin"}]}},
     }).encode()
     prepared = json.dumps({
-        "format": "umf.app.local-postgres/1",
+        "format": "umf.app.postgres/1",
         "sourceSha256": pin("example.app", source)["sha256"],
         "operations": ["read", "write"],
     }).encode()
     manifest = json.dumps({
-        "format": "batten.bundle/2",
+        "format": "batten.bundle/3",
         "application": {**pin("example.app", source), "path": "application.umf.json"},
         "prepared": {
             "prepared.json": pin("prepared.json", prepared)["sha256"],
-            "worker.mjs": pin("worker.mjs", b"w")["sha256"],
         },
     })
     archive = tmp_path / "app.bab"
@@ -81,8 +80,7 @@ def release(tmp_path: Path) -> Deployment:
         bundle.writestr("manifest.json", manifest)
         bundle.writestr("application.umf.json", source)
         bundle.writestr("prepared.json", prepared)
-        bundle.writestr("worker.mjs", b"w")
-    for name in ("worker.mjs", "app.js", "app.css"):
+    for name in ("app.js", "app.css"):
         (tmp_path / name).write_bytes(f"hosted {name}".encode())
     user = "user:person@example.org"
     (tmp_path / "identities.json").write_text(

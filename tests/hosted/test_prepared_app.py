@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -9,7 +10,8 @@ import psycopg
 import pytest
 from batten.contracts import Actor, OperationCall
 from batten.umf_postgres.hosted import HostedConnection
-from batten.umf_postgres.local.hosted_worker import HostedWorkerPostgres
+from batten.umf_postgres.local.app_engine import FORMAT
+from batten.umf_postgres.local.hosted_engine import HostedEnginePostgres, Unbound
 from batten.umf_postgres.local.prepared import PreparedCommand
 from hosted_fixtures import lakebase_fake
 from lakebase_fake import APP, LakebaseFake
@@ -34,6 +36,7 @@ def command() -> PreparedCommand:
     return PreparedCommand(
         hashlib.sha256(b"fabricated prepared command").hexdigest(),
         {
+            "format": FORMAT,
             "physical": json.loads(MODEL.read_text()),
             "seed": [],
             "targetTable": "entries",
@@ -49,16 +52,13 @@ def command() -> PreparedCommand:
     )
 
 
-def worker(
-    tmp_path: Path, runtime: HostedConnection | None, *, entitlements: bool = False
-) -> HostedWorkerPostgres:
-    (tmp_path / "w.mjs").write_text("// not run")
-    (tmp_path / "a.json").write_text("{}")
+def application(
+    runtime: HostedConnection | None, *, entitlements: bool = False
+) -> HostedEnginePostgres:
     manifest = command()
-    return HostedWorkerPostgres(
-        tmp_path / "w.mjs",
-        tmp_path / "a.json",
+    return HostedEnginePostgres(
         manifest,
+        Unbound(),
         runtime,
         PEOPLE,
         ddl=tuple(compile_install_statements(manifest)),
@@ -91,7 +91,7 @@ def test_the_preflight_reports_codes_and_creates_nothing(
     lakebase_fake: LakebaseFake, tmp_path: Path
 ) -> None:
     with lakebase_fake.database() as name:
-        report = worker(tmp_path, None).check(lakebase_fake.provisioning_dsn(name), APP)
+        report = application(None).check(lakebase_fake.provisioning_dsn(name), APP)
         assert report["server_major"] == 18
         assert report["createrole"] is True and report["superuser"] is False
         assert report["databricks_superuser"] is False
@@ -109,7 +109,7 @@ def test_provisioning_creates_the_roles_and_a_non_inheriting_membership(
 ) -> None:
     with lakebase_fake.database() as name:
         dsn = lakebase_fake.provisioning_dsn(name)
-        provider = worker(tmp_path, runtime(lakebase_fake, name))
+        provider = application(runtime(lakebase_fake, name))
         provider.provision(dsn, APP, seed=False)
         assert memberships(lakebase_fake, APP) == SESSION_ROLES
         assert set(provider.check(dsn, APP)["guard_roles"].values()) == {"exact"}
@@ -120,7 +120,7 @@ def test_only_a_release_with_entitlements_gets_the_batch_role(
 ) -> None:
     with lakebase_fake.database() as name:
         dsn = lakebase_fake.provisioning_dsn(name)
-        provider = worker(tmp_path, None, entitlements=True)
+        provider = application(None, entitlements=True)
         provider.provision(dsn, APP, seed=False)
         assert memberships(lakebase_fake, APP) == [
             ("batten_guard_batch", False, True),
@@ -140,7 +140,7 @@ def test_adopted_roles_are_verified_not_created(
         with psycopg.connect(dsn, autocommit=True) as db:
             for role in ("owner", "runner", "batch"):
                 db.execute(f"CREATE ROLE batten_guard_{role} NOLOGIN")
-        worker(tmp_path, None).provision(dsn, APP, seed=False, adopt_roles=True)
+        application(None).provision(dsn, APP, seed=False, adopt_roles=True)
         assert memberships(lakebase_fake, APP) == SESSION_ROLES
 
 
@@ -154,7 +154,7 @@ def test_an_adopted_role_with_extra_attributes_is_refused(
             db.execute("CREATE ROLE batten_guard_runner LOGIN")
             db.execute("CREATE ROLE batten_guard_batch NOLOGIN")
         with pytest.raises(ValueError, match="adopted guard role"):
-            worker(tmp_path, None).provision(dsn, APP, seed=False, adopt_roles=True)
+            application(None).provision(dsn, APP, seed=False, adopt_roles=True)
 
 
 def test_adopting_missing_roles_is_refused(
@@ -162,7 +162,7 @@ def test_adopting_missing_roles_is_refused(
 ) -> None:
     with lakebase_fake.database() as name:
         with pytest.raises(ValueError, match="adopted guard role"):
-            worker(tmp_path, None).provision(
+            application(None).provision(
                 lakebase_fake.provisioning_dsn(name), APP, seed=False, adopt_roles=True
             )
 
@@ -171,7 +171,7 @@ async def test_the_runtime_checks_its_installation_over_tls(
     lakebase_fake: LakebaseFake, tmp_path: Path
 ) -> None:
     with lakebase_fake.database() as name:
-        provider = worker(tmp_path, runtime(lakebase_fake, name))
+        provider = application(runtime(lakebase_fake, name))
         provider.provision(lakebase_fake.provisioning_dsn(name), APP, seed=False)
         await provider.prepare()
         other = provider.command
@@ -185,7 +185,7 @@ async def test_an_unreachable_database_is_unavailable_even_for_a_write(
 ) -> None:
     with lakebase_fake.database() as name:
         hosted = runtime(lakebase_fake, name)
-        provider = worker(tmp_path, hosted)
+        provider = application(hosted)
         provider.command.value["actors"] = [{"id": "user:alex@example.org"}]
         lakebase_fake.suspend(refuse=10)
         try:
@@ -198,16 +198,21 @@ async def test_an_unreachable_database_is_unavailable_even_for_a_write(
         assert (outcome.status, outcome.code) == ("unavailable", "provider_unconfirmed")
 
 
-def test_a_statement_failure_after_connecting_stays_uncertain(
+def test_a_statement_failure_before_the_commit_changed_nothing(
     lakebase_fake: LakebaseFake, tmp_path: Path
 ) -> None:
     with lakebase_fake.database() as name:
-        provider = worker(tmp_path, runtime(lakebase_fake, name))
+        provider = application(runtime(lakebase_fake, name))
         call = OperationCall(
-            "submit", {}, Actor("user:alex@example.org"), "k", "invoke"
+            "submit",
+            {},
+            Actor("user:alex@example.org"),
+            "k",
+            "invoke",
+            issued_at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         )
         outcome: Any = provider._execute_app(call, False)
-        assert (outcome.status, outcome.code) == ("uncertain", "provider_unconfirmed")
+        assert outcome.status == "unavailable"
 
 
 __all__ = ["lakebase_fake"]

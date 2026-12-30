@@ -1,9 +1,9 @@
 """A fabricated embedded application's job entry point, for `scripts/workspace_host.py` only.
 
-Its one operation, `write`, is a hook that answers without a worker, so the run leaves the
+Its one operation, `write`, is a hook that answers without the application's engine, so the run leaves the
 host's own audit record as the observable effect. `main` gives `job_main` bindings that read the
 ledger key from the secret scope named in `scope` (written into the wheel when it is built),
-as the job's service principal. The Studio worker is replaced by a stand-in, as in the host
+as the job's service principal. The application's store is replaced by a stand-in, as in the host
 probe App."""
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ class StandIn:
         return None
 
     async def invoke(self, call: OperationCall) -> OperationOutcome:
-        raise RuntimeError("no Studio worker in this probe")
+        raise RuntimeError("no application in this probe")
 
     async def aclose(self) -> None:
         return None

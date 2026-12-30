@@ -5,19 +5,31 @@ README.md. This is an example of the wiring, not an application."""
 
 from __future__ import annotations
 
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Mapping
 from contextlib import asynccontextmanager
 from html import escape
 from pathlib import Path
 from uuid import uuid4
 
-from batten.hosting.databricks.embedded import EmbeddedHost
+from batten.hosting.databricks.embedded import DatabricksBindings, EmbeddedHost
+from batten.umf_postgres.local.app_engine import AppAnswer, AppCall
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, Response
 from starlette.routing import Mount, Route
 
 HERE = Path(__file__).resolve().parent
+
+
+class Engine:
+    """The application's own rules. A real one returns the row changes of an action; Batten applies
+    all of them or none."""
+
+    def __init__(self, definition: Mapping[str, object]) -> None:
+        self.definition = definition
+
+    def answer(self, call: AppCall) -> AppAnswer:
+        return AppAnswer({"ok": True})
 
 
 def create_app(batten: EmbeddedHost) -> Starlette:
@@ -51,7 +63,11 @@ def create_app(batten: EmbeddedHost) -> Starlette:
 
 
 def main() -> None:
-    batten = EmbeddedHost.from_environment(HERE / "app.bab", HERE / "deployment")
+    batten = EmbeddedHost.from_environment(
+        HERE / "app.bab",
+        HERE / "deployment",
+        bindings=DatabricksBindings(engine=Engine),
+    )
     batten.serve(create_app(batten))
 
 

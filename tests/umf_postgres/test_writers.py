@@ -16,7 +16,7 @@ pytestmark = pytest.mark.integration
 async def test_a_writer_that_waited_for_the_lock_is_not_aborted_by_ssi(
     database: str, tmp_path: Path
 ) -> None:
-    one, two = (worker(tmp_path, database, multi=True) for _ in range(2))
+    one, two = (worker(tmp_path, database) for _ in range(2))
     one.raw = reply(SUBMIT[:1])
     two.raw = reply([
         {"record": "week", "kind": "update", "key": "w1", "values": {"state": "x"}}
@@ -45,7 +45,7 @@ async def test_a_writer_that_cannot_get_the_lock_gives_up_with_nothing_started(
 ) -> None:
     import psycopg
 
-    app = worker(tmp_path, database, multi=True)
+    app = worker(tmp_path, database)
     app.lock_wait_ms = 300
     app.raw = reply(SUBMIT[:1])
     with psycopg.connect(database, autocommit=True) as holder:
@@ -61,7 +61,7 @@ async def test_a_connection_lost_at_commit_is_uncertain_and_the_same_key_settles
 ) -> None:
     import psycopg
 
-    app = worker(tmp_path, database, multi=True)
+    app = worker(tmp_path, database)
     app.raw = reply(SUBMIT[:1])
     original = app._write
 

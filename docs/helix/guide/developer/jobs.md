@@ -243,9 +243,10 @@ Anyone who can see a job can read its parameters, so a name that holds a secret 
 deployment that uses `BATTEN_DATABASE_URL` or the permission ledger's key therefore needs compute
 that sets those variables, not serverless, or an entry point of its own that reads them.
 
-The prepared worker also needs `node` on the path and the `pgserver-pg18` wheel. On serverless,
-list both in the job environment's `dependencies`: the PyPI package `nodejs-wheel` supplies
-`node`, and the `pgserver-pg18` wheel is given by its path.
+A prepared application needs its app engine, which is the operator's code, so the ready-made
+`batten-databricks job` command refuses it. Give the job an entry point of your own wheel that calls
+`embedded.job_main` with `DatabricksBindings(engine=...)`. The `pgserver-pg18` wheel must be in the job
+environment's `dependencies`, given by its path.
 
 **Who a job runs as.** The printed definitions set `run_as` to the bound service principal.
 Whoever creates the job needs `servicePrincipal.user` on it. If you create the jobs with
@@ -279,7 +280,7 @@ the operation.
 
 - A local run holds one of the host's `max_concurrency` places until it ends, and closing the host
   waits for it.
-- The prepared worker keeps its own limits: 20 seconds for one evaluation and for one SQL statement.
+- A prepared application keeps its own limits: 10 seconds for one answer of its engine and 20 for one SQL statement.
 - The Databricks job's own limit is ten minutes longer than `timeout_ms`, because it also counts the
   time the compute takes to start.
 
@@ -353,7 +354,7 @@ Only a Python hook can ask. TypeScript hooks are withdrawn (SD-037).
   environment.** On 2026-12-15, before the start check compared every installed distribution with
   the lock (2026-12-23), a declared job and a declared schedule ran on serverless compute as their
   service principal, and Databricks fired the schedule itself. The service-principal identity
-  carries an empty email; whether the generated hosted worker accepts that is unverified. With the
+  carries an empty email; whether an app engine accepts that is its own rule. With the
   start check as it is now, no job has passed it on serverless compute.
 - **The start check refuses serverless.** On 2026-12-25 a declared job of an embedded release
   started from the application's own entry point on serverless environment version 2 (x86-64) and

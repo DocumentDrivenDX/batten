@@ -5,18 +5,15 @@ from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import cast
 
-from batten.capabilities import Hook, StorageBindingConfig
-from batten.capabilities.compose import CapabilityBindings
-from batten.nodehook import node_hook
+from batten.capabilities import StorageBindingConfig
 from batten.storage import Limits, StorageError, StorageProvider, parse_requirements
 from batten.storage.local import create_store, initialize
 
-from ._bundle import HOOK, SETTINGS, parse_json
+from ._bundle import SETTINGS, parse_json
 from ._operations import Slots, parse_slots
-from ._profile import load_profile
 from ._release_entitlements import ReleaseEntitlements
 
-BINDABLE = frozenset({"storage", "secrets", "connections", "directory"})
+BINDABLE = frozenset({"storage", "directory"})
 
 _STORAGE = {
     "max_object_bytes": 64 << 20,
@@ -45,20 +42,12 @@ STORAGE_LIMITS = Limits(**{f.name: _STORAGE[f.name] for f in fields(Limits)})
 
 @dataclass(frozen=True)
 class BundleCapabilities:
-    hooks: Mapping[str, tuple[bytes, str]]
     settings: Mapping[str, object]
     slots: Slots = field(default_factory=dict)
     entitled: ReleaseEntitlements = field(default_factory=ReleaseEntitlements)
 
     @classmethod
-    def read(
-        cls, files: Mapping[str, bytes], pins: Mapping[str, str]
-    ) -> BundleCapabilities:
-        hooks: dict[str, tuple[bytes, str]] = {}
-        for name, content in files.items():
-            found = HOOK.fullmatch(name)
-            if found is not None:
-                hooks[found.group(1)] = (content, pins[name])
+    def read(cls, files: Mapping[str, bytes]) -> BundleCapabilities:
         settings: Mapping[str, object] = {}
         slots: Slots = {}
         entitled = ReleaseEntitlements()
@@ -74,29 +63,7 @@ class BundleCapabilities:
                 raise ValueError(
                     f"the bundled host cannot bind declared capabilities yet: {', '.join(unbound)}"
                 )
-        return cls(hooks, settings, slots, entitled)
-
-    def write_hooks(
-        self,
-        root: Path,
-        *,
-        allow_ungated_network: bool = False,
-        max_message_bytes: int = 1_048_576,
-    ) -> dict[str, Hook]:
-        if not self.hooks:
-            return {}
-        (root / "hooks").mkdir()
-        built: dict[str, Hook] = {}
-        for operation, (content, sha256) in self.hooks.items():
-            path = root / "hooks" / f"{operation}.mjs"
-            path.write_bytes(content)
-            built[operation] = node_hook(
-                path,
-                sha256,
-                allow_ungated_network=allow_ungated_network,
-                max_message_bytes=max_message_bytes,
-            )
-        return built
+        return cls(settings, slots, entitled)
 
     def resources(self) -> list[str]:
         try:
@@ -151,18 +118,3 @@ def bundle_storage(data: Path, resources: Sequence[str]) -> BundleStorage:
         name: create_store(root, STORAGE_LIMITS) for name, root in roots.items()
     }
     return BundleStorage(StorageBindingConfig(providers), roots)
-
-
-def bindings(
-    profile: Sequence[Path], storage: StorageBindingConfig | None
-) -> CapabilityBindings:
-    loaded = load_profile(profile) if profile else None
-    if loaded is not None and (loaded.permissions or loaded.notify):
-        raise ValueError(
-            "the bundled host binds secrets and egress from profiles; not permissions or notify yet"
-        )
-    return CapabilityBindings(
-        secrets=loaded.secrets if loaded else None,
-        egress=loaded.egress if loaded else None,
-        storage=storage,
-    )

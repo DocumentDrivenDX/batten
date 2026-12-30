@@ -13,21 +13,28 @@ POLICY = {"kind": "policy", "profile": "p", "resources": []}
 ROOT = Path(__file__).resolve().parents[2]
 RUNTIME = ROOT / ".cache/prepared-runtime/bin/python"
 PHYSICAL = ROOT / "examples/time-tracker/time-tracker.umf.json"
-WORKER = """import { readFileSync } from "node:fs";
-const call = JSON.parse(readFileSync(0, "utf8"));
-const effects = call.operation === "snapshot" ? [] : [{
-  kind: "insert", record: "entries", values: {
-    id: "new", owner: "batten_guard_runner", task: "written", minutes: 30
-  }
-}];
-process.stdout.write(JSON.stringify({
-  outcome: { ok: true, rows: call.records[0].rows }, effects
-}));
+ENGINE = """
+from batten.umf_postgres.local.app_engine import AppAnswer
+
+class Engine:
+    def __init__(self, definition):
+        pass
+
+    def answer(self, call):
+        effects = [] if call.operation == "snapshot" else [{
+            "kind": "insert", "record": "entries", "values": {
+                "id": "new", "owner": "batten_guard_runner", "task": "written", "minutes": 30
+            }
+        }]
+        return AppAnswer({"ok": True, "rows": call.records["entries"]}, effects)
 """
 
-PROBE = """
+PROBE = (
+    ENGINE
+    + """
 import asyncio
 import sys
+from datetime import UTC, datetime
 from dataclasses import replace
 from importlib.util import find_spec
 from pathlib import Path
@@ -38,13 +45,13 @@ from batten.hosting.databricks import _deployment
 from batten.hosting.databricks._deployment import load
 from batten.hosting.databricks._stage import stage
 from batten.umf_postgres import hosted
-from batten.umf_postgres.local import hosted_worker
+from batten.umf_postgres.local import hosted_engine
 from pgserver.postgres_server import get_server
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 
 # The fixture database is a local Unix socket; the TLS rule belongs to hosted databases.
-hosted.require_tls_dsn = hosted_worker.require_tls_dsn = lambda dsn: dsn
+hosted.require_tls_dsn = hosted_engine.require_tls_dsn = lambda dsn: dsn
 
 
 _deployment.installed = _deployment.locked
@@ -63,15 +70,16 @@ async def replay():
         with psycopg.connect(admin) as connection:
             connection.execute("CREATE ROLE fixture_runtime LOGIN")
         runtime = make_conninfo(admin, user="fixture_runtime")
-        with stage(deployment, runtime) as (provider, _):
+        with stage(deployment, runtime, engine=Engine) as (provider, _):
             provider.provision(admin, "fixture_runtime", seed=True)
             await provider.prepare()
+            now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
             actor = Actor(next(iter(deployment.identities)))
             read = OperationCall("snapshot", {}, actor)
             before = await provider.invoke(read)
             assert before.status == "succeeded"
             assert [row["id"] for row in before.result["rows"]] == ["seed"]
-            call = OperationCall("submit", {}, actor, "a" * 32)
+            call = OperationCall("submit", {}, actor, "a" * 32, issued_at=now)
             assert (await provider.invoke(call)).result["status"] == "applied"
             assert (await provider.invoke(replace(call, phase="observe"))).result["status"] == "recovered"
             assert (await provider.invoke(call)).result["status"] == "recovered"
@@ -90,6 +98,7 @@ async def replay():
 
 asyncio.run(replay())
 """
+)
 
 
 def _release(directory: Path) -> str:
@@ -110,7 +119,7 @@ def _release(directory: Path) -> str:
     source = json.dumps(document).encode()
     digest = hashlib.sha256(source).hexdigest()
     prepared = json.dumps({
-        "format": "umf.app.local-postgres/1",
+        "format": "umf.app.postgres/1",
         "sourceSha256": digest,
         "operations": ["submit"],
         "actors": [{"id": "fixture", "name": "Fixture", "roles": ["member"]}],
@@ -138,10 +147,9 @@ def _release(directory: Path) -> str:
             }
         ],
     }).encode()
-    worker = WORKER.encode()
-    members = {"prepared.json": prepared, "worker.mjs": worker}
+    members = {"prepared.json": prepared}
     manifest = {
-        "format": "batten.bundle/2",
+        "format": "batten.bundle/3",
         "application": {
             "id": document["id"],
             "sha256": digest,
@@ -157,7 +165,6 @@ def _release(directory: Path) -> str:
         archive.writestr("application.umf.json", source)
         for name, body in members.items():
             archive.writestr(name, body)
-    (directory / "worker.mjs").write_bytes(worker)
     (directory / "app.js").write_text("// fixture")
     (directory / "app.css").write_text("/* fixture */")
     identities = directory / "identities.json"
@@ -215,7 +222,7 @@ def test_local_bundle_initializes_from_the_same_plan_in_compiler_free_runtime(
         str(RUNTIME),
         "-I",
         "-c",
-        "from batten.hosting.local._cli import main; main()",
+        ENGINE + "from batten.hosting.local.engine import main\nmain(Engine)",
         "run",
         str(bundle),
         "--data",

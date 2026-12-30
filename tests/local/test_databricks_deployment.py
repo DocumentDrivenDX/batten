@@ -39,20 +39,15 @@ def release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, str]
         "extensions": {"umf.app": {"roles": [{"id": "member"}]}},
     }).encode()
     prepared = json.dumps({
-        "format": "umf.app.local-postgres/1",
+        "format": "umf.app.postgres/1",
         "sourceSha256": pin("example.app", source)["sha256"],
         "operations": ["submit"],
     }).encode()
-    archived_worker = b"original worker"
     manifest = json.dumps({
-        "format": "batten.bundle/2",
+        "format": "batten.bundle/3",
         "application": {**pin("example.app", source), "path": "application.umf.json"},
         "prepared": {
-            name: pin(name, data)["sha256"]
-            for name, data in {
-                "prepared.json": prepared,
-                "worker.mjs": archived_worker,
-            }.items()
+            "prepared.json": pin("prepared.json", prepared)["sha256"],
         },
     })
     archive = directory / "app.bab"
@@ -60,8 +55,7 @@ def release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, str]
         bundle.writestr("manifest.json", manifest)
         bundle.writestr("application.umf.json", source)
         bundle.writestr("prepared.json", prepared)
-        bundle.writestr("worker.mjs", archived_worker)
-    for name in ("worker.mjs", "app.js", "app.css"):
+    for name in ("app.js", "app.css"):
         (directory / name).write_bytes(f"hosted {name}".encode())
     identities = directory / "identities.json"
     identities.write_text(
@@ -86,13 +80,12 @@ def release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, str]
     )
 
 
-def test_deployment_uses_separate_worker_and_rejects_bad_pins(
+def test_deployment_reads_the_release_and_rejects_bad_pins(
     tmp_path: Path, release: tuple[Path, str]
 ) -> None:
     archive, approval = release
     original = archive.read_bytes()
     deployment = load(tmp_path, archive, approval)
-    assert deployment.worker == b"hosted worker.mjs"
     assert deployment.operation_names == ("submit",)
     assert deployment.ddl == ("SELECT 1",)
     assert archive.read_bytes() == original

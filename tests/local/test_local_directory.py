@@ -22,10 +22,7 @@ from batten.contracts import (
 )
 from batten.directory import DirectoryError
 from batten.hosting.local import LocalApplication, LocalRuntime, LocalSettings
-from batten.hosting.local._app_cli import _hooked_host
-from batten.hosting.local._bundle_capabilities import BundleCapabilities, bindings
 from batten.hosting.local._directory import actors_directory
-from batten.hosting.local._observations import LocalObservations
 from batten.runtime import Host
 from test_desk_entitlements import Desk, definition
 
@@ -117,41 +114,6 @@ async def test_an_admin_view_runs_without_a_workspace(tmp_path: Path) -> None:
         assert await ask("ben", "lead") == ("permission_denied", {})
         local.identities.revoke("ben")
         assert (await ask("ana", "ben"))[1]["people"] == [["ben", "Ben Lead", False]]
-
-
-async def test_a_prepared_release_answers_from_its_fixture_actors(
-    tmp_path: Path,
-) -> None:
-    actors = {
-        "ana": {"name": "Ana Lead", "groups": ["leads"], "directory": "all"},
-        "ben": {"name": "Ben Lead"},
-    }
-    identities = LocalIdentities(PEOPLE, max_sessions=4, ttl_seconds=60.0)
-    observations = LocalObservations(tmp_path, ARTIFACT.id, timeout_ms=5_000)
-    host = _hooked_host(
-        ARTIFACT,
-        (FIND,),
-        identities,
-        observations,
-        Nothing(),
-        BundleCapabilities({}, DECLARED),
-        {"find": find},
-        replace(
-            bindings([], None), directory=actors_directory(actors, identities.revoked)
-        ),
-    )
-    ask = asking(host, identities)
-    try:
-        async with host:
-            assert await host.admit(ARTIFACT)
-            both = [["ana", "Ana Lead", True], ["ben", "Ben Lead", True]]
-            assert await ask("ana", "lead") == (
-                None,
-                {"people": both, "groups": ["leads"]},
-            )
-            assert await ask("ben", "lead") == ("permission_denied", {})
-    finally:
-        await observations.aclose()
 
 
 @pytest.mark.parametrize("view", ["everything", "", None, ["all"]])

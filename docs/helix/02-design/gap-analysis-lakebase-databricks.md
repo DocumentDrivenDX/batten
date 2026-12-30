@@ -52,7 +52,7 @@ means tests only. For this record, the 373 unit tests for these areas were run a
 | Lakebase credential and endpoint pin | `lakebase/_credentials.py`, `lakebase/_endpoint.py` | Workspace: a serverless job, then the host App as its service principal (`scripts/workspace_host_build.py` binds it). Not past one token's lifetime |
 | Connection: `verify-full`, fresh password per connect, retry only before a session | `umf_postgres/hosted.py` | Workspace, job |
 | Store pool, runtime role, migrations by a separate identity | `postgres/_source.py`, `postgres/_migrate.py` | Workspace, job and App (52 store tests). The separate-provisioner, privilege and ledger-integrity tests run on local PostgreSQL only |
-| Prepared worker (one release format) | `umf_postgres/local/hosted_worker.py` | Workspace, as an App |
+| Prepared application (one release format) | `umf_postgres/local/hosted_engine.py` | Workspace, as an App, with the Node worker it had then; not run there with an app engine |
 | UMF tables on a hosted database | `umf_postgres/hosted_tables.py` | **Install refused** on the workspace (`external-authority-present`, umf#201). Otherwise a local TLS fake |
 | Identity gate, token check, group roles | `hosting/databricks/identity.py`, `_gate.py` | Workspace, as an App. Removal from a group and nested groups not run |
 | Standalone host, ledger, approval app | `hosting/databricks/__main__.py`, `_capabilities.py`, `approval.py` | Workspace, as Apps, with a stand-in worker. Results were read by hand; the script asserts nothing |

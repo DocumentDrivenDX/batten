@@ -18,7 +18,7 @@ from batten.umf_postgres.local.app_engine import (
 )
 from batten.umf_postgres.local.prepared import PreparedCommand
 from psycopg import sql
-from test_multirow import ISSUED, MULTI_FORMAT, NOW, RECORDS, SUBMIT, rows
+from test_multirow import FORMAT, ISSUED, NOW, RECORDS, SUBMIT, rows
 from test_multirow import database as database
 
 pytestmark = pytest.mark.integration
@@ -39,7 +39,7 @@ def store(
     uri: str,
     decide: Callable[[AppCall], AppAnswer],
     *,
-    profile: str = MULTI_FORMAT,
+    profile: str = FORMAT,
 ) -> tuple[AppEnginePostgres, Engine]:
     engine = Engine(decide)
     value = {
@@ -251,13 +251,13 @@ async def test_an_undeclared_channel_is_refused(database: str, tmp_path: Path) -
     assert rows(database, "week") == [("w1", "open")]
 
 
-def test_only_the_several_changes_profile_takes_an_engine(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="an app engine needs"):
+def test_a_release_of_another_format_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="needs a umf.app.postgres/1 release"):
         store(
             tmp_path,
             "",
             lambda _: AppAnswer({"ok": True}),
-            profile="umf.app.local-postgres/1",
+            profile="umf.app.local-postgres/2",
         )
 
 
@@ -280,7 +280,13 @@ async def test_an_engine_that_hangs_does_not_block_the_next_write(
         # Sent while the first call holds the write lock, and carried out while it still hangs.
         assert (await app.invoke(call("next"))).status == "succeeded"
         assert not hung.done()
-        assert "has not answered submit in 300 ms" in caplog.text
+        # PostgreSQL ends the transaction; a timer of this process writes the log line beside it.
+        for _ in range(100):
+            if "has not answered submit in 300 ms" in caplog.text:
+                break
+            await asyncio.sleep(0.05)
+        else:
+            pytest.fail("the overdue engine was not logged")
     finally:
         release.set()
     # Its late answer is not applied, and the caller can send it again.

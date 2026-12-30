@@ -37,7 +37,8 @@ from batten.umf_postgres.hosted import (
     HostedConnection,
     connect_once,
 )
-from batten.umf_postgres.local.hosted_worker import HostedWorkerPostgres
+from batten.umf_postgres.local.app_engine import FORMAT
+from batten.umf_postgres.local.hosted_engine import HostedEnginePostgres, Unbound
 from batten.umf_postgres.local.prepared import PreparedCommand
 from hosted_fixtures import lakebase_fake
 from lakebase_fake import APP, ENDPOINT, PROVISIONER, LakebaseFake
@@ -364,10 +365,12 @@ def test_every_single_connection_fails_with_a_code(
 ) -> None:
     with lakebase_fake.database() as name:
         wrong = lakebase_fake.conninfo(name, APP) + WRONG
-        worker = HostedWorkerPostgres(
-            tmp_path / "w.mjs",
-            tmp_path / "a.json",
-            PreparedCommand("0" * 64, {"operation": "x", "records": []}),
+        worker = HostedEnginePostgres(
+            PreparedCommand(
+                "0" * 64,
+                {"format": FORMAT, "operation": "x", "records": []},
+            ),
+            Unbound(),
             HostedConnection(wrong),
             {},
             ddl=("SELECT 1",),

@@ -116,17 +116,14 @@ def _check_install_args(args: argparse.Namespace, *, prepared: bool) -> None:
             "prepared initialization requires an approved PostgreSQL install plan"
         )
     if args.shared and (prepared or not args.init):
-        raise ValueError("--shared applies to --init of a bundle without a worker")
+        raise ValueError("--shared applies to --init of a bundle with tables")
 
 
-def _refuse_worker_options(args: argparse.Namespace) -> None:
-    for given, flag in (
-        (args.profile, "--profile"),
-        (args.allow_ungated_network, "--allow-ungated-network"),
-        (args.max_request_bytes is not None, "--max-request-bytes"),
-    ):
-        if given:
-            raise ValueError(f"{flag} applies only to a bundle with a prepared worker")
+def _refuse_app_options(args: argparse.Namespace) -> None:
+    if args.max_request_bytes is not None:
+        raise ValueError(
+            "--max-request-bytes applies only to a bundle with a prepared application"
+        )
 
 
 def _refuse_mcp_options(args: argparse.Namespace, files: set[str]) -> None:
@@ -138,7 +135,7 @@ def _refuse_mcp_options(args: argparse.Namespace, files: set[str]) -> None:
     )
     if args.mcp_catalog is not None and other:
         raise ValueError(
-            "--mcp-catalog serves a bundle without a worker; it takes no "
+            "--mcp-catalog serves a bundle with tables; it takes no "
             "--prepared, --readmit or --operation"
         )
 
@@ -162,7 +159,7 @@ async def _run(args: argparse.Namespace, engine: EngineFactory | None = None) ->
         return await run_bundled_app(args, files, engine)
     if engine is not None:
         raise ValueError("a host with an app engine takes a prepared bundle")
-    _refuse_worker_options(args)
+    _refuse_app_options(args)
     if args.prepared is not None:
         return await run_prepared(args)
     if args.prepared_sha256 is not None or args.actor is not None:
@@ -276,18 +273,6 @@ def main(engine: EngineFactory | None = None) -> None:
         "--postgres-install", type=Path, help="build-issued SQL installation plan"
     )
     run.add_argument("--postgres-install-sha256")
-    run.add_argument(
-        "--profile",
-        type=Path,
-        action="append",
-        help="operator profile layer for secrets and connections (repeatable; later wins)",
-    )
-    run.add_argument(
-        "--allow-ungated-network",
-        action="store_true",
-        help="local development only: run hooks on Node 22.13+ that does not deny the network "
-        "(egress allowlists are then not enforced at the process boundary)",
-    )
     run.add_argument(
         "--max-request-bytes",
         type=int,

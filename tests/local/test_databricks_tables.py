@@ -59,7 +59,7 @@ async def test_the_bundle_says_who_may_call_each_table_operation(
 ) -> None:
     deployment, _, _ = table_deployment(tmp_path)
     assert "refused: edit_request" in capsys.readouterr().err
-    assert deployment.command is None and deployment.worker == b""
+    assert deployment.command is None
     assert {o.id: o.mutation for o in deployment.operations} == {
         "list_requests": False,
         "get_request": False,
@@ -118,7 +118,7 @@ def test_table_commands_are_no_job_functions(
         table_deployment(tmp_path, people=people, jobs=jobs)
 
 
-def test_a_prepared_worker_has_no_batch_tables(tmp_path: Path) -> None:
+def test_a_prepared_application_has_no_batch_tables(tmp_path: Path) -> None:
     declared = {"batch_tables": {"reads": ["list_requests"]}}
     with pytest.raises(ValueError, match="batch_tables needs a deployment that serves"):
         build(tmp_path, None, identities(service=False), declared)
@@ -129,15 +129,15 @@ def test_each_provider_takes_its_own_kind_of_bundle(tmp_path: Path) -> None:
     worker, _, _ = build(tmp_path / "w", None, identities(service=False))
     folder = tmp_path / "t"
     _, _, approval = table_deployment(folder)
-    with pytest.raises(ValueError, match="tables and no worker"):
+    with pytest.raises(ValueError, match="tables and no prepared"):
         load(folder, worker, approval)
 
 
-def test_there_is_no_worker_to_stage_and_the_secrets_are_required(
+def test_there_is_no_application_to_stage_and_the_secrets_are_required(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     deployment, _, _ = table_deployment(tmp_path)
-    with pytest.raises(ValueError, match="has no prepared worker"):
+    with pytest.raises(ValueError, match="has no prepared application"):
         with stage(deployment, ""):
             pytest.fail("staged")
     with pytest.raises(ValueError, match="needs the host material"):

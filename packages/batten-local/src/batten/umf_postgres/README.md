@@ -113,13 +113,13 @@ admission, permission and audit gates:
 `batten.umf_postgres` resolves the batch, command, relationship and table names lazily, so
 importing the package does not load the generated provider.
 
-## Prepared workers
+## Prepared applications
 
 `local.prepared` (`PreparedCommand`, `load_prepared`, `GuardedPostgres`) executes one
-reviewed guarded command pinned by digest in an isolated PostgreSQL store; `local.app_worker`
-(`AppWorkerPostgres`) is its adapter for a trusted application vocabulary worker and needs a
-local Node executable; `local.hosted_worker` (`HostedWorkerPostgres`, `require_tls_dsn`) is
-the external-PostgreSQL binding of that worker.
+reviewed guarded command pinned by digest in an isolated PostgreSQL store; `local.app_engine`
+(`AppEngine`, `AppEnginePostgres`) runs a whole application's actions, decided by a Python engine the
+operator installs; `local.hosted_engine` (`HostedEnginePostgres`, `require_tls_dsn`) is the
+external-PostgreSQL binding of that store.
 
 ## What is not proven
 

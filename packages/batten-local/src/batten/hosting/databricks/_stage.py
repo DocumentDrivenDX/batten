@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Collection, Generator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
@@ -24,8 +25,9 @@ from batten.tables.execution import TableExecution
 from batten.umf_postgres import Identify
 from batten.umf_postgres.hosted import HostedConnection, unreachable
 from batten.umf_postgres.hosted_tables import HostedTables
-from batten.umf_postgres.local.hosted_worker import HostedWorkerPostgres
-from batten.umf_postgres.local.worker_entitlements import worker_entitlements
+from batten.umf_postgres.local.app_engine import AppEngine
+from batten.umf_postgres.local.app_entitlements import app_entitlements
+from batten.umf_postgres.local.hosted_engine import HostedEnginePostgres, unbound
 from batten.umf_postgres.signing import identity_signer
 
 from ._deployment import Deployment
@@ -33,6 +35,7 @@ from ._documents import user_id
 from ._group_names import without_reads
 from ._invited import Doors
 
+Engine = Callable[[Mapping[str, object]], AppEngine]
 Build = Callable[[TablePort, Mapping[str, InstalledPerson]], Execution]
 
 
@@ -41,9 +44,16 @@ def stage(
     deployment: Deployment,
     database: HostedConnection | str,
     people: Mapping[str, Mapping[str, Any]] | None = None,
-) -> Generator[tuple[HostedWorkerPostgres, Path], None, None]:
+    engine: Engine | None = unbound,
+) -> Generator[tuple[HostedEnginePostgres, Path], None, None]:
     if deployment.command is None:
-        raise ValueError("this deployment serves UMF tables and has no prepared worker")
+        raise ValueError(
+            "this deployment serves UMF tables and has no prepared application"
+        )
+    if engine is None:
+        raise ValueError(
+            "the release is a prepared application; the operator must bind its `engine`"
+        )
     hosted = (
         HostedConnection(database) if isinstance(database, str) and database else None
     )
@@ -51,20 +61,15 @@ def stage(
         hosted = database
     with TemporaryDirectory(prefix="batten-databricks-") as directory:
         root = Path(directory)
-        worker = root / "worker.mjs"
-        source = root / "application.umf.json"
-        worker.write_bytes(deployment.worker)
-        source.write_bytes(deployment.source)
         messaging = (
             None
             if deployment.stores is None
             else StageTarget(deployment.stores.schema, deployment.artifact.id)
         )
         yield (
-            HostedWorkerPostgres(
-                worker,
-                source,
+            HostedEnginePostgres(
                 deployment.command,
+                engine(json.loads(deployment.source)),
                 hosted,
                 without_reads(deployment.identities, deployment.group_names)
                 if people is None
@@ -191,7 +196,7 @@ def entitlement_source(
     groups = doors.groups
     if isinstance(provider, ServedApplication):
         return provider.entitlements(groups, doors.permanent_id)
-    return worker_entitlements(
+    return app_entitlements(
         deployment.entitlements, provider, groups, doors.permanent_id
     )
 
@@ -200,7 +205,11 @@ def roster_ids(people: Mapping[str, Mapping[str, Any]]) -> dict[str, str]:
     return {login: user_id(str(entry["id"])) for login, entry in people.items()}
 
 
-def check_execution(deployment: Deployment, build: Build | None) -> None:
+def check_execution(
+    deployment: Deployment, build: Build | None, engine: Engine | None
+) -> None:
+    if engine is not None and deployment.command is None:
+        raise ValueError("`engine` is bound but the release serves UMF tables")
     if deployment.own_operations and build is None:
         raise ValueError(
             "the release declares its own operations; the operator must bind `execution`"
