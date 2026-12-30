@@ -96,7 +96,12 @@ Run that program with the arguments of `batten run`, `--init` and `--readmit` in
 person and their roles, reads the rows, applies every change of the answer or none, and records the
 receipt, in one transaction. Refuse a call with `AppAnswer({"ok": False, "code": "WEEK_CLOSED"})`.
 
-The engine runs with the host's authority and no time limit: a call that never returns blocks every write.
+The engine runs with the host's authority. An answer that takes over 10 seconds is not applied: its
+transaction is ended, waiting writes go through, and the log says `the app engine has not answered ACTION`.
+If the action never answers, its caller waits and it keeps one of the host's four concurrent calls. After
+such a line, restart the host. It waits for the hung call when asked to stop, so kill it. Committed changes and receipts are kept. Then fix that action, or it
+will hang again.
+
 Local host only. Proposed in
 [SD-050](../../02-design/solution-designs/SD-050-an-app-engine-in-the-hosts-process.md).
 

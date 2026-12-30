@@ -95,8 +95,16 @@ class AppEngine(Protocol):
 The engine is reviewed operator code in the host's process, like a Python hook, and has the host's
 authority. The port gives it no connection, but nothing stops its code from opening one: the import
 allow-list of SD-037 section 5 is not built. The Node worker ran under Node's permission model and a
-20-second limit. An engine has neither: **a call that never returns holds the write lock and blocks every
-write until the host is stopped.** An engine must bound its own work.
+20-second limit. An engine has no such permission model, and Python cannot stop a call that never returns.
+
+**A hung call does not keep the write lock.** The transaction is idle while the engine works, so PostgreSQL
+ends it after 10 seconds (`engine_ms`, under the 20 seconds a write waits for the lock). Writes that were
+waiting go through, the host logs which action did not answer, and a late answer is not applied: the caller
+gets `unavailable` and may send the call again.
+
+If the engine never returns, its caller gets no answer and the thread stays. It keeps one of the host's four concurrent calls, and an engine that holds Python's
+interpreter lock slows or stops the whole host. The remedy is to restart the host, which
+[the hosting guide](../../guide/developer/hosting.md) describes.
 
 ## 5. Limits kept from the worker
 
@@ -118,6 +126,8 @@ is a later record; `AppCall.records` would then hold fewer rows, and the port wo
 1. **Where does the studio's engine live:** in Batten, in UMF beside its action runtime, or in a
    distribution of its own that the lock admits? The port is the same for each.
 2. **The profile name.** Slice 1 reads `umf.app.local-postgres/2`, which SD-006 retires with the worker.
-   Does an engine release keep that prepared format or get one of its own?
-3. **Is a limit on an engine's time needed before slice 2?** Python cannot stop a thread, so it would be
-   the engine's to keep, or the host's to answer by restarting.
+   Does an engine release keep that prepared format or get one of its own? Proposed: keep it until slice 3,
+   then rename it. A store does not record the name, only the release's digest and its tables, so a release
+   under a new name with the same tables and receipts re-admits like any other.
+3. **Should a host with a hung call restart itself in slice 2?** Section 4 frees the write lock but not the
+   thread. On Databricks the host could report itself unhealthy after a number of them.
