@@ -1,9 +1,9 @@
 <!-- provider: batten.ontology.arras -->
 <!-- store: An Arras session in the same process (the Databricks path calls an Arras host over HTTP) -->
 <!-- evidence: Tested against Arras-shaped stand-ins; the HTTP path against a fake Arras host; no live Arras -->
-<!-- helix:publish audience=developer page=provider-ontology-arras kind=reference voice=onboarding budget=300 -->
+<!-- helix:publish audience=developer page=provider-ontology-arras kind=reference voice=onboarding budget=300 reviewed=2026-12-30/evaluator-providers-2/dc2f91b1d227c45c -->
 <!-- helix:source packages/batten/src/batten/ontology/arras.py sha256:69438cec59606806 -->
-<!-- helix:source docs/helix/guide/developer/ontology.md sha256:b098da0c6c17eb88 -->
+<!-- helix:source docs/helix/guide/developer/ontology.md sha256:0c0f75e2db833ae8 -->
 <!-- helix:source docs/helix/02-design/contracts/CONTRACT-019-ontology.md sha256:8da416745c36985f -->
 
 # batten.ontology.arras
@@ -19,8 +19,9 @@ imports no Arras module, so Arras is not a dependency of Batten.
 and caches nothing. The application declares `modules`, `actions` and `consistency`.
 
 On Databricks, the operator binds `batten.ontology.arras_http.ArrasHttpBackend` through `ontology_binding(...)`
-(`batten.hosting.databricks._ontology`) with these keys: `host` (one DNS name), `base_path`, `credential_header`,
-`credential_scheme`, `gateway_secret` and `actions` (declared slug to `module/action`).
+(`batten.hosting.databricks._ontology`). Its keys are `host` (one DNS name), `base_path`, `credential_header`,
+`credential_scheme`, `gateway_secret`, `actions` (declared slug to `module/action`), `timeout_ms`, `read_retries`,
+`max_in_flight`, `require_invoke_key` and `max_rows`.
 
 ## Minimal example
 

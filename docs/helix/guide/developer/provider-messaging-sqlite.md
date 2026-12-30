@@ -1,9 +1,9 @@
 <!-- provider: batten.messaging.sqlite -->
 <!-- store: A SQLite file; one writer at a time -->
 <!-- evidence: Local tests; single machine -->
-<!-- helix:publish audience=developer page=provider-messaging-sqlite kind=reference voice=onboarding budget=250 -->
+<!-- helix:publish audience=developer page=provider-messaging-sqlite kind=reference voice=onboarding budget=250 reviewed=2026-12-30/evaluator-providers-1/ad3ec81a06095b56 -->
 <!-- helix:source packages/batten/src/batten/messaging/sqlite.py sha256:f40419c85d717fd0 -->
-<!-- helix:source docs/helix/guide/developer/messaging.md sha256:4f16455c7f8bb0ed -->
+<!-- helix:source docs/helix/guide/developer/messaging.md sha256:61203a3e9907585c -->
 <!-- helix:source docs/helix/02-design/contracts/CONTRACT-007-messaging.md sha256:c7f9ad3eb46ae657 -->
 
 # batten.messaging.sqlite
@@ -12,12 +12,12 @@
 
 ## Configuration
 
-`SqliteMessageStore(path, clock=...)` takes the database file. The operator binds it with `MessagingBindingConfig(store, codecs, reject_reasons, limits)`.
+`SqliteMessageStore(path, clock=...)` takes the database file. The operator binds it with `MessagingBindingConfig(store, codecs, reason_codes, limits)`.
 
 | Argument | Meaning |
 |---|---|
 | `codecs` | One codec per declared profile. `JsonUtf8Codec` is the only codec |
-| `reject_reasons` | The reasons a consumer may give when it rejects a message |
+| `reason_codes` | The reasons a consumer may give when it rejects a message |
 | `Limits` | Bounds for leases held at once and for retention |
 
 `Limits.max_inflight_per_owner` defaults to 1000. `Limits.dedup_ms` sets how long a repeated `message_id` is recognised. `Limits.terminal_retention_ms` defaults to 30 days and is never shorter than `recovery_ms`. The application declares each resource, its `mode` (`queue` or `topic`), its subscriptions, profiles, operations and features.

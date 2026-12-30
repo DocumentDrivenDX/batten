@@ -1,9 +1,9 @@
 <!-- provider: batten.governed.sqlite -->
 <!-- store: A SQLite file with operator-written grants that imitate the platform's -->
 <!-- evidence: Local tests only; it is a test stand-in, not Unity Catalog -->
-<!-- helix:publish audience=developer page=provider-governed-sqlite kind=reference voice=onboarding budget=250 -->
+<!-- helix:publish audience=developer page=provider-governed-sqlite kind=reference voice=onboarding budget=250 reviewed=2026-12-30/evaluator-providers-1/cb8210c9c26ae54d -->
 <!-- helix:source packages/batten/src/batten/governed/sqlite.py sha256:7c672d6784989d01 -->
-<!-- helix:source docs/helix/guide/developer/governed-data.md sha256:57e2d8ff09cbbf6f -->
+<!-- helix:source docs/helix/guide/developer/governed-data.md sha256:72e4c3199da4803c -->
 <!-- helix:source docs/helix/02-design/contracts/CONTRACT-017-governed-data.md sha256:f012389f929d6f76 -->
 
 # batten.governed.sqlite

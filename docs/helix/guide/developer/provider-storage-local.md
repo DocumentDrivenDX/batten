@@ -1,7 +1,7 @@
 <!-- provider: batten.storage.local -->
 <!-- store: A dedicated managed directory on a POSIX filesystem -->
 <!-- evidence: Tested locally on a managed POSIX namespace; no Databricks behavior implied -->
-<!-- helix:publish audience=developer page=provider-storage-local kind=reference voice=onboarding budget=300 -->
+<!-- helix:publish audience=developer page=provider-storage-local kind=reference voice=onboarding budget=300 reviewed=2026-12-30/evaluator-providers-3/d64d284b85b6e49a -->
 <!-- helix:source packages/batten-storage/src/batten/storage/local/__init__.py sha256:199bbd9f724cc16d -->
 <!-- helix:source packages/batten-storage/README.md sha256:cfbf3a254e448480 -->
 <!-- helix:source docs/helix/02-design/contracts/CONTRACT-006-object-storage.md sha256:3cbba7b1dda2b976 -->

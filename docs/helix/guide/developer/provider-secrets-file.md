@@ -1,9 +1,9 @@
 <!-- provider: batten.secrets.file -->
 <!-- store: One file per key in a directory the host chooses -->
 <!-- evidence: Local tests -->
-<!-- helix:publish audience=developer page=provider-secrets-file kind=reference voice=onboarding budget=250 -->
+<!-- helix:publish audience=developer page=provider-secrets-file kind=reference voice=onboarding budget=200 reviewed=2026-12-30/evaluator-providers-3/b821780aaf61576e -->
 <!-- helix:source packages/batten/src/batten/secrets/file.py sha256:216bdf50a0105004 -->
-<!-- helix:source docs/helix/guide/developer/secrets-and-egress.md sha256:1377b4024e0d4ef6 -->
+<!-- helix:source docs/helix/guide/developer/secrets-and-egress.md sha256:aaf3d0896eb3931f -->
 <!-- helix:source docs/helix/02-design/contracts/CONTRACT-028-secrets.md sha256:92b8fd0456b6e1a3 -->
 
 # batten.secrets.file

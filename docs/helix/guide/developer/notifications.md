@@ -1,5 +1,7 @@
 # Notifications
 
+Providers: [`batten.notify.smtp`](provider-notify-smtp.md), [`batten.notify.https`](provider-notify-https.md), [`batten.postgres.notify`](provider-postgres-notify.md). This page is the guide to using the capability; each provider page is the reference for its constructor, settings and limits.
+
 `batten.notify` implements `batten.notify/1`
 ([CONTRACT-022](../../02-design/contracts/CONTRACT-022-notifications.md)): one-way messages
 to a person through a channel the host provides. The application never sees an address, a

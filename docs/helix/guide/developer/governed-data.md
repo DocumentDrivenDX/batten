@@ -1,5 +1,7 @@
 # Governed data
 
+Providers: [`batten.governed.sqlite`](provider-governed-sqlite.md), [`batten.governed.databricks`](provider-governed-databricks.md). This page is the guide to using the capability; each provider page is the reference for its constructor, settings and limits.
+
 `batten.governed` implements `batten.data.catalog/1`
 ([CONTRACT-017](../../02-design/contracts/CONTRACT-017-governed-data.md)): an application
 reads or changes organisation tables as the signed-in person, so the platform's own grants

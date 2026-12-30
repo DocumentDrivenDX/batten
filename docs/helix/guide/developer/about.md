@@ -1,6 +1,6 @@
-<!-- helix:publish audience=developer page=about kind=explanation voice=onboarding budget=600 reviewed=2026-11-03/microsite_dependency_reader/9ee51d5ee1a68955 -->
+<!-- helix:publish audience=developer page=about kind=explanation voice=onboarding budget=600 reviewed=2026-12-30/evaluator-guides/5b7d0b28863b7554 -->
 <!-- helix:source .helix.yml sha256:6747bb82a643f84b -->
-<!-- helix:source docs/helix/site/build.py sha256:df6caec3e056d96f -->
+<!-- helix:source docs/helix/site/build.py sha256:e75a65dd5ad56bf0 -->
 
 # How this guide is made
 

@@ -1,9 +1,9 @@
 <!-- provider: batten.notify.smtp -->
 <!-- store: An SMTP relay, over STARTTLS or implicit TLS -->
 <!-- evidence: Tested against a local sink; no real relay -->
-<!-- helix:publish audience=developer page=provider-notify-smtp kind=reference voice=onboarding budget=250 -->
+<!-- helix:publish audience=developer page=provider-notify-smtp kind=reference voice=onboarding budget=250 reviewed=2026-12-30/evaluator-providers-2/36ab1a6ada9460a6 -->
 <!-- helix:source packages/batten/src/batten/notify/smtp.py sha256:04e42311971688b0 -->
-<!-- helix:source docs/helix/guide/developer/notifications.md sha256:3fa8457ceab7e83d -->
+<!-- helix:source docs/helix/guide/developer/notifications.md sha256:41e7a7eefd5c1642 -->
 <!-- helix:source docs/helix/02-design/contracts/CONTRACT-022-notifications.md sha256:484b150833cde087 -->
 
 # batten.notify.smtp

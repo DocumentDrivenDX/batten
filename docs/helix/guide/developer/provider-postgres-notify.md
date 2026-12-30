@@ -1,9 +1,9 @@
 <!-- provider: batten.postgres.notify -->
 <!-- store: The PostgreSQL send ledger, in the store family's schema -->
 <!-- evidence: Store tests ran on Lakebase (2026-12-09); the host admitting channels over it ran as an App on the dev workspace -->
-<!-- helix:publish audience=developer page=provider-postgres-notify kind=reference voice=onboarding budget=300 -->
+<!-- helix:publish audience=developer page=provider-postgres-notify kind=reference voice=onboarding budget=300 reviewed=2026-12-30/evaluator-providers-2/6f39b77c6049a933 -->
 <!-- helix:source packages/batten-local/src/batten/postgres/notify.py sha256:4e46870f97fafa47 -->
-<!-- helix:source docs/helix/guide/developer/notifications.md sha256:3fa8457ceab7e83d -->
+<!-- helix:source docs/helix/guide/developer/notifications.md sha256:41e7a7eefd5c1642 -->
 <!-- helix:source docs/helix/02-design/contracts/CONTRACT-022-notifications.md sha256:484b150833cde087 -->
 
 # batten.postgres.notify

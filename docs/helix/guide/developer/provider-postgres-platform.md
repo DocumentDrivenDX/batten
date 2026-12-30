@@ -1,9 +1,9 @@
 <!-- provider: batten.postgres.platform -->
 <!-- store: PostgreSQL ledger tables with append-only requests and receipts -->
 <!-- evidence: Store tests ran on Lakebase (2026-12-09); batten-databricks platform and this ledger have not run together on a workspace -->
-<!-- helix:publish audience=developer page=provider-postgres-platform kind=reference voice=onboarding budget=250 -->
+<!-- helix:publish audience=developer page=provider-postgres-platform kind=reference voice=onboarding budget=250 reviewed=2026-12-30/evaluator-providers-2/14e8fd5dec5f2bfd -->
 <!-- helix:source packages/batten-local/src/batten/postgres/platform.py sha256:707eb78343e59a09 -->
-<!-- helix:source docs/helix/guide/developer/platform-assets.md sha256:cced7922d7f19999 -->
+<!-- helix:source docs/helix/guide/developer/platform-assets.md sha256:7e630819266b2d79 -->
 <!-- helix:source docs/helix/02-design/contracts/CONTRACT-010-platform-assets.md sha256:b02cf079098d4ad1 -->
 
 # batten.postgres.platform

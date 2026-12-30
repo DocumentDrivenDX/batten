@@ -1,9 +1,9 @@
 <!-- provider: batten.realtime.sse -->
 <!-- store: In memory in one process; no relay -->
 <!-- evidence: Local tests; one process only -->
-<!-- helix:publish audience=developer page=provider-realtime-sse kind=reference voice=onboarding budget=300 -->
+<!-- helix:publish audience=developer page=provider-realtime-sse kind=reference voice=onboarding budget=300 reviewed=2026-12-30/evaluator-providers-3/4e8f6b9ee10fcee2 -->
 <!-- helix:source packages/batten/src/batten/realtime/sse.py sha256:01028178d1ee994b -->
-<!-- helix:source docs/helix/guide/developer/realtime.md sha256:cd421ca4058863b6 -->
+<!-- helix:source docs/helix/guide/developer/realtime.md sha256:35ca77a296ca564d -->
 <!-- helix:source docs/helix/02-design/contracts/CONTRACT-023-realtime.md sha256:2eb450acdc61ba04 -->
 
 # batten.realtime.sse

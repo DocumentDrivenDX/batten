@@ -1,9 +1,9 @@
 <!-- provider: batten.jobs.sqlite -->
 <!-- store: A SQLite file (data/jobs.sqlite3) plus a supervisor loop inside the local host -->
 <!-- evidence: Local tests; safe across processes on one machine -->
-<!-- helix:publish audience=developer page=provider-jobs-sqlite kind=reference voice=onboarding budget=300 -->
+<!-- helix:publish audience=developer page=provider-jobs-sqlite kind=reference voice=onboarding budget=250 reviewed=2026-12-30/evaluator-providers-1/99bd6be938990065 -->
 <!-- helix:source packages/batten/src/batten/jobs/sqlite.py sha256:688ea5bdf2a8aa13 -->
-<!-- helix:source docs/helix/guide/developer/jobs.md sha256:b91b97b59dddd918 -->
+<!-- helix:source docs/helix/guide/developer/jobs.md sha256:a2d2960d0fc4fe1a -->
 <!-- helix:source docs/helix/02-design/contracts/CONTRACT-020-scheduled-jobs.md sha256:3a26fd1c46d20ac5 -->
 <!-- helix:source docs/helix/02-design/contracts/CONTRACT-021-background-runs.md sha256:f8385d388da39e54 -->
 
@@ -41,8 +41,6 @@ The supervisor runs inside the host, so a test opens the host and lets it tick. 
 
 ## Known limits
 
-- A run does not use the authority of the person who started it. It uses the application's own authority, and `started_by` is for audit only.
-- `LocalRuntime.open()` fails runs a dead process left running as `interrupted`. It never re-runs them, because the function may not be idempotent.
-- If the subject is revoked or loses the operation, schedules suspend with `access_lost`.
 - SQLite is a single-machine store.
 - No cron command ships, and owner confirmation of a schedule is not built.
+- Run authority, `interrupted` runs and `access_lost` suspension are rules of the capability: see [Scheduled jobs](jobs.md#what-a-run-executes).

@@ -1,9 +1,9 @@
 <!-- provider: batten.directory.memory -->
 <!-- store: An in-memory directory built from fixture people and groups -->
 <!-- evidence: Local tests; no Databricks provider exists -->
-<!-- helix:publish audience=developer page=provider-directory-memory kind=reference voice=onboarding budget=300 -->
+<!-- helix:publish audience=developer page=provider-directory-memory kind=reference voice=onboarding budget=250 reviewed=2026-12-30/evaluator-providers-1/63b1fd39693a742b -->
 <!-- helix:source packages/batten/src/batten/directory/memory.py sha256:d24106b002f1635d -->
-<!-- helix:source docs/helix/guide/developer/identity-directory.md sha256:28433d38498cb668 -->
+<!-- helix:source docs/helix/guide/developer/identity-directory.md sha256:cb69b36f06773306 -->
 <!-- helix:source docs/helix/02-design/contracts/CONTRACT-036-identity-directory.md sha256:a87ae6e1a60363a1 -->
 
 # batten.directory.memory
@@ -36,7 +36,7 @@ LocalApplication(
 )
 ```
 
-Ana sees everyone. Ben sees only their own entry and groups and is refused the rest. See [Identity directory](identity-directory.md).
+Ana sees everyone. Ben sees only their own entry and groups and is refused the rest.
 
 ## Local testing
 
@@ -47,6 +47,5 @@ This provider is its own test double. Sign in as each fixture person to test a v
 
 - No Databricks provider exists. The Databricks hosts refuse an application that declares `directory`, and the refusal
   names it. It waits for a workspace check (SD-028 section 8).
-- Only Python hooks reach the port. Every call from a job is `no_person`.
-- Giving someone access does not admit them: a person who is not on the host's roster still cannot sign in.
-- A listing stops at 1,000 entries with `truncated`. One invocation may make 10 calls and read 500 entries.
+- The directory holds fixture people and groups in memory. Call-level rules, such as listing caps, jobs and admission,
+  are in [Identity directory](identity-directory.md).

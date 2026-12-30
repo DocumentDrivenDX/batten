@@ -1,9 +1,9 @@
 <!-- provider: batten.vector.sqlite -->
 <!-- store: A SQLite file; exact ranking by scanning the collection -->
 <!-- evidence: Local tests; single machine -->
-<!-- helix:publish audience=developer page=provider-vector-sqlite kind=reference voice=onboarding budget=200 -->
+<!-- helix:publish audience=developer page=provider-vector-sqlite kind=reference voice=onboarding budget=200 reviewed=2026-12-30/evaluator-providers-3/febe339520a4e068 -->
 <!-- helix:source packages/batten/src/batten/vector/sqlite.py sha256:1346cf27676d43c2 -->
-<!-- helix:source docs/helix/guide/developer/vector-search.md sha256:b47be847627f8a32 -->
+<!-- helix:source docs/helix/guide/developer/vector-search.md sha256:f6b1975e999379e0 -->
 <!-- helix:source docs/helix/02-design/contracts/CONTRACT-026-vector-search.md sha256:13161f6cbfe86e41 -->
 
 # batten.vector.sqlite

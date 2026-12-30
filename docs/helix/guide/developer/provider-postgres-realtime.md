@@ -1,9 +1,9 @@
 <!-- provider: batten.postgres.realtime -->
 <!-- store: A PostgreSQL table that each instance polls -->
 <!-- evidence: Relay store tests ran on Lakebase (2026-12-09); the relay also ran in an App; a declared channel has not run on a workspace -->
-<!-- helix:publish audience=developer page=provider-postgres-realtime kind=reference voice=onboarding budget=300 -->
+<!-- helix:publish audience=developer page=provider-postgres-realtime kind=reference voice=onboarding budget=300 reviewed=2026-12-30/evaluator-providers-3/0f5fc3ea926680f5 -->
 <!-- helix:source packages/batten-local/src/batten/postgres/realtime.py sha256:8121a2290487ff6f -->
-<!-- helix:source docs/helix/guide/developer/realtime.md sha256:cd421ca4058863b6 -->
+<!-- helix:source docs/helix/guide/developer/realtime.md sha256:35ca77a296ca564d -->
 <!-- helix:source docs/helix/02-design/contracts/CONTRACT-023-realtime.md sha256:2eb450acdc61ba04 -->
 
 # batten.postgres.realtime

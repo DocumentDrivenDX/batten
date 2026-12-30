@@ -1,9 +1,9 @@
 <!-- provider: batten.model.https -->
 <!-- store: A language model provider's HTTPS API, through the egress transport -->
 <!-- evidence: Tested against fakes of the wire formats; no live service -->
-<!-- helix:publish audience=developer page=provider-model-https kind=reference voice=onboarding budget=300 -->
+<!-- helix:publish audience=developer page=provider-model-https kind=reference voice=onboarding budget=300 reviewed=2026-12-30/evaluator-providers-1/b5ae85690cfec18a -->
 <!-- helix:source packages/batten/src/batten/model/https.py sha256:1064572c59f3fc49 -->
-<!-- helix:source docs/helix/guide/developer/ai-model.md sha256:6fec8b4520cc7121 -->
+<!-- helix:source docs/helix/guide/developer/ai-model.md sha256:b8a3039c47a5b872 -->
 <!-- helix:source docs/helix/02-design/contracts/CONTRACT-024-ai-model.md sha256:273ad3e1902451cb -->
 
 # batten.model.https
@@ -43,8 +43,6 @@ Any object with `async complete(request) -> Reply` is a backend, so tests bind a
 
 ## Known limits
 
-- Text completion only: no embeddings, streaming, tool use or images.
-- Each call reserves an estimate (characters divided by four plus the output cap) and settles what it used. A call that fails before the provider answers costs nothing.
+- Each call reserves an estimate and settles what it used. A call that fails before the provider answers costs nothing.
 - Spend is in memory and forgotten on restart. On Databricks, list `model` in the stores binding's `components` and every instance shares one budget in `model_spend`, through `batten.postgres.model.PostgresSpend`. When that table cannot be reached, calls are refused before they are sent.
-- An alias bound with `identity="caller"` is for agents only. `complete` refuses it.
-- Structured output is checked against a small JSON Schema subset: `type`, `properties`, `required`, `items`, `enum` and `additionalProperties`.
+- The call-level rules, such as text-only completion and agent-only `caller` aliases, are in [AI model](ai-model.md#limits).

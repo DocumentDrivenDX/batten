@@ -1,7 +1,7 @@
 <!-- provider: batten.databricks.volumes -->
 <!-- store: A Unity Catalog volume, through the Files API -->
 <!-- evidence: Files API 2.0 ran on the dev workspace; 3.0 features unproven there and refused; fake Files API in CI -->
-<!-- helix:publish audience=developer page=provider-databricks-volumes kind=reference voice=onboarding budget=450 -->
+<!-- helix:publish audience=developer page=provider-databricks-volumes kind=reference voice=onboarding budget=500 reviewed=2026-12-30/evaluator-providers-1/3f83057689d2c031 -->
 <!-- helix:source packages/batten-storage/src/batten/databricks/volumes/__init__.py sha256:e3cb7f15c4cb5b9c -->
 <!-- helix:source packages/batten-storage/README.md sha256:cfbf3a254e448480 -->
 <!-- helix:source docs/helix/02-design/contracts/CONTRACT-006-object-storage.md sha256:3cbba7b1dda2b976 -->
@@ -44,7 +44,7 @@ This follows the binding in `tests/local/test_databricks_files.py`, which uses t
 `cursor_ttl_seconds`, `operation_timeout_ms`, `max_transfer_buffer_bytes`, `max_active_transfers`, `max_parts`,
 `max_part_bytes`, `max_active_uploads`, `max_retained_uploads`, `upload_ttl_seconds`, `max_parallel_parts`,
 `max_backend_requests_per_page`, `max_page_buffer_bytes` and `max_retry_attempts`. A missing or extra field refuses the binding. The storage schema
-(`docs/helix/02-design/schemas/storage.schema.json`) lists `authority_ref` as required; the code defaults it to `person`.
+(`docs/helix/02-design/schemas/storage.schema.json`) lists `authority_ref` as required and has no `files_api` key; the code defaults `authority_ref` to `person` and accepts `files_api`.
 
 ## Local testing
 
@@ -67,4 +67,4 @@ assumption about the service is a named switch there. The probes P1 to P14 in
   `python -m batten.hosting.databricks._sweep` (report only unless `--apply`).
 - Keys containing a tab, or ending in a dot, are refused by the service.
 
-See [Move files](hosting.md#move-files) for uploads and downloads through the host.
+See [Move files](hosting-local.md#move-files) for uploads and downloads through the host.

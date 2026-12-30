@@ -1,9 +1,9 @@
 <!-- provider: batten.services.sqlite -->
 <!-- store: A SQLite file on one machine -->
 <!-- evidence: Local tests -->
-<!-- helix:publish audience=developer page=provider-services-sqlite kind=reference voice=onboarding budget=250 -->
+<!-- helix:publish audience=developer page=provider-services-sqlite kind=reference voice=onboarding budget=200 reviewed=2026-12-30/evaluator-providers-3/4b45a4351ff218ce -->
 <!-- helix:source packages/batten/src/batten/services/sqlite.py sha256:e538bafedaefc1c1 -->
-<!-- helix:source docs/helix/guide/developer/service-binding.md sha256:672f6006140c4df2 -->
+<!-- helix:source docs/helix/guide/developer/service-binding.md sha256:26949c1693c6f01c -->
 <!-- helix:source docs/helix/02-design/contracts/CONTRACT-009-service-discovery-and-binding.md sha256:b5093c857dc272d5 -->
 
 # batten.services.sqlite

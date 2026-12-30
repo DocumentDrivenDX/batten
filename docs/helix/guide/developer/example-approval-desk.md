@@ -1,4 +1,4 @@
-<!-- helix:publish audience=developer page=example-approval-desk kind=tutorial voice=onboarding budget=650 -->
+<!-- helix:publish audience=developer page=example-approval-desk kind=tutorial voice=onboarding budget=650 reviewed=2026-12-30/evaluator-guides/4d25fa9cf6ceff60 -->
 <!-- helix:source README.md sha256:230a5039816ebdd2 -->
 <!-- helix:source examples/approval-desk/README.md sha256:05b486a10ffcc570 -->
 <!-- helix:source examples/approval-desk/web/index.html sha256:7cf947fe25ad94c0 -->
@@ -29,7 +29,7 @@ The root page lists the apps the host serves. Choose Approval desk.
 
 ## 2. Submit as Alex
 
-Choose Alex in Local identity. Enter a fabricated summary in Request summary and select Submit for review. Select the pending request to inspect its current revision.
+Choose Alex in Local identity. Enter a fabricated summary in Request summary and select "Submit for review". Select the pending request to inspect its current revision.
 
 ## 3. Revise before deciding
 
@@ -37,18 +37,22 @@ As Alex, change the pending summary and select Save changes. The requester can e
 
 ## 4. Review as Blake
 
-Switch to Blake, the independent reviewer. Refresh and inspect the current request, then select Approve request or Reject request. A decision based on an older revision must refuse.
+Switch to Blake, the independent reviewer. Refresh and inspect the current request, then select Approve request or Reject request. A decision based on an older revision is refused; step 6 shows it.
 
-## 5. Inspect the original outcome
+## 5. Inspect the final state
 
-Confirm the final state and decision identity. If a response is lost, use Check original outcome with the retained attempt rather than submitting a fresh command. The Batten brand returns to the registry.
+Confirm the final state and the identity that decided. Select the Batten brand in the top bar to return to the registry.
 
-## Check authority and recovery
+## 6. Check who may decide
 
-Repeat inspection as an anonymous, foreign or revoked actor. No private result or unauthorized mutation should appear. If an operation may have taken effect, inspect its original identity and keep the uncertainty until the result is known.
+Submit another request as Alex. Switch to Casey, a requester who is not in the `reviewers` group: the desk offers no Approve request or Reject request button.
+
+To see the stale-decision refusal, open the desk in a second browser profile as Blake and inspect that pending request. In the first profile, as Alex, change its summary. Then, as Blake, select Approve request: the decision names the older revision and is refused. Refresh, inspect the new revision and decide again.
+
+If a response is lost, the page offers Check original outcome. It queries the original attempt rather than submitting a new command.
 
 ## Where to go next
 
-The approval desk binds the tables provider, [batten.umf_postgres](provider-umf-postgres.md), and local identities from [batten.asgi](provider-asgi.md). To add secrets, jobs, notifications, messaging or the other capabilities, pick a provider on the [Providers](providers.html) page. Each provider page shows its configuration and a local stand-in for tests.
+The approval desk binds the tables provider, [batten.umf_postgres](provider-umf-postgres.md), and local identities from [batten.asgi](provider-asgi.md). To add secrets, jobs, notifications, messaging or the other capabilities, pick a provider on the [Providers](providers.md) page. Each provider page shows its configuration and a local stand-in for tests.
 
 Read the [example app README](https://github.com/DocumentDrivenDX/batten/blob/main/examples/approval-desk/README.md), [compose an application](composition.md), or [choose a host](hosting.md).

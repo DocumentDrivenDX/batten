@@ -1,9 +1,9 @@
 <!-- provider: batten.postgres.services -->
 <!-- store: PostgreSQL tables with immutable revisions and an append-only activation log -->
 <!-- evidence: Store tests ran on Lakebase (2026-12-09); the host has not served it on a workspace -->
-<!-- helix:publish audience=developer page=provider-postgres-services kind=reference voice=onboarding budget=200 -->
+<!-- helix:publish audience=developer page=provider-postgres-services kind=reference voice=onboarding budget=200 reviewed=2026-12-30/evaluator-providers-3/b7ef70936b71ac50 -->
 <!-- helix:source packages/batten-local/src/batten/postgres/services.py sha256:26574b25146b8abc -->
-<!-- helix:source docs/helix/guide/developer/service-binding.md sha256:672f6006140c4df2 -->
+<!-- helix:source docs/helix/guide/developer/service-binding.md sha256:26949c1693c6f01c -->
 <!-- helix:source docs/helix/02-design/contracts/CONTRACT-009-service-discovery-and-binding.md sha256:b5093c857dc272d5 -->
 
 # batten.postgres.services

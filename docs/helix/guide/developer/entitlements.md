@@ -122,7 +122,7 @@ between two decisions, so a changed row takes effect at the next call.
 ## In an agent session
 
 `batten.tether` asks the same question for agents. An application can start a session about some
-resources ([Run agents on Databricks](hosting.md#run-agents-on-databricks)). At every gate the
+resources ([Run agents on Databricks](hosting-databricks.md#run-agents-on-databricks)). At every gate the
 person must still be allowed `held_action` (`read` unless declared) on each of them; a running turn
 may reuse an allowed answer for less than one second (below). A tool call on a record is refused as
 `outside_scope` unless the record, or one of its parents, is one of those resources, and as above

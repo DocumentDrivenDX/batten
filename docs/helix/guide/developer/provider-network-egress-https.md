@@ -1,9 +1,9 @@
 <!-- provider: batten.network.egress.https -->
 <!-- store: The Python standard library's HTTPS client, on port 443 -->
 <!-- evidence: Local tests; a Databricks App completed a probe request to a public host -->
-<!-- helix:publish audience=developer page=provider-network-egress-https kind=reference voice=onboarding budget=300 -->
+<!-- helix:publish audience=developer page=provider-network-egress-https kind=reference voice=onboarding budget=300 reviewed=2026-12-30/evaluator-providers-2/f14d7d49e1db4818 -->
 <!-- helix:source packages/batten/src/batten/network/egress/https.py sha256:a68fb9ab542a2a73 -->
-<!-- helix:source docs/helix/guide/developer/secrets-and-egress.md sha256:1377b4024e0d4ef6 -->
+<!-- helix:source docs/helix/guide/developer/secrets-and-egress.md sha256:aaf3d0896eb3931f -->
 <!-- helix:source docs/helix/02-design/contracts/CONTRACT-029-network-egress.md sha256:3194aafa2d349375 -->
 
 # batten.network.egress.https

@@ -60,6 +60,7 @@ NAV = [
 SERVICE_PAGES = [
     ("secrets-and-egress", "Secrets and egress"),
     ("jobs", "Jobs and schedules"),
+    ("jobs-databricks", "Jobs on Databricks"),
     ("notifications", "Notifications"),
     ("graph-data", "Graph data"),
     ("realtime", "Realtime"),
@@ -78,6 +79,17 @@ SERVICE_PAGES = [
     ("postgres-services", "PostgreSQL services"),
     ("api-reference", "API reference"),
 ]
+HOST_PAGES = [
+    ("hosting-local", "Host a bundle locally"),
+    ("hosting-databricks", "Host on Databricks"),
+    ("hosting-identity", "Identity on Databricks"),
+    ("hosting-audit", "Audit record"),
+    ("hosting-lakebase", "Relational data on Lakebase"),
+    ("hosting-lakebase-shared-role", "Shared person role"),
+    ("hosting-lakebase-operate", "Operate UMF tables"),
+    ("hosting-lakebase-own", "Application operations on Lakebase"),
+]
+PAGES.extend(HOST_PAGES)
 PAGES.extend(SERVICE_PAGES)
 PAGES.extend(sorted(PROVIDER_SLUGS.items()))
 GENERATED = {"services", "providers"}
@@ -202,8 +214,16 @@ def services_body() -> tuple[str, list[tuple[str, str]]]:
             f"<th>{h}</th>" for h in ("Module", "Status", "Imports", "Docs", "Gaps")
         )
     )
+    guides = "".join(
+        f'<li><a href="{slug}.html">{html.escape(label)}</a></li>'
+        for slug, label in SERVICE_PAGES
+    )
     body = (
         intro
+        + '<h2 id="guides">Guides</h2><p>Each guide shows how to use a capability. '
+        'Its provider pages are the reference for binding it. <a href="providers.html">Providers</a> '
+        "lists them all.</p>"
+        + f'<ul class="guide-list">{guides}</ul>'
         + '<h2 id="capabilities">Capabilities</h2><p>An application requires a capability by '
         "interface ID and major version.</p>"
         + f'<div class="table-wrap catalog"><table>{cap_head}<tbody>{cap_rows}</tbody></table></div>'
@@ -217,6 +237,7 @@ def services_body() -> tuple[str, list[tuple[str, str]]]:
         "lifecycle.</p>"
     )
     return body, [
+        ("guides", "Guides"),
         ("capabilities", "Capabilities"),
         ("modules", "Modules"),
         ("request-a-service", "Request a service"),
@@ -240,6 +261,8 @@ def nav_section(slug: str) -> str:
         return "services"
     if slug in ("api-reference", "deployment-schemas"):
         return "api-reference"
+    if slug in dict(HOST_PAGES):
+        return "hosting"
     if slug == "integrations":
         return "architecture"
     return slug
@@ -309,7 +332,7 @@ def explorer() -> str:
 <div class="connecting-line" aria-hidden="true"></div><div class="capability-chips" id="capability-chips"></div>
 <div class="connecting-line" aria-hidden="true"></div><div class="host-preview"><span class="host-glyph" aria-hidden="true">▤</span><div><span id="host-label">LOCAL HOST</span><strong id="host-description">Develop with explicit local resources.</strong><p id="ownership-description">Fabricated identity · owned resources</p></div></div>
 <div class="composition-summary" role="status" aria-live="polite" aria-atomic="true"><span class="status-dot"></span><p id="composition-summary"></p></div>
-<p class="explorer-note" id="explorer-note">An architecture illustration, not a running application or a compatibility check.</p>
+<p class="explorer-note" id="explorer-note">An architecture illustration, not a running application or a compatibility check.</p><p class="explorer-note">Databricks is a platform choice, separate from these hosting patterns: <a href="hosting-databricks.html">host on Databricks</a>.</p>
 <a class="text-link" href="composition.html">Understand composition <span>↗</span></a></div></div></section>"""
 
 
@@ -407,7 +430,7 @@ def build() -> None:
             if slug == "index"
             else f"{title} — Batten"
         )
-        output = f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark">{social_metadata(slug, full_title)}<meta name="theme-color" content="#f7f6f0"><title>{html.escape(full_title)}</title><link rel="icon" href="assets/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="assets/site.css"><script src="assets/site.js" defer></script></head><body>{header(slug)}{content}<footer class="site-footer section-wrap"><a class="brand" href="index.html">{MARK}<span>batten.</span></a><p>Part of the <a href="https://documentdrivendx.github.io/novirhyza/">Novirhyza</a> family.<br>MIT OR Apache-2.0 · Copyright Synaptiq</p><div><a href="{REPO}">Source ↗</a><a href="{REPO}/tree/main/docs/helix">Design records ↗</a><a href="about.html">How this guide is made ↗</a></div></footer></body></html>'''
+        output = f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark">{social_metadata(slug, full_title)}<meta name="theme-color" content="#f7f6f0"><title>{html.escape(full_title)}</title><link rel="icon" href="assets/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="assets/site.css"><script src="assets/site.js" defer></script></head><body>{header(slug)}{content}<footer class="site-footer section-wrap"><a class="brand" href="index.html">{MARK}<span>batten.</span></a><p>Part of the <a href="https://documentdrivendx.github.io/novirhyza/">Novirhyza</a> family.<br>MIT OR Apache-2.0 · Copyright Synaptiq</p><div><a href="{REPO}">Source ↗</a><a href="{REPO}/tree/main/docs/helix">Design records ↗</a><a href="integrations.html">Platform libraries</a><a href="deployment-schemas.html">Schemas</a><a href="entitlements.html">Resource entitlements</a><a href="about.html">How this guide is made</a></div></footer></body></html>'''
         (OUT / f"{slug}.html").write_text(output)
     (OUT / ".nojekyll").touch()
     print(f"Built {len(PAGES)} source-checked pages into {OUT}")

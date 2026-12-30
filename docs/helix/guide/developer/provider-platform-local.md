@@ -1,9 +1,9 @@
 <!-- provider: batten.platform.local -->
 <!-- store: A local directory; the ledger is a SQLite file -->
 <!-- evidence: Local tests -->
-<!-- helix:publish audience=developer page=provider-platform-local kind=reference voice=onboarding budget=250 -->
+<!-- helix:publish audience=developer page=provider-platform-local kind=reference voice=onboarding budget=250 reviewed=2026-12-30/evaluator-providers-2/09e03b4ae2c6befa -->
 <!-- helix:source packages/batten/src/batten/platform/local.py sha256:6a0235cff9e529f7 -->
-<!-- helix:source docs/helix/guide/developer/platform-assets.md sha256:cced7922d7f19999 -->
+<!-- helix:source docs/helix/guide/developer/platform-assets.md sha256:7e630819266b2d79 -->
 <!-- helix:source docs/helix/02-design/contracts/CONTRACT-010-platform-assets.md sha256:b02cf079098d4ad1 -->
 
 # batten.platform.local

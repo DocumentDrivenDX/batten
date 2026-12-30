@@ -1,9 +1,9 @@
 <!-- provider: batten.platform.databricks -->
 <!-- store: A Databricks asset bundle, deployed through the Databricks CLI -->
 <!-- evidence: Ran on the dev workspace with a SQLite ledger -->
-<!-- helix:publish audience=developer page=provider-platform-databricks kind=reference voice=onboarding budget=350 -->
+<!-- helix:publish audience=developer page=provider-platform-databricks kind=reference voice=onboarding budget=350 reviewed=2026-12-30/evaluator-providers-2/0d8354666a7b13d7 -->
 <!-- helix:source packages/batten/src/batten/platform/databricks.py sha256:1b953a3ef4af0219 -->
-<!-- helix:source docs/helix/guide/developer/platform-assets.md sha256:cced7922d7f19999 -->
+<!-- helix:source docs/helix/guide/developer/platform-assets.md sha256:7e630819266b2d79 -->
 <!-- helix:source docs/helix/02-design/contracts/CONTRACT-010-platform-assets.md sha256:b02cf079098d4ad1 -->
 
 # batten.platform.databricks
@@ -23,7 +23,9 @@
 | `readiness` | A typed `Check` for each predicate |
 | `limits` | `Limits(files=200, file_bytes=1048576, total_bytes=8388608, resources=100)`; settable in code only |
 
-Put the binding in `operator.json`, with no credentials. The command reads `root_path`, `target`, `environment`, `catalogs`, `outputs`, `access_map` and `readiness` from it, so it always uses the default `limits`. Set `BATTEN_PLATFORM_DATABASE_URL`, `BATTEN_PLATFORM_KEY`, `DATABRICKS_HOST` and `DATABRICKS_CONFIG_PROFILE` in the environment. The profile is the only source of the sign-in.
+Put the binding under `binding` in `operator.json`, with no credentials. The command reads `root_path`, `target`, `environment`, `catalogs`, `outputs`, `access_map` and `readiness` from it, so it always uses the default `limits`.
+
+The command writes to the deployment's PostgreSQL ledger ([batten.postgres.platform](provider-postgres-platform.md)). Set `BATTEN_PLATFORM_DATABASE_URL`, `BATTEN_PLATFORM_KEY`, `DATABRICKS_HOST` and `DATABRICKS_CONFIG_PROFILE` in the environment. The profile is the only source of the sign-in.
 
 ## Minimal example
 

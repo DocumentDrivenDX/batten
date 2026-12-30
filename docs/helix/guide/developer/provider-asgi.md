@@ -1,9 +1,9 @@
 <!-- provider: batten.asgi -->
 <!-- store: In-process session table; people come from the host's configuration -->
 <!-- evidence: Unit and browser tests; loopback development identities only -->
-<!-- helix:publish audience=developer page=provider-asgi kind=reference voice=onboarding budget=300 -->
+<!-- helix:publish audience=developer page=provider-asgi kind=reference voice=onboarding budget=250 reviewed=2026-12-30/evaluator-providers-1/436b7a20fb59cc48 -->
 <!-- helix:source packages/batten/src/batten/asgi/__init__.py sha256:6856998a12be1f10 -->
-<!-- helix:source docs/helix/guide/developer/hosting.md sha256:d90c03ffbe9b9630 -->
+<!-- helix:source docs/helix/guide/developer/hosting.md sha256:9885bddec831e851 -->
 <!-- helix:source docs/helix/02-design/contracts/CONTRACT-001-public-host-api.md sha256:cd84f2ff8ed56efa -->
 
 # batten.asgi

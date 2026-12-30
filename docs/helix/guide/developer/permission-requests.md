@@ -1,5 +1,7 @@
 # Permission requests
 
+Providers: [`batten.permissions.sqlite`](provider-permissions-sqlite.md), [`batten.postgres.permissions`](provider-postgres-permissions.md). This page is the guide to using the capability; each provider page is the reference for its constructor, settings and limits.
+
 `batten.permissions` implements [CONTRACT-027](../../02-design/contracts/CONTRACT-027-permission-requests.md).
 An application's manifest only asks. A ledger records the ask, who agreed, and when it stopped
 being true, and the host admits the application and checks each call against it.
@@ -166,7 +168,7 @@ batten-databricks permissions prune BUNDLE DEPLOYMENT --application <id> --as us
 ```
 
 Every subcommand takes the two deployment documents, and none runs against a database they do not
-name: see [the installation marker](hosting.md#the-installation-marker). A refusal names
+name: see [the installation marker](hosting-lakebase.md#the-installation-marker). A refusal names
 `installation_unmarked` or `installation_mismatch` and the field that differs.
 
 `--schema` and `--ledger` select the store schema and ledger name. `--as` names the person acting,
@@ -225,7 +227,7 @@ python -P -m batten.hosting.databricks permissions approve-release BUNDLE DEPLOY
   database's installation marker: the resource, the database name, the store schema (`--schema`), the
   ledger (`--ledger`) and the release. A connection string to another installation is refused with
   `installation_mismatch` and the field, and a database that holds no marker with
-  `installation_unmarked` (see [the installation marker](hosting.md#the-installation-marker)).
+  `installation_unmarked` (see [the installation marker](hosting-lakebase.md#the-installation-marker)).
   `BATTEN_DATABASE_URL` still names the role that connects, so that role needs read access to the
   marker: give it to `stores-migrate` as a `--login`. The ledger's integrity values are still
   checked when it is read, so a ledger key that differs is refused as well.

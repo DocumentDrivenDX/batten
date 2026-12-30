@@ -1,5 +1,7 @@
 # Messaging
 
+Providers: [`batten.messaging.sqlite`](provider-messaging-sqlite.md), [`batten.postgres.messaging`](provider-postgres-messaging.md). This page is the guide to using the capability; each provider page is the reference for its constructor, settings and limits.
+
 `batten.messaging` implements `batten.messaging.channels/1`
 ([CONTRACT-007](../../02-design/contracts/CONTRACT-007-messaging.md)): durable queues and
 topics between parts of one app. Publishers and consumers see declared resources, never

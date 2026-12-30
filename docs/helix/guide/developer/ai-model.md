@@ -1,5 +1,7 @@
 # AI model
 
+Providers: [HTTPS model backends](provider-model-https.md). This page is the guide to using the capability; the provider page is the reference for binding it.
+
 `batten.model` implements `batten.model/1`
 ([CONTRACT-024](../../02-design/contracts/CONTRACT-024-ai-model.md)): an application calls a
 language model through a host-managed alias. It names an alias and sees the text, the token
@@ -41,37 +43,17 @@ found.value                      # parsed JSON that validated against the schema
 
 ## Bind (host)
 
-```python
-from batten.capabilities import HostCapabilities, ModelBindingConfig
-from batten.model import AliasBinding, Budget
-from batten.model.https import AnthropicBackend, ChatCompletionsBackend
-
-backend = AnthropicBackend(transport, key)      # key: async () -> str from batten.secrets
-binding = ModelBindingConfig({
-    "summarize": AliasBinding("<model id>", backend, Budget(tokens=2_000_000, window_seconds=86_400)),
-    "extract": AliasBinding("<model id>", ChatCompletionsBackend(transport, host, key), Budget(500_000)),
-})
-HostCapabilities(gate, capture, settings, model=binding)
-```
-
-`transport` is the egress transport, so every call leaves on port 443 with no redirect.
-Admission refuses a declared alias with no binding. `LocalApplication.models` carries the
-binding in the local host. Any object with `async complete(request) -> Reply` is a backend.
+The operator binds each alias with `AliasBinding` and a `Budget`, and hands the result to `HostCapabilities` as `model=`.
+Admission refuses a declared alias with no binding. The backends, their arguments and a runnable binding
+are on [the HTTPS model provider page](provider-model-https.md), which is the reference for them.
 
 ## Limits
 
-- The providers have been tested against fakes of the wire formats, not live services.
-- Each call reserves an estimate (characters divided by four, plus the output cap) and settles
-  what it used, so calls that run at once cannot pass the budget together. A call that fails
-  before the provider answers costs nothing. One cut short after that keeps its
-  estimate, and so does one whose usage the provider does not report.
-- Spend is in memory and forgotten on restart, unless the host gives `ModelBindingConfig` another
-  `spend`. On Databricks, list `model` in the stores binding's `components` and run
-  `stores-migrate`: every instance then shares one budget in `model_spend`, kept across restarts.
-  When that table cannot be reached, calls are refused before they are sent.
 - An alias bound with `identity="caller"` is for agents only. `complete` refuses it
   (`permission_denied`), because it has no person's credential to send.
 - Text completion only: no streaming, tool use or images.
+- How spend is reserved, kept across restarts and shared on Databricks is a provider matter:
+  see [the provider page](provider-model-https.md#known-limits).
 
 ## Agent aliases (Tether)
 
@@ -101,6 +83,6 @@ model = AliasModel(binding, specs, observations, guard)   # the ModelPort the ho
 - `complete` and structured output keep working for an `application` alias bound to a
   `TetherBackend`.
 - On Databricks, `serving_alias` binds a model serving endpoint
-  ([Run agents on Databricks](hosting.md#run-agents-on-databricks)). Its request tags name the
+  ([Run agents on Databricks](hosting-databricks.md#run-agents-on-databricks)). Its request tags name the
   person and the session to the workspace.
 

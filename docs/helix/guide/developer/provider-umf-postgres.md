@@ -1,17 +1,20 @@
 <!-- provider: batten.umf_postgres -->
 <!-- store: PostgreSQL 18, through UMF's access layer -->
 <!-- evidence: Tested on native PostgreSQL 18 and a TLS fake; Lakebase ran in part, with no recorded HostedConnection run -->
-<!-- helix:publish audience=developer page=provider-umf-postgres kind=reference voice=onboarding budget=450 -->
+<!-- helix:publish audience=developer page=provider-umf-postgres kind=reference voice=onboarding budget=450 reviewed=2026-12-30/evaluator-providers-1/2a9269b8c2b0b22a -->
 <!-- helix:source packages/batten-local/src/batten/umf_postgres/__init__.py sha256:fb312e8eea83f8a8 -->
-<!-- helix:source docs/helix/guide/developer/hosting.md sha256:d90c03ffbe9b9630 -->
+<!-- helix:source docs/helix/guide/developer/hosting.md sha256:9885bddec831e851 -->
+<!-- helix:source docs/helix/guide/developer/hosting-lakebase.md sha256:dfe9eb082a8978c1 -->
 <!-- helix:source docs/helix/02-design/contracts/CONTRACT-001-public-host-api.md sha256:cd84f2ff8ed56efa -->
 
 # batten.umf_postgres
 
 `UmfTableProvider` answers the table port (`batten.tables.TablePort`) for an application's own records. It
 turns an operation into a `umf.access/1` table request for the calling person and returns UMF's answer.
-Compilation, persistence and table guards stay in UMF. The provider first asks the host's identity check
-whether the actor may run `tables.<operation>`; if not, it returns `DENIED` and sends nothing.
+Compilation, persistence and table guards stay in UMF.
+
+The provider first asks the host's identity check whether the actor may run `tables.<operation>`.
+If not, it returns `DENIED` and sends nothing.
 
 ## Configuration
 

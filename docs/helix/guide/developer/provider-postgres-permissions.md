@@ -1,9 +1,9 @@
 <!-- provider: batten.postgres.permissions -->
 <!-- store: PostgreSQL event tables with an HMAC under a key held outside the database -->
 <!-- evidence: Ledger store tests ran on Lakebase (2026-12-09); the approval app and CLI approved and revoked requests there -->
-<!-- helix:publish audience=developer page=provider-postgres-permissions kind=reference voice=onboarding budget=300 -->
+<!-- helix:publish audience=developer page=provider-postgres-permissions kind=reference voice=onboarding budget=300 reviewed=2026-12-30/evaluator-providers-2/7073d2aa0e2f9d7a -->
 <!-- helix:source packages/batten-local/src/batten/postgres/permissions.py sha256:dd81f7783b3faf4d -->
-<!-- helix:source docs/helix/guide/developer/permission-requests.md sha256:a1b238ed240b3667 -->
+<!-- helix:source docs/helix/guide/developer/permission-requests.md sha256:48bbe5ed82a45078 -->
 <!-- helix:source docs/helix/02-design/contracts/CONTRACT-027-permission-requests.md sha256:fcf3fc30698c31eb -->
 
 # batten.postgres.permissions

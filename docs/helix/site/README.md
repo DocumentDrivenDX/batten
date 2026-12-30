@@ -4,7 +4,7 @@ The microsite turns the design guide pages in `docs/helix/guide/developer/` into
 static site. The home page is stamped with the package version from
 `packages/batten/pyproject.toml`.
 
-From the repository root, with Python 3.11 or later and its standard library:
+From the repository root, with Python 3.11 or later and its standard library. The builder reads `tomllib`, so the macOS system `python3` (3.9) fails; use a newer interpreter such as one from Homebrew or `uv`:
 
 ```sh
 python3 docs/helix/site/build.py

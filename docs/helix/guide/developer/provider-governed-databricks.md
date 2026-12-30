@@ -1,9 +1,9 @@
 <!-- provider: batten.governed.databricks -->
 <!-- store: A Databricks SQL warehouse, running statements as the signed-in person -->
 <!-- evidence: Fake of the statement execution API in CI; ran in an App on the dev workspace for one person -->
-<!-- helix:publish audience=developer page=provider-governed-databricks kind=reference voice=onboarding budget=350 -->
+<!-- helix:publish audience=developer page=provider-governed-databricks kind=reference voice=onboarding budget=350 reviewed=2026-12-30/evaluator-providers-1/781ff9da6b544b18 -->
 <!-- helix:source packages/batten/src/batten/governed/databricks/__init__.py sha256:411e03d3d4a93673 -->
-<!-- helix:source docs/helix/guide/developer/governed-data.md sha256:57e2d8ff09cbbf6f -->
+<!-- helix:source docs/helix/guide/developer/governed-data.md sha256:72e4c3199da4803c -->
 <!-- helix:source docs/helix/02-design/contracts/CONTRACT-017-governed-data.md sha256:f012389f929d6f76 -->
 
 # batten.governed.databricks

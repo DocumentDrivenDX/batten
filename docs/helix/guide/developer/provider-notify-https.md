@@ -1,9 +1,9 @@
 <!-- provider: batten.notify.https -->
 <!-- store: One HTTPS JSON endpoint on port 443 -->
 <!-- evidence: Tested against a fake transport; no real provider -->
-<!-- helix:publish audience=developer page=provider-notify-https kind=reference voice=onboarding budget=350 -->
+<!-- helix:publish audience=developer page=provider-notify-https kind=reference voice=onboarding budget=350 reviewed=2026-12-30/evaluator-providers-2/ce966856eba5cf5e -->
 <!-- helix:source packages/batten/src/batten/notify/https.py sha256:288a2819e74382da -->
-<!-- helix:source docs/helix/guide/developer/notifications.md sha256:3fa8457ceab7e83d -->
+<!-- helix:source docs/helix/guide/developer/notifications.md sha256:41e7a7eefd5c1642 -->
 <!-- helix:source docs/helix/02-design/contracts/CONTRACT-022-notifications.md sha256:484b150833cde087 -->
 
 # batten.notify.https

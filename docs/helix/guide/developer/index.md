@@ -1,12 +1,8 @@
-<!-- helix:publish audience=developer page=index kind=explanation voice=onboarding budget=800 reviewed=2026-11-03/microsite_dependency_reader/c69015c5ee888052 -->
-<!-- helix:source docs/helix/00-discover/product-vision.md sha256:7a27692a25188d22 -->
+<!-- helix:publish audience=developer page=index kind=explanation voice=onboarding budget=800 reviewed=2026-12-30/evaluator-guides/4c70c69c2760139f -->
+<!-- helix:source docs/helix/00-discover/product-vision.md sha256:0f44950139024471 -->
 <!-- helix:source docs/helix/01-frame/prd.md sha256:e50a20aa72953aa2 -->
-<!-- helix:source docs/helix/02-design/architecture.md sha256:0d20e13aee47c983 -->
-
-
-
-
-<!-- helix:source docs/helix/02-design/contracts/CONTRACT-012-local-operation-host.md sha256:7107fb4919ade466 -->
+<!-- helix:source docs/helix/02-design/architecture.md sha256:eaee583588cda29e -->
+<!-- helix:source docs/helix/02-design/contracts/CONTRACT-012-local-operation-host.md sha256:8a9af757bcd6aa05 -->
 
 # Batten
 
@@ -14,7 +10,7 @@ Batten is an application SDK and packaged runtime in the Novirhyza family. Its g
 
 ## What ships today
 
-The local runtime preview runs an approval desk and a visual application registry on PostgreSQL 18, with native UMF and Weft persistence. Every shipped capability has at least one provider: [Providers](providers.html) lists each provider with its configuration, local stand-in and known limits, and [Services](services.html) lists each capability and its gaps.
+The local runtime preview runs an approval desk and a visual application registry on PostgreSQL 18, with native UMF and Weft persistence. Every shipped capability has at least one provider: [Providers](providers.md) lists each provider with its configuration, local stand-in and known limits, and [Services](services.md) lists each capability and its gaps.
 
 Local identities are development stubs. Several providers have not run against a real workspace, and the complete fleet remains a design goal. The interactive explorer on the home page illustrates the contracts and makes no service calls.
 
@@ -22,7 +18,7 @@ Local identities are development stubs. Several providers have not run against a
 
 ## Declare the application
 
-Describe data and behavior through UMF, the platform's portable modeling foundation. Use typed code hooks for application-specific work. Bind an interface to the same governed operations.
+Describe data and behavior through UMF, the platform's portable modeling foundation. Use typed Python hooks for application-specific work; TypeScript is for browser controls. Bind an interface to the same governed operations.
 
 The host supplies identity, permissions, resource bindings and lifecycle. Authors choose capabilities without rebuilding that integration for every application.
 

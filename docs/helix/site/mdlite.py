@@ -60,19 +60,31 @@ def table(rows: list[str]) -> str:
     return f'<div class="table-wrap"><table><thead><tr>{top}</tr></thead><tbody>{lines}</tbody></table></div>'
 
 
+NESTED = re.compile(r"^ +([-*]|\d+\.) +(.*)$")
+
+
 def listing(lines: list[str]) -> str:
     ordered = lines[0].lstrip()[0].isdigit()
-    items: list[str] = []
+    items: list[list[str]] = []
     for line in lines:
         match = ITEM.match(line)
+        child = NESTED.match(line)
         if match is not None:
-            items.append(match.group(2))
-        elif line.startswith(" ") and items and not ITEM.match(line.lstrip()):
-            items[-1] += " " + line.strip()
+            items.append([match.group(2)])
+        elif child is not None and items:
+            items[-1].append(child.group(2))
+        elif line.startswith(" ") and items:
+            items[-1][-1] += " " + line.strip()
         else:
             raise ValueError(f"Unsupported list line: {line!r}")
     tag = "ol" if ordered else "ul"
-    return f"<{tag}>" + "".join(f"<li>{inline(i)}</li>" for i in items) + f"</{tag}>"
+    rows = []
+    for item in items:
+        inner = "".join(f"<li>{inline(c)}</li>" for c in item[1:])
+        rows.append(
+            f"<li>{inline(item[0])}" + (f"<ul>{inner}</ul>" if inner else "") + "</li>"
+        )
+    return f"<{tag}>" + "".join(rows) + f"</{tag}>"
 
 
 def take(lines: list[str], start: int, keep: Callable[[str], bool]) -> int:
@@ -117,7 +129,7 @@ def block(lines: list[str], start: int) -> tuple[str, int]:
 
 
 def markdown(text: str) -> tuple[str, list[tuple[str, str]]]:
-    """Headings, paragraphs, bullet and numbered lists (one level), tables, fenced code."""
+    """Headings, paragraphs, bullet and numbered lists (two levels), tables, fenced code."""
     lines = re.sub(r"<!--.*?-->", "", text, flags=re.S).strip().splitlines()
     chunks: list[str] = []
     toc: list[tuple[str, str]] = []

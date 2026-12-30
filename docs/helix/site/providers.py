@@ -219,6 +219,11 @@ def providers_body() -> tuple[str, list[tuple[str, str]]]:
         "<p>Each provider has a page with its configuration, a minimal example, how to test "
         "with its local stand-in, and its known limits. Read the evidence column before you "
         "rely on one: several providers have run on a workspace only in part, or not at all.</p>"
+        "<p>This inventory lists capability providers only. The in-memory stand-ins for tests "
+        "(<code>batten.jobs.memory</code>, <code>batten.notify.memory</code>, "
+        "<code>batten.invitations.memory</code>) and the store components that have no capability "
+        "of their own (<code>batten.postgres.jobs</code>, <code>batten.postgres.identity</code>, "
+        "<code>batten.postgres.model</code>) have no entries.</p>"
     )
     toc: list[tuple[str, str]] = []
     sections = []

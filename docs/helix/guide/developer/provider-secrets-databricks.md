@@ -1,9 +1,9 @@
 <!-- provider: batten.secrets.databricks -->
 <!-- store: A Databricks secret scope, read through a client you supply -->
 <!-- evidence: Ran on the dev workspace: from an App's service principal and from the operator's machine -->
-<!-- helix:publish audience=developer page=provider-secrets-databricks kind=reference voice=onboarding budget=250 -->
+<!-- helix:publish audience=developer page=provider-secrets-databricks kind=reference voice=onboarding budget=250 reviewed=2026-12-30/evaluator-providers-3/dec7363832dabbe0 -->
 <!-- helix:source packages/batten/src/batten/secrets/databricks.py sha256:e709277bdb9f63fa -->
-<!-- helix:source docs/helix/guide/developer/secrets-and-egress.md sha256:1377b4024e0d4ef6 -->
+<!-- helix:source docs/helix/guide/developer/secrets-and-egress.md sha256:aaf3d0896eb3931f -->
 <!-- helix:source docs/helix/02-design/contracts/CONTRACT-028-secrets.md sha256:92b8fd0456b6e1a3 -->
 
 # batten.secrets.databricks
@@ -12,7 +12,7 @@
 
 ## Configuration
 
-`DatabricksScopeSource(scope: str, get: Callable[[str, str], str | None])`. `get(scope, key)` returns the value or `None`. The operator binds purposes to keys with `SecretsBinding`, as for any source.
+`DatabricksScopeSource(scope: str, get: Callable[[str, str], str | None])`. `get(scope, key)` returns the value or `None`. A scope name outside `[A-Za-z0-9_.@-]{1,128}` raises `ValueError`; a key outside `[A-Za-z0-9_.-]{1,128}` reads as `None` without calling `get`. The operator binds purposes to keys with `SecretsBinding`, as for any source.
 
 The supplied `get` must turn the SDK's `ResourceDoesNotExist` into `None`. Databricks raises the same NotFound for a missing scope and a missing key, so a `get` that maps NotFound to `None` hides a misnamed scope.
 

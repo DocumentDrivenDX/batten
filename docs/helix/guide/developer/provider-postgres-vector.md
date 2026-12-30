@@ -1,9 +1,9 @@
 <!-- provider: batten.postgres.vector -->
 <!-- store: The vector_items table of the PostgreSQL store family, using pgvector -->
 <!-- evidence: Store tests ran on Lakebase (2026-12-09); keyword search has not run there; no recorded workspace run of the platform-extension option -->
-<!-- helix:publish audience=developer page=provider-postgres-vector kind=reference voice=onboarding budget=350 -->
+<!-- helix:publish audience=developer page=provider-postgres-vector kind=reference voice=onboarding budget=350 reviewed=2026-12-30/evaluator-providers-3/85bbabd01bbe5ad9 -->
 <!-- helix:source packages/batten-local/src/batten/postgres/vector.py sha256:182b9df53b711dca -->
-<!-- helix:source docs/helix/guide/developer/vector-search.md sha256:b47be847627f8a32 -->
+<!-- helix:source docs/helix/guide/developer/vector-search.md sha256:f6b1975e999379e0 -->
 <!-- helix:source docs/helix/02-design/contracts/CONTRACT-026-vector-search.md sha256:13161f6cbfe86e41 -->
 
 # batten.postgres.vector
@@ -28,7 +28,7 @@ batten-databricks stores-migrate BUNDLE DEPLOYMENT --login ROLE --platform-exten
 ```
 
 ```python
-from batten.postgres import ConnectionSource, SourceSettings, StoreFamily
+from batten.postgres import ConnectionSource, SourceSettings
 from batten.postgres.vector import COMPONENT, PostgresVectorStore
 
 source = ConnectionSource(SourceSettings(conninfo=dsn, schema="batten_store"))
@@ -51,7 +51,6 @@ the platform's roles and the Lakebase durability profile on a Unix socket. Use `
   There is no approximate index. A persistent `unavailable` on `query` can mean the collection is too large to scan within
   `scan_timeout_ms`.
 - On Lakebase every database role can execute pgvector's functions once the operator accepts the platform's ownership. The
-  provisioning login can widen that by adding functions to the extension. The option is tested on local PostgreSQL and
-  rehearsed on Lakebase.
+  provisioning login can widen that by adding functions to the extension. The option is tested on local PostgreSQL only.
 - To change a collection's dimensions, use a new collection id.
 - Whoever can read an item can replace or delete it, and `permission_denied` on upsert or delete tells the caller the id exists.

@@ -1,9 +1,9 @@
 <!-- provider: batten.truss.graph -->
 <!-- store: Truss, in the truss schema of the application's PostgreSQL database -->
 <!-- evidence: Ran on local PostgreSQL 18 and, with an explicit setting, on Lakebase (2026-12-10) -->
-<!-- helix:publish audience=developer page=provider-truss-graph kind=reference voice=onboarding budget=350 -->
+<!-- helix:publish audience=developer page=provider-truss-graph kind=reference voice=onboarding budget=350 reviewed=2026-12-30/evaluator-providers-3/78bba1b7989a4f1a -->
 <!-- helix:source packages/batten-local/src/batten/truss/graph.py sha256:755f477c233ec11d -->
-<!-- helix:source docs/helix/guide/developer/graph-data.md sha256:81020cf2ca0df354 -->
+<!-- helix:source docs/helix/guide/developer/graph-data.md sha256:5ffc4676476b9f49 -->
 <!-- helix:source docs/helix/02-design/contracts/CONTRACT-018-graph-data.md sha256:0c72c3c96f135680 -->
 
 # batten.truss.graph

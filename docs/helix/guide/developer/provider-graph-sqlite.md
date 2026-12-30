@@ -1,9 +1,9 @@
 <!-- provider: batten.graph.sqlite -->
 <!-- store: A SQLite file on one machine -->
 <!-- evidence: Local tests; single machine only -->
-<!-- helix:publish audience=developer page=provider-graph-sqlite kind=reference voice=onboarding budget=200 -->
+<!-- helix:publish audience=developer page=provider-graph-sqlite kind=reference voice=onboarding budget=200 reviewed=2026-12-30/evaluator-providers-1/0655c6b649a3a699 -->
 <!-- helix:source packages/batten/src/batten/graph/sqlite.py sha256:9ca9b18efffef8da -->
-<!-- helix:source docs/helix/guide/developer/graph-data.md sha256:81020cf2ca0df354 -->
+<!-- helix:source docs/helix/guide/developer/graph-data.md sha256:5ffc4676476b9f49 -->
 <!-- helix:source docs/helix/02-design/contracts/CONTRACT-018-graph-data.md sha256:0c72c3c96f135680 -->
 
 # batten.graph.sqlite

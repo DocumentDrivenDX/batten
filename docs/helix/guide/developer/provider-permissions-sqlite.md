@@ -1,9 +1,9 @@
 <!-- provider: batten.permissions.sqlite -->
 <!-- store: A SQLite event log with a hash chain -->
 <!-- evidence: Local tests -->
-<!-- helix:publish audience=developer page=provider-permissions-sqlite kind=reference voice=onboarding budget=300 -->
+<!-- helix:publish audience=developer page=provider-permissions-sqlite kind=reference voice=onboarding budget=300 reviewed=2026-12-30/evaluator-providers-2/64917bf92280a082 -->
 <!-- helix:source packages/batten/src/batten/permissions/sqlite.py sha256:50df1f638a7d997c -->
-<!-- helix:source docs/helix/guide/developer/permission-requests.md sha256:a1b238ed240b3667 -->
+<!-- helix:source docs/helix/guide/developer/permission-requests.md sha256:48bbe5ed82a45078 -->
 <!-- helix:source docs/helix/02-design/contracts/CONTRACT-027-permission-requests.md sha256:fcf3fc30698c31eb -->
 
 # batten.permissions.sqlite

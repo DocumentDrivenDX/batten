@@ -1,5 +1,7 @@
 # Secrets and outbound calls
 
+Providers: [`batten.secrets.file`](provider-secrets-file.md), [`batten.secrets.databricks`](provider-secrets-databricks.md), [`batten.network.egress.https`](provider-network-egress-https.md). This page is the guide to using the capability; each provider page is the reference for its constructor, settings and limits.
+
 `batten.secrets` and `batten.network.egress` ship in `novirhyza-batten`. They implement
 the capabilities `batten.secrets/1` ([CONTRACT-028](../../02-design/contracts/CONTRACT-028-secrets.md))
 and `batten.network.egress/1` ([CONTRACT-029](../../02-design/contracts/CONTRACT-029-network-egress.md)).
