@@ -70,10 +70,6 @@ def load_prepared(path: Path, digest: str, source: str) -> PreparedCommand:
     return PreparedCommand(digest, value)
 
 
-def tables_digest(steps: Sequence[str]) -> str:
-    return hashlib.sha256(json.dumps(steps).encode()).hexdigest()
-
-
 def _seed(connection: psycopg.Connection[Any], command: PreparedCommand) -> None:
     for record in command.value["seed"]:
         table = sql.Identifier("app_data", record["record"]["element"])
@@ -102,28 +98,21 @@ class GuardedPostgres:
         server = get_server(self.data / "pgdata", cleanup_mode="stop")
         try:
             with psycopg.connect(server.get_uri()) as connection:
-                self._install(connection, ddl, seed=True)
-            (self.data / "tables.sha256").write_text(tables_digest(ddl))
+                self._install(connection, ddl)
             (self.data / "prepared.sha256").write_text(self.command.digest)
         finally:
             server.cleanup()
 
     def _install(
-        self,
-        connection: psycopg.Connection[Any],
-        steps: Sequence[str],
-        *,
-        seed: bool,
-        adopt_roles: bool = False,
+        self, connection: psycopg.Connection[Any], steps: Sequence[str]
     ) -> None:
         if connection.info.server_version // 10000 != 18:
             raise ValueError("PostgreSQL 18 required")
-        create_guard_roles(connection, adopt=adopt_roles)
+        create_guard_roles(connection)
         connection.execute("CREATE SCHEMA app_data")
         for statement in steps:
             connection.execute(cast(LiteralString, statement))
-        if seed:
-            _seed(connection, self.command)
+        _seed(connection, self.command)
         self._grant_mutations(connection)
         connection.execute("CREATE SCHEMA batten_guard")
         connection.execute(

@@ -25,7 +25,6 @@ from directory_kit import (
     WRONG,
     Call,
     Kit,
-    local_actors,
     local_people,
     memory,
 )
@@ -37,8 +36,8 @@ each_call = pytest.mark.parametrize(
 
 
 @pytest.fixture(
-    params=[memory, local_people, local_actors],
-    ids=["memory", "local people", "local actors"],
+    params=[memory, local_people],
+    ids=["memory", "local people"],
 )
 def kit(request: pytest.FixtureRequest) -> Kit:
     """A provider built from the shared fixture. Add a new provider's factory to the list."""

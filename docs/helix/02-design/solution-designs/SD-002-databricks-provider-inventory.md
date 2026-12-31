@@ -98,7 +98,7 @@ permission ledger store, the notification send ledger and the realtime relay. Th
 components are not built, and nothing has run on a workspace. The paragraph below is the original statement of the gap.
 
 The deployed host already requires a TLS PostgreSQL DSN for application data (`require_tls_dsn`
-in `hosted_worker.py`). A single family of PostgreSQL stores, one per existing `Store` or
+in `umf_postgres/hosted.py`). A single family of PostgreSQL stores, one per existing `Store` or
 `Backend` protocol, would close most rows below with one connection and one set of
 credentials. Two cautions from the code: ADR-018 notes that the application's own PostgreSQL
 schema is UMF-managed with guard roles, so these stores need a schema and role of their own;
@@ -139,7 +139,7 @@ operators).
 
 | Capability | Today | What a Databricks deployment needs | Open |
 |---|---|---|---|
-| Relational data | Built, not run on a workspace: `HostedTables` (served by both Databricks hosts) and the prepared worker over `HostedConnection`, Lakebase credential and pinned endpoint (relational-data-databricks design) | Install `HostedTables` on a real Lakebase; the credential, `verify-full` connection and rejection handling ran from a serverless job (`scripts/workspace_data_plane.py --run`, 2026-12-09) | Whether Lakebase or an external PostgreSQL is the target |
+| Relational data | Built, not run on a workspace: `HostedTables` (served by both Databricks hosts) over `HostedConnection`, Lakebase credential and pinned endpoint (relational-data-databricks design) | Install `HostedTables` on a real Lakebase; the credential, `verify-full` connection and rejection handling ran from a serverless job (`scripts/workspace_data_plane.py --run`, 2026-12-09) | Whether Lakebase or an external PostgreSQL is the target |
 | Identity | Forwarded-user headers resolved by `DatabricksIdentities`, with per-operation role grants; `databricks` provider recorded: the host served requests in `headers` and `token` verification on the dev workspace 2026-12-09 (the proxy sets and overwrites the forwarded headers, and the forwarded token verifies) | Run on the dev workspace 2026-12-09 (see below); recorded as a provider | Service-principal identity has an empty email; the hosted worker's acceptance is unverified; whether another workload can reach an App's container port |
 | Object storage | Local filesystem, and the Volumes adapter on Files API 2.0 (`read_range` only), run on the dev workspace 2026-12-09 with `scripts/workspace_data_plane.py --run` | Conditional publish, listing and upload recovery on Files API 3.0 | Files API 3.0 is off in the workspace (`PERMISSION_DENIED`); not run inside an app |
 | Network egress | Standard-library HTTPS, host-independent | Wire it in the Databricks host; operator approvals through the ledger | A restrictive workspace egress policy, unmeasured (the default policy was in force 2026-12-09) |

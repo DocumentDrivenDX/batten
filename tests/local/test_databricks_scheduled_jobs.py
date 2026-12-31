@@ -10,8 +10,7 @@ from typing import Any, cast
 
 import pytest
 from batten.contracts import Actor, ExecutionScope, OperationCall, OperationOutcome
-from batten.hosting.databricks import _composition, _deployment
-from batten.hosting.databricks import _scheduler as _scheduler_module
+from batten.hosting.databricks import _deployment
 from batten.hosting.databricks.__main__ import definitions_command, job_command
 from batten.hosting.databricks._deployment import Deployment, load
 from batten.hosting.databricks._jobs_plan import SCHEDULER_PROVIDER
@@ -121,31 +120,6 @@ async def test_two_channels_declaring_the_notice_template_are_refused(
     twice = [*CHANNELS, {"id": "chat", "kind": "chat", "templates": [NOTICE_TEMPLATE]}]
     with pytest.raises(ValueError, match="more than one channel"):
         replace(deployment, settings={**deployment.settings, "channels": twice})
-
-
-async def test_the_scheduler_leaves_the_stage_gate_the_request_host_bound(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    bound: list[object] = []
-    built = SimpleNamespace(
-        execution=object(),
-        capabilities=SimpleNamespace(permissions=SimpleNamespace(stage_status=1)),
-    )
-
-    async def compose(*_: object) -> SimpleNamespace:
-        return built
-
-    monkeypatch.setattr(_composition, "compose_capabilities", compose)
-    monkeypatch.setattr(_composition, "bind_staging", lambda *a: bound.append(a))
-    deployment = replace(
-        scheduled(tmp_path)[0], settings={"channels": CHANNELS}, hooks=("x",)
-    )
-    ready = cast("Any", SimpleNamespace(messaging=None))
-    args = (deployment, ready, cast("Any", None), cast("Any", None), cast("Any", None))
-    await _composition.hosted_composition(*args, stage=False)
-    assert bound == []
-    await _composition.hosted_composition(*args)
-    assert len(bound) == 1
 
 
 def test_check_declared_refuses_scheduled_jobs_without_the_component() -> None:
@@ -285,30 +259,6 @@ async def start(deployment: Deployment, scheduler: Scheduler, store: Store) -> s
     record = await StoreBackend(store).start(spec, "once", {"n": 1}, "user:a")
     await scheduler.supervisor.tick()
     return record.run_id
-
-
-async def test_the_scheduler_composes_its_host_without_rebinding_the_stage_gate(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    seen: list[bool] = []
-
-    class Stop(Exception):
-        pass
-
-    def job_host(*args: object, stage: bool = True) -> object:
-        seen.append(stage)
-        raise Stop
-
-    monkeypatch.setattr(_scheduler_module, "job_host", job_host)
-    deployment = scheduled(tmp_path)[0]
-    identity = DatabricksIdentities(deployment, platform=APPS_PLATFORM)
-    family = cast("Any", SimpleNamespace(source=None, scope="app"))
-    with pytest.raises(Stop):
-        async with scheduling(
-            deployment, identity, cast("Any", None), cast("Any", None), None, family
-        ):
-            pass
-    assert seen == [False]
 
 
 async def test_the_scheduler_does_nothing_for_jobs_bound_to_databricks(

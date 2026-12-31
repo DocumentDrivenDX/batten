@@ -57,7 +57,7 @@ def embedded_host(
         limits=limits,
         liveness=liveness,
         realtime_keepalive=realtime_keepalive,
-        host_material=material_from_environment(admitted),
+        host_material=material_from_environment(),
         identity_key=identity_key_from_environment(admitted),
     )
 
@@ -96,7 +96,7 @@ def run_job(
             request,
             bindings,
             ledger_key=key_from_environment(admitted),
-            host_material=material_from_environment(admitted),
+            host_material=material_from_environment(),
             identity_key=identity_key_from_environment(admitted),
         )
     )

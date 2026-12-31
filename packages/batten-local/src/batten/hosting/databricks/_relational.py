@@ -13,11 +13,9 @@ from batten.umf_postgres.hosted import (
     require_tls_dsn,
 )
 
-PREPARED = "batten.postgres.prepared-worker"
-PREPARED_LAKEBASE = "batten.lakebase.prepared-worker"
+REMOVED = ("batten.postgres.prepared-worker", "batten.lakebase.prepared-worker")
 HOSTED = "batten.umf_postgres.hosted"
 SHARED = "shared"
-PROVIDERS = (PREPARED, PREPARED_LAKEBASE, HOSTED)
 PIN_FIELDS = {"endpoint", "host", "database"}
 CONNECTIONS = 16
 
@@ -49,33 +47,26 @@ class ConnectionBudget:
 
 @dataclass(frozen=True)
 class DataBinding:
-    provider: str = PREPARED
+    provider: str = HOSTED
     pin: LakebasePin | None = None
     shared: bool = False
 
     @property
-    def tables(self) -> bool:
-        return self.provider == HOSTED
-
-    @property
     def per_person(self) -> bool:
-        return self.tables and not self.shared
-
-    @property
-    def placement(self) -> str:
-        return "in-process" if self.tables else "child-process"
+        return not self.shared
 
 
 def data_binding(provider: object, settings: object) -> DataBinding:
+    if provider in REMOVED:
+        raise ValueError(
+            f"{provider} ran a Node worker, which Batten no longer has; "
+            f"prepare the deployment over UMF tables with {HOSTED}"
+        )
     if provider == HOSTED and isinstance(settings, dict) and "identity" in settings:
         if settings["identity"] != SHARED:
             raise ValueError("unsupported PostgreSQL binding or environment policy")
         rest = {k: v for k, v in settings.items() if k != "identity"}
         return replace(data_binding(provider, rest), shared=True)
-    if provider == PREPARED and settings == {}:
-        return DataBinding()
-    if provider == PREPARED_LAKEBASE:
-        return DataBinding(PREPARED_LAKEBASE, lakebase_pin(settings))
     if provider == HOSTED and settings == {"connection": "dsn"}:
         return DataBinding(HOSTED)
     if (
@@ -104,10 +95,8 @@ def binding_settings(binding: DataBinding) -> dict[str, Any]:
         if pin is None
         else {"endpoint": pin.endpoint, "host": pin.host, "database": pin.database}
     )
-    if binding.provider == HOSTED:
-        shared = {"identity": SHARED} if binding.shared else {}
-        return {"connection": "dsn" if pin is None else "lakebase", **fields, **shared}
-    return fields
+    shared = {"identity": SHARED} if binding.shared else {}
+    return {"connection": "dsn" if pin is None else "lakebase", **fields, **shared}
 
 
 READERS: dict[str, Callable[[], str]] = {

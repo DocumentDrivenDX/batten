@@ -4,7 +4,7 @@ import base64
 import json
 import stat
 from types import SimpleNamespace as NS
-from typing import Any, cast
+from typing import Any
 
 import pytest
 import shapes
@@ -15,8 +15,6 @@ from batten.jobs import JobSpec
 from batten.jobs.databricks import DatabricksJobs, SdkFactories
 from batten.lakebase._credentials import workspace_generate
 from batten.secrets.databricks import DatabricksScopeSource
-from batten.umf_postgres.local.provision import create_login_role
-from psycopg import Connection
 from wire import Wire, person, sdk, text_of
 
 
@@ -151,30 +149,3 @@ def test_batten_takes_the_cli_token_from_the_printed_shape(
     script.chmod(script.stat().st_mode | stat.S_IEXEC)
     monkeypatch.setenv("PATH", f"{bin_dir}:/usr/bin:/bin")
     assert _signin.cli_token("example") == shapes.PERSON_TOKEN
-
-
-class Recorder:
-    def __init__(self) -> None:
-        self.statements: list[tuple[str, Any]] = []
-
-    def execute(self, statement: Any, params: Any = None) -> None:
-        text = statement if isinstance(statement, str) else statement.as_string()
-        self.statements.append((text, params))
-
-
-def test_batten_makes_the_login_role_with_the_recorded_call() -> None:
-    db = Recorder()
-    create_login_role(
-        cast("Connection[Any]", db), shapes.CLIENT_ID, "databricks_postgres"
-    )
-    assert (shapes.ROLE_CREATE_SQL, (shapes.CLIENT_ID,)) in db.statements
-    assert shapes.ROLE_CREATE.request == {
-        "name": shapes.CLIENT_ID,
-        "kind": "SERVICE_PRINCIPAL",
-    }
-    assert shapes.ROLE_CREATE.body is not None
-    assert shapes.ROLE_CREATE.body["answer"] == "Role created successfully."
-    attributes = shapes.ROLE_CREATE.body["attributes"]
-    assert attributes["rolcanlogin"] is True
-    assert [name for name, on in attributes.items() if on] == ["rolcanlogin"]
-    assert shapes.ROLE_CREATE.body["memberships"] == []

@@ -7,28 +7,16 @@
     "TableRelease",
     "may_call",
     "parse_json",
-    "prepare_release",
     "refusal_notice",
-    "release_operations",
     "table_release",
     "warn_refused",
     "with_operations"
-  ],
-  "batten.umf_postgres.local.hosted_worker": [
-    "HostedWorkerPostgres",
-    "require_tls_dsn"
   ],
   "batten.umf_postgres.entitlement_rows": [
     "batch_subjects",
     "entitlement_rows",
     "read_as_batch",
     "statement"
-  ],
-  "batten.umf_postgres.local.worker_entitlements": [
-    "worker_entitlements"
-  ],
-  "batten.umf_postgres.local.app_worker": [
-    "AppWorkerPostgres"
   ],
   "batten.umf_postgres.local.prepared": [
     "GuardedPostgres",
@@ -189,11 +177,6 @@
     "initialize",
     "local_person"
   ],
-  "batten.umf_postgres.local.consumer": [
-    "Handler",
-    "OutboxConsumer",
-    "Reject"
-  ],
   "batten.asgi": [
     "AppListing",
     "CorsPolicy",
@@ -348,10 +331,10 @@
     "HostScopeIngress"
   ],
   "batten.umf_postgres.local.install_plan": [
-    "INSTALL_PLAN",
     "load_install_plan",
     "read_install_plan",
-    "write_install_plan"
+    "write_install_plan",
+    "compile_install_statements"
   ],
   "batten.umf_postgres.generated": [
     "GeneratedNativeBinding",
@@ -1082,13 +1065,6 @@
     "LakebaseError",
     "LakebasePin"
   ],
-  "batten.nodehook": [
-    "NodeHook",
-    "NodeRun",
-    "PROTOCOL",
-    "locate",
-    "node_hook"
-  ],
   "batten.umf_postgres.batch": [
     "UmfBatchTables"
   ],
@@ -1116,10 +1092,7 @@
     "FLAGS",
     "GUARD_ROLES",
     "create_guard_roles",
-    "create_login_role",
-    "flags_of",
-    "grant_runtime",
-    "preflight"
+    "flags_of"
   ],
   "batten.umf_postgres.local.tables": [
     "DatabricksKeyStore",

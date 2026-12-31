@@ -58,5 +58,5 @@ only one a Databricks app is known to have.
 ## Consequences
 
 A deployed release can start with a durable ledger and no operator code. Provisioning needs a
-separate identity (`--provision`, `stores-migrate`). Whether a real Lakebase database accepts
+separate identity (`stores-migrate`). Whether a real Lakebase database accepts
 the role and grant steps is a probe to run, not an assumption.

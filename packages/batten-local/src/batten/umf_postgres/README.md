@@ -61,8 +61,7 @@ application's execution, which gets `provider`. An application reaches it from a
 [hosting guide](../../../../../docs/helix/guide/developer/hosting.md).
 
 `entitlements=True` lets them read the application's entitlement rows
-(`entitlement_rows(table, subjects, ids)`, CONTRACT-035) as that role, never as the person. Neither declaration gives what the other does. `local.worker_entitlements`
-reads them for a prepared release.
+(`entitlement_rows(table, subjects, ids)`, CONTRACT-035) as that role, never as the person. Neither declaration gives what the other does.
 
 With either declaration a hosted login must be allowed to act as the batch role. No install grants
 that: an operator runs `tables-migrate --grant-batch` (`local.tables.grant_batch`) once, and
@@ -113,13 +112,10 @@ admission, permission and audit gates:
 `batten.umf_postgres` resolves the batch, command, relationship and table names lazily, so
 importing the package does not load the generated provider.
 
-## Prepared workers
+## A prepared command
 
 `local.prepared` (`PreparedCommand`, `load_prepared`, `GuardedPostgres`) executes one
-reviewed guarded command pinned by digest in an isolated PostgreSQL store; `local.app_worker`
-(`AppWorkerPostgres`) is its adapter for a trusted application vocabulary worker and needs a
-local Node executable; `local.hosted_worker` (`HostedWorkerPostgres`, `require_tls_dsn`) is
-the external-PostgreSQL binding of that worker.
+reviewed guarded command pinned by digest in an isolated PostgreSQL store.
 
 ## What is not proven
 

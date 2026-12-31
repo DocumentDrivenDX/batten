@@ -52,7 +52,7 @@ means tests only. For this record, the 373 unit tests for these areas were run a
 | Lakebase credential and endpoint pin | `lakebase/_credentials.py`, `lakebase/_endpoint.py` | Workspace: a serverless job, then the host App as its service principal (`scripts/workspace_host_build.py` binds it). Not past one token's lifetime |
 | Connection: `verify-full`, fresh password per connect, retry only before a session | `umf_postgres/hosted.py` | Workspace, job |
 | Store pool, runtime role, migrations by a separate identity | `postgres/_source.py`, `postgres/_migrate.py` | Workspace, job and App (52 store tests). The separate-provisioner, privilege and ledger-integrity tests run on local PostgreSQL only |
-| Prepared worker (one release format) | `umf_postgres/local/hosted_worker.py` | Workspace, as an App |
+| Prepared worker (one release format) | removed (SD-037 section 4) | Workspace, as an App, before its removal |
 | UMF tables on a hosted database | `umf_postgres/hosted_tables.py` | **Install refused** on the workspace (`external-authority-present`, umf#201). Otherwise a local TLS fake |
 | Identity gate, token check, group roles | `hosting/databricks/identity.py`, `_gate.py` | Workspace, as an App. Removal from a group and nested groups not run |
 | Standalone host, ledger, approval app | `hosting/databricks/__main__.py`, `_capabilities.py`, `approval.py` | Workspace, as Apps, with a stand-in worker. Results were read by hand; the script asserts nothing |
@@ -92,7 +92,7 @@ contract amendments.
 | Need | Today | Gap |
 | --- | --- | --- |
 | OAuth token connection, TLS, rotation | Built; Lakebase checks expiry at login only | **Partial**: the two static-DSN paths above |
-| Pooling | Store pool of 8, connections retired at 45 min. The prepared worker opens a connection per call, 8 at most. `HostedTables` opens one per call **with no limit** | **Partial**: cap the async table path; no total across pools and instances. Lakebase's PgBouncer endpoint is untested with `SET LOCAL ROLE` |
+| Pooling | Store pool of 8, connections retired at 45 min. `HostedTables` opens one per call **with no limit** | **Partial**: cap the async table path; no total across pools and instances. Lakebase's PgBouncer endpoint is untested with `SET LOCAL ROLE` |
 | Migrations under a non-owner runtime role | Built for `batten_store`; PR #82 does the same for `batten_agent` | **Partial**: three commands, no single ordered step |
 | UMF application tables | Refused on Lakebase | **Partial**: both hosts serve them, and UMF 0.10.21 accepts the platform's functions, roles and extensions by name; both tested on local PostgreSQL. A recorded workspace run remains |
 | Three schemas in one database | `store_refuse_change()` is executable by PUBLIC, which UMF's check also refuses | **Built**: revoked. pgvector's functions trip the same check, so `stores-migrate` closes them when its login owns them. On Lakebase the platform does: the operator accepts them with `--platform-extension vector` and in UMF's `toleratedExtensions` |

@@ -10,9 +10,8 @@
 # Identity on Databricks
 The deployed Databricks host takes the signed-in person from the headers Databricks Apps
 forwards and checks them against the deployment's roster. A person may invoke an operation
-only when they hold a role that the application declares for that action (`authorization` of
-kind `roles`). An action with a `policy` authorization is left to the hosted worker. An
-action that declares no `authorization` is refused for everyone, also as a job function.
+only when they hold a role that the application declares for that action. An action that
+declares no role is refused for everyone, also as a job function.
 
 The service principal is admitted only as the batch actor, for declared job functions. A person's
 forwarded access token is held for the one request and handed to governed data for that
@@ -35,22 +34,18 @@ and `groupRoles` without `token` verification is refused at start.
 The `Me` read now has a
 64 KiB cap (was 4 KiB), a 5 s total deadline and a stricter parse (a malformed `groups` list
 fails verification). These apply to every `token`-mode deployment, including the approval
-app. The effective roles (roster plus group-granted) reach the hosted worker's identity
-input, its receipts and `/session`, so a `policy` authorization sees them. A receipt
-records the roles held at the call, so a retry after a group change is a different identity.
+app. `/session` shows the effective roles (roster plus group-granted).
 
 On the Databricks hosts `/session` answers `actor` with `id`, `name`, `email` and `roles`, and
 `attributes` when `groupNames` is set; nothing else is sent. A person's `key` is not sent.
 
-## Let the worker see a person's groups
+## Show a person's groups to the page
 
-A prepared worker's rules read `user.groups`. Set `groupNames` in the operator's identity map
-(beside `groupRoles`) and the host passes the person's groups to the worker as
-`attributes.groups`, from the same `Me` answer. It applies only to a prepared worker: a
-deployment that serves UMF tables has none. Its tables never see the list, so there
-`groupNames` decides nothing (it only adds the list to what `/session` shows).
+Set `groupNames` in the operator's identity map (beside `groupRoles`), and `/session` shows the page
+the person's groups as `attributes.groups`, from the same `Me` answer. It decides nothing: the tables
+never see the list.
 
-| `groupNames` | The worker sees |
+| `groupNames` | The page sees |
 | --- | --- |
 | absent | no `groups` attribute |
 | `[{"group": "123456789012345", "name": "editors"}]` | the id of every group, and the `name` of each listed one. `[]` gives ids alone |
@@ -61,18 +56,12 @@ of `a-z`, `0-9`, `_` and `-`, so it can never equal an id. Ids and names are eac
 
 The `workspace` form leaves out a display name that is empty, all digits, not printable or over
 256 bytes, and still passes its id. With it, whoever can rename or create a workspace group can
-change who a rule names. Prefer the list form.
+change what the page is told. Prefer the list form.
 
-- **Store the id.** Keep a group in a record as `GroupIdentity.id`, and compare it with
-  `user.groups`; on Databricks that is the SCIM id, locally the group's one value. Use a mapped
-  `name` only in the release's own rules.
+- **Store the id.** Keep a group in a record as `GroupIdentity.id`; on Databricks that is the SCIM
+  id, locally the group's one value.
 - It needs `token` verification; the start is refused otherwise, and for a malformed `groupNames`.
 - A person whose groups could not be read is refused. More than 1,000 groups is a failed read.
-- A job's batch actor gets an empty list.
-- The receipt identity has the list. So a retry with the same key after the person joined or
-  left **any** group, or with `workspace` after a rename, is refused as `invocation_conflict`.
-- On the local host a fixture actor that declares both `groups` and `attributes.groups` must
-  declare the same groups, or the host refuses to start.
 
 ## Let a workspace group decide who may enter
 
@@ -84,12 +73,12 @@ empty:
 "groupRoles": [{"group": "123456789012345", "roles": ["member"], "admit": true}]
 ```
 
-It needs `token` verification, a prepared worker or UMF tables, and a stores binding whose `components` list
+It needs `token` verification and a stores binding whose `components` list
 `audit` and `identity` (run `stores-migrate`). `audit` keeps the record of each admission in the
 database, because an App's own disk does not outlive a restart. The start is refused otherwise, for
 `"admit"` with any value other than `true` (leave it out instead of writing `false`).
 
-With UMF tables a group admits only the people you
+On a database with a role for each person, a group admits only the people you
 have [added](hosting-lakebase-operate.md#add-a-person-to-installed-tables) with `tables-migrate --add-person`, and the host learns of them
 when it starts again. Somebody in the group whom you have not added is refused, with `not_added` in the
 record.

@@ -237,10 +237,9 @@ frame. What the host knows beyond those arguments travels in a context variable
   integer, or 1 to 128 printable characters; any other value is left out and its slot is
   named in `omitted`. Values are the caller's inputs, not verified facts, and the
   application declares only fields that are safe to keep in an audit log.
-- *Slots in a packaged release.* `capabilities.json` may hold `audit`, which maps an action to
-  its slots: `{"audit": {"save": {"engagement": "engagement_id"}}}`. The manifest pins it like
-  any other member, and every host that serves the release applies it, jobs included. Slots need
-  no binding and no permission. An invalid slot or an undeclared action refuses the release.
+- *Slots in a packaged release.* The manifest holds each of the application's own operations with
+  its `attributes` (CONTRACT-015), and the host that serves the release applies them, jobs
+  included. Slots need no binding and no permission. An invalid slot refuses the release.
 - *Attributes of an agent's frames.* An agent's turns, model calls, tool calls, approvals,
   state changes and refusals have no inputs the host may copy, so it asks a function the operator
   supplies (`Attributes`, CONTRACT-033), under the same slot rules. A request that names no
@@ -375,19 +374,14 @@ verification cache and `check` resolves roles from them, so no caller can supply
   `groups` list, or says the person is not active, fails the verification (the 64 KiB cap, total read deadline and strict
   parse apply to every `token`-mode deployment, not only those with `groupRoles`): the request is refused (`unverified`) and the
   person's group grant is dropped. A group id nobody maps grants nothing.
-- *Groups for the worker (built; SD-022 slice 1).* With `groupNames` in the approved
-  environment, the hosted worker's identity input carries `attributes.groups`: the SCIM id of
+- *Groups for the page (SD-022 slice 1).* With `groupNames` in the approved
+  environment, `/session` answers with `attributes.groups`: the SCIM id of
   every group `Me` named, plus the `name` of each listed group (`[{group, name}]`) or, with
   `"workspace"`, every display name that is printable, at most 256 bytes and not all digits,
   sorted and without duplicates. A `name` matches `[a-z][a-z0-9_-]{0,63}`; ids and names are
   each unique, and a malformed value or one without `token` verification refuses the start. A
   person whose groups could not be read is refused, and more than 1,000 groups is a failed read.
-  A batch actor gets `[]`. The receipt identity appends the same list, so a retry with the same
-  key after any change of the list is `invocation_conflict`. Without `groupNames` the identity
-  input and the receipt are unchanged. The local host refuses a fixture actor whose `groups` and
-  `attributes.groups` differ. `groupNames` applies only to a prepared worker: a deployment
-  that serves UMF tables has no worker, and its tables never read the list, so it has no effect
-  on what they decide.
+  The tables never read the list, so it has no effect on what they decide.
 - *Not built:* claims on `Actor`
   for other hosts, the local host and studio, Entra or account-level groups beyond what
   `Me` returns, per-group audit frames and an administrator view of effective roles.

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import Any, cast
 
 from batten.capabilities import (
@@ -16,8 +16,7 @@ from batten.capabilities import (
 from batten.contracts import Actor, ArtifactRef, ExecutionScope
 from batten.directory import Backend, Found, IdentityDirectory, UserIdentity
 from batten.directory.memory import FixturePerson, MemoryIdentityDirectory
-from batten.hosting.local._directory import actors_directory, people_directory
-from batten.hosting.local._release_entitlements import fixture_groups
+from batten.hosting.local._directory import people_directory
 from directory_people import GROUPS, LOCAL, LOCAL_PEOPLE, PEOPLE, SHARED, Cast
 
 ALL = ("self", "people", "groups", "members")
@@ -192,25 +191,6 @@ def local_people() -> Kit:
         people_directory(people, memberships, "worker", revoked),
         lambda a: {g for g, held in memberships.items() if a.subject in held},
     )
-
-
-def local_actors() -> Kit:
-    """As `batten run` builds it for a prepared release, where no group can be empty."""
-    actors: dict[str, dict[str, Any]] = {
-        p.identity.id: {
-            "id": p.identity.id,
-            "name": p.identity.display_name,
-            "roles": [],
-            "groups": list(p.groups),
-            **({"directory": "all"} if p.view == "all" else {}),
-        }
-        for p in LOCAL_PEOPLE
-    }
-    binding = actors_directory(actors, {LOCAL.kim.identity.id})
-    kit = _local(binding, lambda a: set(fixture_groups(actors, a)))
-    held = {g for p in LOCAL_PEOPLE for g in p.groups}
-    kit.cast = replace(LOCAL, groups=tuple(g for g in LOCAL.groups if g.id in held))
-    return kit
 
 
 def _local(

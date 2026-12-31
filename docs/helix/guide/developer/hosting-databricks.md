@@ -75,7 +75,7 @@ batten.serve(app)
 - **Prepare** the deployment with `scripts/prepare_databricks_app.py --embedded`, and name the
   release's authors with `--authors` (or `--no-authors`). It needs no
   renderer files. The stores binding must list `audit`, or the host refuses the deployment.
-- **Provision** with the standalone host's `--provision` command before you deploy. The embedded
+- **Install** the stores and the tables with the [operator commands](hosting-lakebase.md) before you deploy. The embedded
   host reads the same environment variables and never migrates.
 - **Stopping.** `batten.serve` ends Batten's event streams, cancels running agent turns and refuses new requests on SIGTERM.
   A stream of your own must end within 10 seconds. If you run the server yourself, call

@@ -13,7 +13,7 @@ from batten.contracts import (
     OperationOutcome,
 )
 from batten.governed.databricks import DatabricksSql
-from batten.hosting.databricks import _deployment, _preparation
+from batten.hosting.databricks import _deployment
 from batten.hosting.databricks._capabilities import DatabricksBindings
 from batten.hosting.databricks._composition import hosted_execution
 from batten.hosting.databricks._deployment import Deployment, load
@@ -40,11 +40,6 @@ KIM = "user:kim@example.org"
 @pytest.fixture(autouse=True)
 def cohort(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_deployment, "installed", _deployment.locked)
-    monkeypatch.setattr(
-        _preparation,
-        "compile_install_statements",
-        lambda _command: ["SELECT 1"],
-    )
 
 
 def _roster() -> dict[str, list[dict[str, object]]]:

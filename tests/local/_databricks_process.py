@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 import httpx2 as httpx
 from _databricks_place import SETTINGS, Endpoint, Place, Worker, embedding
+from _release import MATERIAL
 from batten.hosting.databricks import __main__ as command
 from batten.hosting.databricks import _deployment, _serving
 from batten.hosting.databricks._server import serve
@@ -33,6 +34,7 @@ def main(
     mode: str, path: str, admin: str, database: str, audit: str, port: str
 ) -> None:
     os.environ["BATTEN_LEDGER_KEY"] = base64.urlsafe_b64encode(KEY).decode()
+    os.environ["BATTEN_HOST_MATERIAL"] = base64.urlsafe_b64encode(MATERIAL).decode()
     with FakeWorkspace() as workspace:
         place = Place(Path(path), PgServer(admin), database, SETTINGS, workspace)
         place.endpoint = Silent()
@@ -59,12 +61,13 @@ if __name__ == "__main__":
     root = Path(sys.argv[5]) / "stage"
 
     @contextmanager
-    def stage(*_: object) -> Generator[tuple[Worker, Path]]:
+    def stage(*_: object, **__: object) -> Generator[tuple[Worker, Path]]:
         root.mkdir(parents=True)
         yield Worker(), root
 
     with (
         patch.object(_deployment, "installed", _deployment.locked),
-        patch.object(_serving, "stage", stage),
+        patch.object(_serving, "stage_tables", stage),
+        patch.object(_serving, "check_execution", lambda *_: None),
     ):
         main(*sys.argv[1:7])

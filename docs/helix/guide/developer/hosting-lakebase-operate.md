@@ -120,8 +120,7 @@ at the previous model. This ran on local PostgreSQL 18 only, with two upgrades i
 ## Serve UMF tables
 
 With the provider `batten.umf_postgres.hosted`, the standalone and the embedded host answer the
-model's own table operations: read, insert, update and delete, with UMF's row policies. There is
-no worker. The standalone host still needs the page files `app.js` and `app.css`. The release is a table-only `.bab` (`batten.bundle/1`), and its manifest
+model's own table operations: read, insert, update and delete, with UMF's row policies. The standalone host still needs the page files `app.js` and `app.css`. The release is a table-only `.bab` (`batten.bundle/1`), and its manifest
 says who may call what:
 
 ```json
@@ -136,8 +135,8 @@ says who may call what:
 ```
 
 An operation with no entry is refused for everyone, and preparation and start both name it. The
-deployment pins the whole bundle by digest, so a grant can come only from a new release. `policy`
-is not accepted here, because no worker would decide it.
+deployment pins the whole bundle by digest, so a grant can come only from a new release. A
+`policy` entry is not accepted.
 
 1. Prepare with `scripts/prepare_databricks_app.py`, and the `batten.umf_postgres.hosted` binding in
    the host document. Preparation prints the deployment's digest. Set `BATTEN_ENVIRONMENT_SHA256` to

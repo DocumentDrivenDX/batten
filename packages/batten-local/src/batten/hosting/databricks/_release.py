@@ -1,23 +1,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
-from typing import Any, cast
 
 from batten.contracts import ArtifactRef, Operation
 from batten.entitlements import EntitlementSettings
 from batten.hosting.local.artifacts import (
     TABLES,
-    parse_json,
-    prepare_release,
-    release_operations,
     table_release,
 )
-from batten.umf_postgres.local.install_plan import INSTALL_PLAN, read_install_plan
-from batten.umf_postgres.local.prepared import PreparedCommand
 
-from ._channels import profile_of
-from ._documents import bounded, pin
+from ._documents import pin
 
 MAX_ARCHIVE = 4 * 1024 * 1024
 
@@ -31,9 +23,6 @@ class Release:
     operations: tuple[Operation, ...]
     grants: dict[str, frozenset[str] | None]
     roles: frozenset[str]
-    command: PreparedCommand | None = None
-    worker: bytes = b""
-    ddl: tuple[str, ...] = ()
     own_operations: bool = False
     jobs: frozenset[str] | None = None
     entitlements: EntitlementSettings | None = None
@@ -48,53 +37,16 @@ def _check(approved: tuple[object, object], pins: Pins) -> None:
 
 
 def read_release(
-    archived: bytes,
-    directory: Path,
-    renderer: dict[str, bytes],
-    approved: tuple[object, object],
-    *,
-    tables: bool,
+    archived: bytes, renderer: dict[str, bytes], approved: tuple[object, object]
 ) -> Release:
-    pages = [pin(name, raw) for name, raw in renderer.items()]
-    if tables:
-        return _tables(archived, pages, approved)
-    artifact, command, title, source, grants, slots, entitled = prepare_release(
-        archived
-    )
-    worker = bounded(directory / "worker.mjs", MAX_ARCHIVE)
-    installation = bounded(directory / INSTALL_PLAN, MAX_ARCHIVE)
-    _check(
-        approved,
-        [
-            pin(artifact.id, source),
-            pin("bundle", archived),
-            pin(profile_of(command), worker),
-            *pages,
-            pin(INSTALL_PLAN, installation),
-        ],
-    )
-    doc = cast(dict[str, Any], parse_json(source.decode()))
-    names = tuple(command.value["operations"])
-    return Release(
-        artifact,
-        title,
-        source,
-        names,
-        entitled.apply(release_operations(names, slots)),
-        grants,
-        frozenset(role["id"] for role in doc["extensions"]["umf.app"]["roles"]),
-        command,
-        worker,
-        read_install_plan(command, installation),
-        entitlements=entitled.settings,
-    )
-
-
-def _tables(archived: bytes, pages: Pins, approved: tuple[object, object]) -> Release:
     found = table_release(archived)
     _check(
         approved,
-        [pin(found.artifact.id, found.source), pin("bundle", archived), *pages],
+        [
+            pin(found.artifact.id, found.source),
+            pin("bundle", archived),
+            *(pin(name, raw) for name, raw in renderer.items()),
+        ],
     )
     roles = frozenset(role for held in found.grants.values() for role in held or ())
     return Release(

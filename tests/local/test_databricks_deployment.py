@@ -5,64 +5,24 @@ from pathlib import Path
 from zipfile import ZipFile
 
 import pytest
-from batten.hosting.databricks import _deployment, _preparation
-from batten.hosting.databricks._deployment import load, pin
+from _release import release_archive
+from batten.hosting.databricks import _deployment
+from batten.hosting.databricks._deployment import load
 from batten.hosting.databricks._platforms import APPS_PLATFORM
 from batten.hosting.databricks._preparation import prepare
+from batten.hosting.databricks._relational import REMOVED, data_binding
 from batten.hosting.databricks.identity import DatabricksIdentities
 from starlette.requests import Request
-
-POLICY = {"kind": "policy", "profile": "p", "resources": []}
 
 
 @pytest.fixture
 def release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, str]:
     monkeypatch.setattr(_deployment, "installed", _deployment.locked)
-    monkeypatch.setattr(
-        _preparation,
-        "compile_install_statements",
-        lambda _command: ["SELECT 1"],
-    )
-    directory = tmp_path
-    source = json.dumps({
-        "id": "example.app",
-        "umf": "0.10.0",
-        "modules": [
-            {
-                "extensions": {
-                    "umf.actions": {
-                        "actions": [{"id": "submit", "authorization": POLICY}]
-                    }
-                }
-            }
-        ],
-        "extensions": {"umf.app": {"roles": [{"id": "member"}]}},
-    }).encode()
-    prepared = json.dumps({
-        "format": "umf.app.local-postgres/1",
-        "sourceSha256": pin("example.app", source)["sha256"],
-        "operations": ["submit"],
-    }).encode()
-    archived_worker = b"original worker"
-    manifest = json.dumps({
-        "format": "batten.bundle/2",
-        "application": {**pin("example.app", source), "path": "application.umf.json"},
-        "prepared": {
-            name: pin(name, data)["sha256"]
-            for name, data in {
-                "prepared.json": prepared,
-                "worker.mjs": archived_worker,
-            }.items()
-        },
-    })
-    archive = directory / "app.bab"
-    with ZipFile(archive, "w") as bundle:
-        bundle.writestr("manifest.json", manifest)
-        bundle.writestr("application.umf.json", source)
-        bundle.writestr("prepared.json", prepared)
-        bundle.writestr("worker.mjs", archived_worker)
-    for name in ("worker.mjs", "app.js", "app.css"):
-        (directory / name).write_bytes(f"hosted {name}".encode())
+    return prepared(release_archive(tmp_path))
+
+
+def prepared(archive: Path) -> tuple[Path, str]:
+    directory = archive.parent
     identities = directory / "identities.json"
     identities.write_text(
         json.dumps({
@@ -86,21 +46,37 @@ def release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, str]
     )
 
 
-def test_deployment_uses_separate_worker_and_rejects_bad_pins(
+def test_a_deployment_rejects_bad_pins(
     tmp_path: Path, release: tuple[Path, str]
 ) -> None:
     archive, approval = release
     original = archive.read_bytes()
     deployment = load(tmp_path, archive, approval)
-    assert deployment.worker == b"hosted worker.mjs"
     assert deployment.operation_names == ("submit",)
-    assert deployment.ddl == ("SELECT 1",)
     assert archive.read_bytes() == original
     with pytest.raises(ValueError, match="environment approval digest differs"):
         load(tmp_path, archive, "wrong")
-    (tmp_path / "postgres-install.json").write_bytes(b"changed install plan")
+    (tmp_path / "app.js").write_bytes(b"changed page")
     with pytest.raises(ValueError, match="release or hosted artifact pins differ"):
         load(tmp_path, archive, approval)
+
+
+def test_a_bundle_with_a_node_worker_is_neither_prepared_nor_loaded(
+    tmp_path: Path, release: tuple[Path, str]
+) -> None:
+    archive, approval = release
+    with ZipFile(archive, "a") as bundle:
+        bundle.writestr("worker.mjs", b"// a program")
+    with pytest.raises(ValueError, match="which Batten no longer runs"):
+        load(tmp_path, archive, approval)
+    with pytest.raises(ValueError, match="which Batten no longer runs"):
+        prepared(archive)
+
+
+@pytest.mark.parametrize("provider", REMOVED)
+def test_a_binding_that_ran_a_node_worker_says_what_to_use(provider: str) -> None:
+    with pytest.raises(ValueError, match="ran a Node worker.*umf_postgres.hosted"):
+        data_binding(provider, {})
 
 
 async def test_identity_requires_exact_forwarded_email_and_subject(

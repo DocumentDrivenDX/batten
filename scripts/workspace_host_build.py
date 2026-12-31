@@ -10,6 +10,7 @@ import subprocess
 import time
 import zipfile
 from dataclasses import dataclass
+from io import BytesIO
 from pathlib import Path
 
 from host_locks import OWN
@@ -142,56 +143,33 @@ PHYSICAL = {
 
 
 def release(folder: Path) -> Path:
-    """A fabricated two-operation release: `read` for members, `write` for admins."""
+    """A fabricated release over one table, with two operations of the application's own:
+    `read` for members, and `write` for admins and as a job."""
+    from batten.contracts import Operation
     from batten.hosting.databricks._deployment import pin
+    from batten.hosting.local.artifacts import with_operations
 
-    source = json.dumps({
-        "id": "example.app",
-        "umf": "0.10.0",
-        "modules": [
-            {
-                "extensions": {
-                    "umf.actions": {
-                        "actions": [
-                            {
-                                "id": op,
-                                "authorization": {
-                                    "kind": "roles",
-                                    "profile": "p",
-                                    "roles": [role],
-                                },
-                            }
-                            for op, role in (("read", "member"), ("write", "admin"))
-                        ]
-                    }
-                }
-            }
-        ],
-        "extensions": {"umf.app": {"roles": [{"id": "member"}, {"id": "admin"}]}},
-    }).encode()
-    prepared = json.dumps({
-        "format": "umf.app.local-postgres/1",
-        "sourceSha256": pin("example.app", source)["sha256"],
-        "operations": ["read", "write"],
-        "physical": PHYSICAL,
-    }).encode()
-    manifest = json.dumps({
-        "format": "batten.bundle/2",
-        "application": {**pin("example.app", source), "path": "application.umf.json"},
-        "prepared": {
-            "prepared.json": pin("prepared.json", prepared)["sha256"],
-            "worker.mjs": pin("worker.mjs", b"stand-in worker")["sha256"],
-        },
-    })
-    archive = folder / "app.bab"
-    with zipfile.ZipFile(archive, "w") as bundle:
-        bundle.writestr("manifest.json", manifest)
+    source = json.dumps(PHYSICAL).encode()
+    app = {**pin(str(PHYSICAL["id"]), source), "path": "application.umf.json"}
+    plain = BytesIO()
+    with zipfile.ZipFile(plain, "w") as bundle:
+        bundle.writestr(
+            "manifest.json",
+            json.dumps({"format": "batten.bundle/1", "application": app}),
+        )
         bundle.writestr("application.umf.json", source)
-        bundle.writestr("prepared.json", prepared)
-        bundle.writestr("worker.mjs", b"stand-in worker")
+    archive = folder / "app.bab"
+    archive.write_bytes(
+        with_operations(
+            plain.getvalue(),
+            (Operation("read", False), Operation("write", True)),
+            {"read": ["member"], "write": ["admin"]},
+            jobs=["write"],
+        )
+    )
     deployment = folder / "deployment"
     deployment.mkdir()
-    for name in ("worker.mjs", "app.js", "app.css"):
+    for name in ("app.js", "app.css"):
         (deployment / name).write_bytes(f"stand-in {name}".encode())
     return archive
 
@@ -268,7 +246,12 @@ def prepared_release(
     (folder / "capabilities.json").write_text(
         json.dumps({"stores": STORES, **CHANNELS})
     )
-    settings = {"endpoint": endpoint, "host": host, "database": "databricks_postgres"}
+    settings = {
+        "connection": "lakebase",
+        "endpoint": endpoint,
+        "host": host,
+        "database": "databricks_postgres",
+    }
     return prepare(
         folder / "app.bab",
         folder / "deployment",
@@ -276,7 +259,7 @@ def prepared_release(
         resource,
         None,
         folder / "capabilities.json",
-        data_binding("batten.lakebase.prepared-worker", settings),
+        data_binding("batten.umf_postgres.hosted", settings),
         wheels=folder / "wheels",
         authors=["user:author@example.invalid"],
     )

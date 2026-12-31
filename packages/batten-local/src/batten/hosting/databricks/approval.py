@@ -25,7 +25,7 @@ from starlette.requests import Request
 
 from ._admission import rostered
 from ._apps_headers import AppsHeaders, apps_token, forwarded_host
-from ._relational import PREPARED_LAKEBASE, DataBinding, connection_for, lakebase_pin
+from ._relational import DataBinding, connection_for, lakebase_pin
 from ._server import serve
 from ._stores import ledger_key
 from ._workspace_me import Verified
@@ -101,9 +101,7 @@ def load_approvers(path: Path, sha256: str) -> Approvers:
 
 def database_of(approvers: Approvers) -> HostedConnection:
     pin = approvers.pin
-    return connection_for(
-        DataBinding() if pin is None else DataBinding(PREPARED_LAKEBASE, pin)
-    )
+    return connection_for(DataBinding() if pin is None else DataBinding(pin=pin))
 
 
 def verified_approver(

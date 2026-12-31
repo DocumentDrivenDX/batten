@@ -1,9 +1,6 @@
 from __future__ import annotations
 
-import argparse
 import asyncio
-from collections.abc import Generator
-from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -11,16 +8,12 @@ import httpx2 as httpx
 import psycopg
 import pytest
 from approval_desk.cli import application
-from batten.hosting.databricks import _data_commands
 from batten.hosting.databricks._relational import (
-    PREPARED_LAKEBASE,
     DataBinding,
-    provisioning_connection,
 )
 from batten.hosting.databricks._stores import provision_stores
 from batten.hosting.databricks._stores_binding import StoresPlan
 from batten.hosting.databricks.approval import Approvers, create_approval_app
-from batten.lakebase import LakebasePin
 from batten.postgres.permissions import LedgerKeys
 from batten.umf_postgres.hosted import HostedConnection
 from batten.umf_postgres.local.tables import install_tables
@@ -173,62 +166,6 @@ async def test_concurrent_table_calls_never_exceed_the_limit_and_all_finish(
         done = await asyncio.wait_for(asyncio.gather(*map(call, range(15))), 60)
     assert done == list(range(15))
     assert 1 < most <= limit + 1
-
-
-class Steps:
-    def __init__(self) -> None:
-        self.ran: list[str] = []
-
-    def _login(self, step: str, dsn: str) -> None:
-        with psycopg.connect(dsn) as db:
-            db.execute("SELECT 1")
-            stores = db.execute("SELECT to_regnamespace('batten_store')").fetchone()
-        self.ran.append(f"{step}:{'after' if stores != (None,) else 'before'}-stores")
-
-    def provision(self, dsn: str, role: str, **_: object) -> None:
-        self._login("application", dsn)
-
-    def link_outbox(self, dsn: str) -> None:
-        self._login("link", dsn)
-
-
-def test_one_provisioning_run_makes_every_schema_in_order(
-    lakebase_fake: LakebaseFake, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    steps = Steps()
-
-    @contextmanager
-    def stage(*_: object) -> Generator[tuple[Steps, None]]:
-        yield steps, None
-
-    monkeypatch.setattr(_data_commands, "stage", stage)
-    args = argparse.Namespace(
-        bundle=Path("bundle"),
-        deployment=Path("deployment"),
-        provision=APP,
-        check=False,
-        adopt_roles=False,
-        seed_fixtures=False,
-        create_login_role=None,
-    )
-    with lakebase_fake.database() as name, lakebase_fake.provisioner() as credentials:
-        pin = LakebasePin(lakebase_fake.host, name, ENDPOINT)
-        target = deployment()
-        target.data = DataBinding(PREPARED_LAKEBASE, pin)
-        env = {
-            "BATTEN_PROVISION_USER": PROVISIONER,
-            "BATTEN_LAKEBASE_CA_FILE": str(lakebase_fake.ca),
-            "PGPORT": str(lakebase_fake.proxy.port),
-        }
-        monkeypatch.setattr(
-            _data_commands,
-            "provisioning_connection",
-            lambda binding: provisioning_connection(
-                binding, env, credentials=credentials
-            ),
-        )
-        _data_commands.provision_command(target, args)
-    assert steps.ran == ["application:before-stores", "link:after-stores"]
 
 
 __all__ = ["lakebase_fake"]

@@ -5,21 +5,17 @@ import pkgutil
 import sys
 from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 from batten.contracts import ArtifactRef, Operation
 from batten.hosting.local.artifacts import (
     parse_json,
-    prepare_release,
     refusal_notice,
     table_release,
     with_operations,
 )
-from batten.umf_postgres.local.install_plan import INSTALL_PLAN, write_install_plan
-from batten.umf_postgres.local.prepared import PreparedCommand
 
 from ._authors import check_authors
-from ._channels import profile_of
 from ._deployment import (
     CAPABILITIES_MODULE,
     CAPABILITY_REQUIREMENTS,
@@ -46,29 +42,6 @@ from ._relational import DataBinding, binding_settings
 from ._stores_binding import STORES_PROVIDER, STORES_REQUIREMENT
 
 OWN_BUNDLE = "application.bab"
-
-
-def compile_install_statements(command: PreparedCommand) -> list[str]:
-    from umf_codegen import compile_table_deployment
-
-    physical = command.value.get("physical")
-    if not isinstance(physical, dict):
-        raise ValueError("prepared command has no physical PostgreSQL model")
-    compiled = compile_table_deployment(
-        json.dumps(physical),
-        configuration={
-            "module": physical["modules"][0]["id"],
-            "schema": "app_data",
-            "ownerRole": "batten_guard_owner",
-            "personRole": "batten_guard_runner",
-            "batchRole": "batten_guard_batch",
-            "groupRoles": {},
-        },
-    )
-    if compiled["status"] != "compiled":
-        raise ValueError("UMF physical deployment compilation refused")
-    bundle = cast(dict[str, Any], compiled["bundle"])
-    return [step["sql"] for step in bundle["steps"]]
 
 
 def write_descriptor(directory: Path, kind: str, payload: dict[str, Any]) -> bytes:
@@ -193,29 +166,17 @@ def stores_binding(
 
 
 def release_artifacts(
-    archive: bytes, folder: Path, mode: str, *, tables: bool
+    archive: bytes, folder: Path, mode: str
 ) -> tuple[ArtifactRef, list[dict[str, str]]]:
-    """Pin what the release is made of, and warn about operations nobody may call. A prepared
-    worker also gets its installation plan; tables are installed by `tables-migrate`."""
+    """Pin what the release is made of, and warn about operations nobody may call. Its tables
+    are installed by `tables-migrate`."""
     pages = [pin(name, bounded(folder / name, MAX_ARCHIVE)) for name in RENDERER[mode]]
-    if tables:
-        found = table_release(archive)
-        warn([operation.id for operation in found.operations], found.grants)
-        return found.artifact, [
-            pin(found.artifact.id, found.source),
-            pin("bundle", archive),
-            *pages,
-        ]
-    artifact, command, _, source, grants, *_ = prepare_release(archive)
-    warn(command.value["operations"], grants)
-    installation = write_install_plan(command, compile_install_statements(command))
-    (folder / INSTALL_PLAN).write_bytes(installation)
-    return artifact, [
-        pin(artifact.id, source),
+    found = table_release(archive)
+    warn([operation.id for operation in found.operations], found.grants)
+    return found.artifact, [
+        pin(found.artifact.id, found.source),
         pin("bundle", archive),
-        pin(profile_of(command), bounded(folder / "worker.mjs", MAX_ARCHIVE)),
         *pages,
-        pin(INSTALL_PLAN, installation),
     ]
 
 
@@ -280,7 +241,7 @@ def prepare(
     published: Published | None = None,
     profile: str = LOCK,
 ) -> str:
-    """`data` selects the app-data provider (the prepared worker by DSN when omitted). An
+    """`data` is the app-data binding (by DSN when omitted). An
     `embedded` deployment has no renderer files: the application serves its own pages.
     `operations` are the ones the application gives its local host, and `roles` who may call
     each. They are written into a copy of the bundle, `folder / OWN_BUNDLE`, which is then the
@@ -301,8 +262,6 @@ def prepare(
     if job_operations and operations is None:
         raise ValueError("job operations need the application's own operations")
     if operations is not None and roles is not None:
-        if not data.tables:
-            raise ValueError("an application's own operations need UMF tables")
         bundle = write_operations(
             bundle,
             folder,
@@ -312,7 +271,7 @@ def prepare(
             jobs=job_operations,
         )
     archive = bounded(bundle, MAX_ARCHIVE)
-    artifact, artifacts = release_artifacts(archive, folder, mode, tables=data.tables)
+    artifact, artifacts = release_artifacts(archive, folder, mode)
     release = artifacts[0]
     declared = read_jobs(jobs_file)
     extras = job_requirements(declared)
@@ -395,7 +354,7 @@ def prepare(
                         "consumer": consumer,
                         "requirement": "app-data",
                         "provider": data.provider,
-                        "placement": data.placement,
+                        "placement": "in-process",
                         "ownership": "borrowed",
                         "resource": resource,
                         "settings": binding_settings(data),

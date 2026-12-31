@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
+from _release import without_tables
 from batten.capabilities import Context, Person, Proceed, StorageBindingConfig
 from batten.contracts import Actor, OperationCall, OperationOutcome
 from batten.hosting.databricks import _deployment, _job_command
@@ -187,7 +188,6 @@ def staged_place(
     def stage(*_: object) -> Generator[tuple[Any, Path]]:
         yield found.worker, tmp_path
 
-    monkeypatch.setattr(_job_command, "stage", stage)
     monkeypatch.setattr(
         _job_command,
         "connection_for",
@@ -195,6 +195,7 @@ def staged_place(
     )
     monkeypatch.setattr(_job_command, "workspace_user", lambda: SP_ID)
     monkeypatch.setattr("os.environ", dict[str, str]())
+    without_tables(monkeypatch, _job_command, stage)
     return found
 
 

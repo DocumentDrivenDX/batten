@@ -12,6 +12,7 @@ from typing import Any
 import httpx2 as httpx
 import psycopg
 import pytest
+from _release import EVERYONE, without_tables
 from _stream import free_port, serving
 from batten.hosting.databricks import __main__ as standalone
 from batten.hosting.databricks import _deployment, _serving
@@ -42,7 +43,7 @@ KEY = b"k" * 32
 TOKEN = "fabricated-token"
 SUBMIT: dict[str, object] = {
     "id": "submit",
-    "authorization": {"kind": "policy", "profile": "p", "resources": []},
+    "authorization": EVERYONE,
 }
 AUDIT = {
     "schema": "batten_store",
@@ -143,7 +144,7 @@ def staged(
     def stage(*_: object) -> Generator[tuple[Provider, Path]]:
         yield found.worker, Path(mkdtemp(dir=tmp_path))
 
-    monkeypatch.setattr(_serving, "stage", stage)
+    without_tables(monkeypatch, _serving, stage)
     return found
 
 
@@ -361,25 +362,14 @@ def test_an_action_without_an_authorization_is_refused(place: Place) -> None:
             name: signed_in.post(
                 f"/api/operations/{name}", json={**CHANGE, "key": f"{n}" * 32}
             ).json()["status"]
-            for n, name in enumerate(("bare", "roled", "judged", "snapshot"))
+            for n, name in enumerate(("bare", "roled", "judged"))
         }
     assert found == {
         "bare": "denied",
         "roled": "succeeded",
         "judged": "succeeded",
-        "snapshot": "succeeded",
     }
-    assert [c.operation for c in place.worker.calls] == ["roled", "judged", "snapshot"]
-
-
-def test_a_deployment_with_no_grants_serves_only_the_snapshot(place: Place) -> None:
-    app = mounted(place.host(actions=({"id": "submit"},)))
-    with client(app) as signed_in:
-        found = [
-            signed_in.post(f"/api/operations/{name}", json=CHANGE).json()["status"]
-            for name in ("submit", "snapshot")
-        ]
-    assert found == ["denied", "succeeded"]
+    assert [c.operation for c in place.worker.calls] == ["roled", "judged"]
 
 
 def test_a_forged_header_without_the_persons_token_is_refused(place: Place) -> None:

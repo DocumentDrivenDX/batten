@@ -6,6 +6,7 @@ from typing import Any, cast
 
 from batten.contracts import Actor, Observations
 from batten.hosting.databricks._admission import FirstAdmissions, enter, permanent
+from batten.hosting.databricks._relational import DataBinding
 from batten.hosting.databricks._signed import signed_person
 from test_databricks_admission import ADMITS, ANA, Place, cohort, deploy
 from test_databricks_identity import PERSON, TOKEN
@@ -61,7 +62,8 @@ async def test_each_door_records_a_permanent_id_once(tmp_path: Path) -> None:
 async def test_without_a_shared_installation_there_is_the_same_permanent_id(
     tmp_path: Path,
 ) -> None:
-    place = Place(deploy(tmp_path, [ADMITS]))
+    place = Place(deploy(tmp_path, [ADMITS], data=DataBinding()))
+    place.identity.admit_added({ANA.subject: "11"})
     assert await place.get() == 200
     assert permanent(place.identity, ANA) == ("workspace-user:11", "group")
     assert place.identity.permanent_id(ANA) == "workspace-user:11"
@@ -118,7 +120,8 @@ async def test_somebody_without_a_permanent_id_is_refused(tmp_path: Path) -> Non
 
 
 async def test_no_record_without_a_shared_installation(tmp_path: Path) -> None:
-    place = Place(deploy(tmp_path, [ADMITS]))
+    place = Place(deploy(tmp_path, [ADMITS], data=DataBinding()))
+    place.identity.admit_added({ANA.subject: "11"})
     assert await place.get() == 200
     assert firsts(place) == []
 

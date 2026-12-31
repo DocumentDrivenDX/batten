@@ -257,7 +257,7 @@ retry.
 
 ### 3.7 What the deployment declares
 
-The catalog is a document of the **deployment**, pinned like `worker.mjs` (F13), not of the release:
+The catalog is a document of the **deployment**, pinned like `app.js` (F13), not of the release:
 
 - `prepare_databricks_app.py --profile databricks-apps-mcp --mcp-catalog FILE` reads the file, and the
   host descriptor's pins carry its digest. The document is the `batten.mcp/1` settings of CONTRACT-039,

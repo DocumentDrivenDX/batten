@@ -95,10 +95,6 @@ class PermissionGuard:
             return f"services/consumer/{name}"
         return f"graph/{'write' if parts[1:] == ['apply'] else 'resource'}/{name}"
 
-    async def stage_status(self, resource: str) -> str:
-        key = f"messaging/stage/{resource}"
-        return await self._live.status(key) if key in self._keys else "absent"
-
     async def allowed(self, operation: str) -> bool:
         if operation.startswith("secret:"):
             return await self._secret(operation.removeprefix("secret:"))
@@ -210,11 +206,6 @@ class PermissionRuntime:
     @property
     def operation_guard(self) -> Callable[[str], Awaitable[bool]] | None:
         return None if self._guard is None else self._guard.allowed
-
-    @property
-    def stage_status(self) -> Callable[[str], Awaitable[str]] | None:
-        guard = self._guard
-        return None if guard is None else guard.stage_status
 
     async def job_access(self, schedule: ScheduleSpec) -> bool:
         guard = self._guard

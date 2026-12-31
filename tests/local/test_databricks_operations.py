@@ -19,7 +19,6 @@ from batten.hosting.databricks import _deployment
 from batten.hosting.databricks.__main__ import create_app
 from batten.hosting.databricks._deployment import Deployment
 from batten.hosting.databricks._platforms import APPS_PLATFORM
-from batten.hosting.databricks._relational import DataBinding
 from batten.hosting.databricks.embedded import DatabricksBindings
 from batten.hosting.databricks.identity import DatabricksIdentities, TokenVerifier
 from batten.hosting.local.artifacts import table_release, with_operations
@@ -219,7 +218,6 @@ def test_operations_and_authorization_exclude_each_other(tmp_path: Path) -> None
             {"entitlements": {**ENTITLEMENTS, "kinds": [RESOLVED_BY_A_CHANGE]}},
             "resolve submit is not a query",
         ),
-        ({"data": DataBinding()}, "need UMF tables"),
         (
             {"stores": {"hooks": ["list_requests"], "stores": STORES}},
             "does not declare: list_requests",

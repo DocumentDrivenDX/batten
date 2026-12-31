@@ -113,12 +113,7 @@ Operation("read_document", False, attributes=(("workspace", "workspace_id"),))
 Name ids and codes only. A value that is not a short scalar is left out and its name is
 listed in `omitted`.
 
-In a packaged release, put the same slots in `capabilities.json`. Every host that serves the
-release uses them:
-
-```json
-{"audit": {"save": {"engagement": "engagement_id"}}}
-```
+Preparing a release for Databricks writes the slots into the bundle's manifest with the operation.
 
 An agent's frames (turns, model and tool calls, approvals, state changes and refusals) have no
 input fields to name. Give the host a function that looks up what the session belongs to:

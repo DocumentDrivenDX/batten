@@ -6,8 +6,8 @@ relay). Four things are wrapped, replaced or added:
  - `RequestGate.refusal` and `refuse` are wrapped only to log the reason a request was
    refused; `log_tokens` also calls the workspace verifier a second time to report what it said,
    so a token-mode request can cost two verifier calls; they return what the gate returned;
- - `stage` returns a stand-in for the Studio worker (the worker is a Studio artifact; this run
-   does not invoke operations);
+ - `stage_tables` returns a stand-in for the application's tables and operations, which this run
+   neither installs nor invokes, so the host material is a random value;
  - the broker and store family the host builds are captured so a probe route can publish and
    touch the send ledger through them;
  - probe routes are appended to the app, so each one is behind the real gate.
@@ -16,6 +16,7 @@ Probe routes report shapes, statuses and timings. They never return a token or a
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import json
 import os
@@ -38,20 +39,20 @@ STARTED = time.time()
 
 
 class StandIn:
-    """The worker's place: prepares and closes, and refuses every operation."""
+    """The application's place: prepares and closes, and refuses every operation."""
 
     async def prepare(self) -> None:
         return None
 
     async def invoke(self, call: object) -> object:
-        raise RuntimeError("no Studio worker in this probe")
+        raise RuntimeError("no application in this probe")
 
     async def aclose(self) -> None:
         return None
 
 
 @contextmanager
-def stage(deployment, database, people=None):
+def stage(*_, **__):
     with tempfile.TemporaryDirectory(prefix="batten-probe-") as directory:
         yield StandIn(), Path(directory)
 
@@ -332,7 +333,9 @@ ORIGINAL_SERVE = main.serve
 if __name__ == "__main__":
     for name in ("PGHOST", "PGPORT", "PGDATABASE", "PGUSER", "PGSSLMODE", "ENDPOINT_NAME", "DATABRICKS_CLIENT_ID"):
         print(f"env {name}={os.environ.get(name)}", flush=True)
-    serving.stage = stage
+    serving.stage_tables = stage
+    serving.check_execution = lambda *_: None
+    os.environ["BATTEN_HOST_MATERIAL"] = base64.b64encode(os.urandom(64)).decode()
     main.RequestGate.refusal = log_tokens(main.RequestGate.refusal)
     main.RequestGate.refuse = log_refusals(main.RequestGate.refuse)
     serving.with_realtime = capture_realtime(serving.with_realtime)

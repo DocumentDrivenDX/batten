@@ -1,8 +1,8 @@
 # Databricks Asset Bundle for a Batten release on Databricks Apps.
 #
 # What it creates: a Lakebase Autoscaling project (PostgreSQL 18), a secret scope, and the App
-# with the two secrets as resources. What it cannot create: the runtime database login, the
-# schema (run `--provision`, see README), the two secret values, and the permission approvals
+# with the three secrets as resources. What it cannot create: the runtime database login, the
+# tables and stores (see README), the three secret values, and the permission approvals
 # (ledger decisions an operator makes; see permissions.json and the README).
 #
 #   databricks bundle validate --var environment_sha256=<digest> --var app_origin=<origin>
@@ -38,6 +38,7 @@ resources:
         command: [python, -P, run.py]
         env:
           - {name: BATTEN_DATABASE_URL, value_from: batten-postgres-dsn}
+          - {name: BATTEN_HOST_MATERIAL, value_from: batten-host-material}
           - {name: BATTEN_LEDGER_KEY, value_from: batten-ledger-key}
           - {name: BATTEN_APP_ORIGIN, value: "${var.app_origin}"}
           - {name: BATTEN_ENVIRONMENT_SHA256, value: "${var.environment_sha256}"}
@@ -46,6 +47,8 @@ resources:
       resources:
         - name: batten-postgres-dsn
           secret: {scope: "${var.name}", key: postgres-dsn, permission: READ}
+        - name: batten-host-material
+          secret: {scope: "${var.name}", key: host-material, permission: READ}
         - name: batten-ledger-key
           secret: {scope: "${var.name}", key: ledger-key, permission: READ}
 

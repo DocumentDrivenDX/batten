@@ -32,7 +32,7 @@ from ._job_principal import check_principal, workspace_user
 from ._job_settings import apply
 from ._relational import connection_for
 from ._serving import draining
-from ._stage import check_execution, roster_ids, stage, stage_tables
+from ._stage import check_execution, roster_ids, stage_tables
 from ._stores import durable_audit, store_family, with_settings
 from .identity import JobIdentity
 
@@ -46,8 +46,6 @@ def _staged(
 ) -> AbstractContextManager[tuple[Execution, Path]]:
     build = None if bindings is None else bindings.execution
     check_execution(deployment, build)
-    if not deployment.data.tables:
-        return stage(deployment, hosted)
     if material is None or deployment.jobs is None:
         raise ValueError("a job over UMF tables needs the host material")
     authority = JobIdentity(deployment, deployment.jobs)
@@ -151,7 +149,7 @@ def job_command(
                 request,
                 given,
                 ledger_key=key_from_environment(admitted),
-                host_material=material_from_environment(admitted),
+                host_material=material_from_environment(),
                 identity_key=identity_key_from_environment(admitted),
             )
         )
