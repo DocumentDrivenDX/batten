@@ -9,6 +9,7 @@ from typing import cast
 
 import httpx2 as httpx
 import pytest
+from _release import IDENTITY_KEY, MATERIAL, SHARED, without_tables
 from _stream import eventually, free_port, serving
 from batten.capabilities import RealtimeBindingConfig
 from batten.contracts import Actor, Observations
@@ -76,6 +77,8 @@ def application(
             bindings,
             KEEPALIVE,
             host.verify,
+            host_material=MATERIAL,
+            identity_key=IDENTITY_KEY,
         )
     assert host.workspace is not None
     archive, directory, approval = release
@@ -116,7 +119,9 @@ async def served(
     mode = "embedded" if kind == EMBEDDED else "standalone"
     people = {**NOBODY, "groupRoles": [ADMITS]}
     declared = {"stores": stores, "realtime": REALTIME}
-    archive, directory, approval = build(host.path, None, people, declared, ROLES, mode)
+    archive, directory, approval = build(
+        host.path, None, people, declared, ROLES, mode, data=SHARED
+    )
     deployment = load(directory, archive, approval)
     store = DurableStore()
     given = Broker(Anyone())
@@ -128,7 +133,8 @@ async def served(
             store, realtime=RealtimeBindingConfig(given)
         )
     assert asking is not None
-    monkeypatch.setattr(_serving, "stage", staged(host.path))
+    without_tables(monkeypatch, _serving, staged(host.path))
+    monkeypatch.setenv("BATTEN_IDENTITY_KEY", IDENTITY_KEY)
     await ask_and_approve(deployment, asking, store)
     app = application(host, kind, bindings, deployment, (archive, directory, approval))
     port = free_port()

@@ -61,7 +61,7 @@ def _shown(display: str) -> bool:
     )
 
 
-def worker_groups(names: GroupNames, groups: Mapping[str, str]) -> list[str]:
+def shown_groups(names: GroupNames, groups: Mapping[str, str]) -> list[str]:
     if names is None:
         return []
     if names == WORKSPACE:
@@ -70,14 +70,6 @@ def worker_groups(names: GroupNames, groups: Mapping[str, str]) -> list[str]:
         assert not isinstance(names, str)
         shown = {names[g] for g in groups if g in names}
     return sorted({*groups, *shown})
-
-
-def without_reads(
-    people: Mapping[str, Mapping[str, Any]], names: GroupNames
-) -> Mapping[str, Mapping[str, Any]]:
-    if names is None:
-        return people
-    return {s: {**e, "attributes": {"groups": []}} for s, e in people.items()}
 
 
 class _Held(Protocol):
@@ -139,6 +131,5 @@ __all__ = [
     "GroupNames",
     "displays",
     "group_names",
-    "without_reads",
-    "worker_groups",
+    "shown_groups",
 ]

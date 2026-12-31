@@ -34,7 +34,6 @@ COMMANDS = {
         "--initiator=i",
         "--deployer=d",
     ],
-    "receipts-prune": ["receipts-prune", *DOCUMENTS],
     "audit-retention": [
         "audit-retention",
         *DOCUMENTS,
@@ -42,7 +41,6 @@ COMMANDS = {
         "--older-than-days=1",
     ],
     "person-release": ["person-release", *DOCUMENTS, "ana@example.com"],
-    "--provision": [*DOCUMENTS, "--provision", "app_runtime"],
     "permissions list": ["permissions", "list", *DOCUMENTS],
     "permissions approve": ["permissions", "approve", *DOCUMENTS, "r1", *ME],
     "permissions revoke": [

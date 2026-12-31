@@ -51,10 +51,6 @@ def test_the_preparation_declares_the_wheels_and_only_the_host_start_checks_them
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The preparation writes the App's install file and pins it beside the wheels."""
-    monkeypatch.setattr(
-        "batten.hosting.databricks._preparation.compile_install_statements",
-        lambda _command: ["SELECT 1"],
-    )
     wheels = tmp_path / "wheels"
     wheels.mkdir()
     (wheels / "example_app-1.0-py3-none-any.whl").write_bytes(b"fabricated wheel")

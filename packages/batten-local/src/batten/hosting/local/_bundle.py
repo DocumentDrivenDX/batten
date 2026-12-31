@@ -19,11 +19,15 @@ from batten.entitlements import (
 )
 
 from ._grants import Grants, named_roles, role_grant
-from ._release_entitlements import parse_resource
+from ._resource import parse_resource
 
 _MAX_BYTES = 4 * 1024 * 1024
 _MANIFEST = "manifest.json"
 _APPLICATION = "application.umf.json"
+NODE_REMOVED = (
+    "this bundle holds a Node worker, which Batten no longer runs; "
+    "a bundle holds UMF tables and no program"
+)
 
 
 @dataclass(frozen=True)
@@ -131,14 +135,6 @@ def _model(document: dict[str, object]) -> tuple[str, tuple[Operation, ...]]:
     return _name(module.get("id")), _operations(tables)
 
 
-HOOK = re.compile(r"hooks/([A-Za-z0-9][A-Za-z0-9_.-]*)\.mjs")
-SETTINGS = "capabilities.json"
-
-
-def _extra(name: str) -> bool:
-    return name == SETTINGS or HOOK.fullmatch(name) is not None
-
-
 def archive_files(path: Path) -> dict[str, bytes]:
     with path.open("rb") as stream:
         if stream.seek(0, 2) > _MAX_BYTES:
@@ -151,16 +147,11 @@ def _archive_contents(stream: BinaryIO) -> dict[str, bytes]:
         with ZipFile(stream) as archive:
             entries = archive.infolist()
             names = {entry.orig_filename for entry in entries}
-            base = {_MANIFEST, _APPLICATION}
-            worker = base | {"prepared.json", "worker.mjs"}
-            core = {name for name in names if not (worker <= names and _extra(name))}
-            if len(entries) != len(names) or core not in (
-                base,
-                worker,
-                worker | {"app.js", "app.css"},
-            ):
+            if "worker.mjs" in names:
+                raise ValueError(NODE_REMOVED)
+            if len(entries) != len(names) or names != {_MANIFEST, _APPLICATION}:
                 raise ValueError(
-                    "expected exactly manifest.json and application.umf.json or a supported prepared inventory"
+                    "expected exactly manifest.json and application.umf.json"
                 )
             if sum(entry.file_size for entry in entries) > _MAX_BYTES:
                 raise ValueError("bundle contents exceed size limit")
@@ -358,9 +349,8 @@ def table_release(raw: bytes) -> TableRelease:
     if (
         set(manifest) != {"format", "application"}
         or manifest["format"] != "batten.bundle/1"
-        or set(files) != {_MANIFEST, _APPLICATION}
     ):
-        raise ValueError("a table deployment needs a bundle with tables and no worker")
+        raise ValueError("unsupported app bundle envelope")
     artifact, source, document = check_application(
         manifest["application"], files[_APPLICATION]
     )

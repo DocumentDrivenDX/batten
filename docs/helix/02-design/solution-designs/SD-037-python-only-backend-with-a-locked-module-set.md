@@ -27,8 +27,7 @@ ddx:
 # SD-037: Python-only backend with a locked module set
 
 **Status**: Accepted. This is the owner's decision and it is final. It is a decision record:
-it changes no code. The code it rules out is still in the tree and is listed in §4 as
-transitional. Nothing in §5 is built.
+it changes no code itself. §4 says what became of the code it rules out, and §5 what is built.
 
 Where this record and an older document disagree, this record governs. §6 lists the
 documents edited with it and the ones that still need an edit.
@@ -69,8 +68,8 @@ other secondary runtime beside a host:
    `umf` executable, `batten.tether`). Any future mechanism that gives application code
    its own process goes through the proposed `batten.workers` (transport, signed authority
    envelope, process supervision and limits, see `ROADMAP.md`) and a decision record that
-   accepts a design in that slot first. The §4 exception for the transitional Node code
-   stands as it was; the addendum neither widens nor narrows it.
+   accepts a design in that slot first. §4 has no exception left: the
+   Node code is removed.
 
 ## 2. Rulings
 
@@ -108,16 +107,16 @@ here. An outside rendering service reached through egress is the option the repo
 
 ## 4. Interim
 
-- **The Node 25 gate stays on `main`.** PR 239 put the prepared worker under Node's
-  permission model, and the Databricks host passes no opt-in for an older Node. Do not
-  weaken either. Until the worker is removed, the gate is the only containment it has.
-- **The deployed studio stays on the Batten commit it vendors, from before PR 239,** until
-  the Node-free path exists. No newer Batten is deployed for it in the meantime.
-- **Transitional code.** The prepared worker classes, the four `umf.app.*-postgres`
-  profiles, `batten.nodehook`, bundled `.mjs` hooks and `--allow-ungated-network` still
-  ship and still run on the local host, and the prepared worker also runs on the
-  Databricks host. They get fixes only, no new features, and they
-  are removed when the Node-free path serves a studio document.
+- **The Node code is removed:** the prepared worker classes, the four `umf.app.*-postgres`
+  profiles, the `batten.bundle/2` format, `batten.nodehook`, bundled `.mjs` hooks,
+  `--allow-ungated-network`, and the Node 25 gate that contained them. This record first tied
+  the removal to a Node-free path that serves a studio document. UMF's [SD-038 Q-4](https://github.com/DocumentDrivenDX/umf/blob/main/docs/helix/02-design/solution-designs/SD-038-app-vocabulary-specification.md)
+  supersedes that condition: the removal stands on this record alone and is a change of its
+  own, with no other engine put in the worker's place.
+- **The deployed studio stays on the Batten commit it vendors, from before PR 239.** That
+  commit still has its worker. The studio takes a newer Batten once `umf.app` can save data.
+- **A worker bundle or deployment is refused** with a message that names the reason. Batten
+  converts neither, nor the database behind it.
 - **SD-007 is withdrawn whole,** slice 1 included.
 
 ## 5. What is not built
@@ -134,8 +133,9 @@ here. An outside rendering service reached through egress is the option the repo
 3. **The Node-free path for a studio document.** Batten serves UMF tables on both hosts
    with no worker today. The studio's own vocabulary (derived values, access, steps,
    checks, connections, the per-person snapshot) is defined only by the studio's
-   JavaScript and has no host implementation in Python or Rust.
-4. **Removal** of the transitional code in §4, and of `batten.chromium` from hosts.
+   JavaScript and has no host implementation in Python or Rust. UMF designs that path as the
+   `umf.app` vocabulary (UMF ADR-009 and SD-038).
+4. **Removal** of `batten.chromium` from hosts. The Node code of §4 is removed.
 5. **The contract for generated hooks** under the permission ledger.
 
 ## 6. Documents
@@ -146,7 +146,7 @@ Edited with this record:
 - CONTRACT-003, FEAT-002, ADR-009 and the concerns list: hooks are Python, and TypeScript
   is for controls in the browser.
 - SD-002: SD-007's amendment for TypeScript modules in a release is withdrawn.
-- SD-006: its profiles are retired with the worker.
+- SD-006: its profiles are retired with the worker, and its multi-row write path with them.
 - ADR-019 and the headless browser guide, for the Chromium ruling.
 - The `typescript-hooks` and `pinned-executables` entries in `docs/services.json`, and
   the pinned executables, jobs and identity directory guides.
@@ -157,7 +157,7 @@ call. Two are settled by the addendum above: #168 (an application's own server a
 companion) is to be closed, not rebuilt, and the reads of #106 (reads a TypeScript hook
 answers) keep their semantics but move to operator-installed Python hooks under §3 — the
 deployment names the hook and the release carries no hook code — with no new read behavior
-landing on the transitional `.mjs` hooks.
+landing on `.mjs` hooks, which no longer run.
 
 ## 7. Open questions
 

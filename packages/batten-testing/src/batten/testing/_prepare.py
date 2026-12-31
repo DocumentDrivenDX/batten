@@ -98,7 +98,7 @@ async def provision(
     database: HostedConnection | str,
     logins: Sequence[str],
 ) -> dict[str, int]:
-    """Installs the stores for `logins` as `stores-migrate --provision` does, on a
+    """Installs the stores for `logins` as `stores-migrate` does, on a
     connection that may create roles and schemas."""
     return await provision_stores(deployment, database, logins)
 

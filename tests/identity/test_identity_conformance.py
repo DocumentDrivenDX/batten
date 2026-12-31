@@ -10,13 +10,13 @@ import json
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
-from zipfile import ZipFile
 
 import pytest
+from _release import release_archive
 from batten.asgi import LocalIdentities
 from batten.contracts import Actor, Identity
-from batten.hosting.databricks import _deployment, _preparation
-from batten.hosting.databricks._deployment import Deployment, load, pin
+from batten.hosting.databricks import _deployment
+from batten.hosting.databricks._deployment import Deployment, load
 from batten.hosting.databricks._platforms import APPS_PLATFORM
 from batten.hosting.databricks._preparation import prepare
 from batten.hosting.databricks.identity import DatabricksIdentities
@@ -39,51 +39,13 @@ def local(_: Path) -> Subject:
 
 
 def release(tmp_path: Path) -> Deployment:
-    source = json.dumps({
-        "id": "example.app",
-        "umf": "0.10.0",
-        "modules": [
-            {
-                "extensions": {
-                    "umf.actions": {
-                        "actions": [
-                            {
-                                "id": op,
-                                "authorization": {
-                                    "kind": "roles",
-                                    "profile": "p",
-                                    "roles": [role],
-                                },
-                            }
-                            for op, role in (("read", "member"), ("write", "admin"))
-                        ]
-                    }
-                }
-            }
-        ],
-        "extensions": {"umf.app": {"roles": [{"id": "member"}, {"id": "admin"}]}},
-    }).encode()
-    prepared = json.dumps({
-        "format": "umf.app.local-postgres/1",
-        "sourceSha256": pin("example.app", source)["sha256"],
-        "operations": ["read", "write"],
-    }).encode()
-    manifest = json.dumps({
-        "format": "batten.bundle/2",
-        "application": {**pin("example.app", source), "path": "application.umf.json"},
-        "prepared": {
-            "prepared.json": pin("prepared.json", prepared)["sha256"],
-            "worker.mjs": pin("worker.mjs", b"w")["sha256"],
-        },
-    })
-    archive = tmp_path / "app.bab"
-    with ZipFile(archive, "w") as bundle:
-        bundle.writestr("manifest.json", manifest)
-        bundle.writestr("application.umf.json", source)
-        bundle.writestr("prepared.json", prepared)
-        bundle.writestr("worker.mjs", b"w")
-    for name in ("worker.mjs", "app.js", "app.css"):
-        (tmp_path / name).write_bytes(f"hosted {name}".encode())
+    archive = release_archive(
+        tmp_path,
+        tuple(
+            {"id": operation, "authorization": {"kind": "roles", "roles": [role]}}
+            for operation, role in (("read", "member"), ("write", "admin"))
+        ),
+    )
     user = "user:person@example.org"
     (tmp_path / "identities.json").write_text(
         json.dumps({
@@ -122,11 +84,6 @@ def databricks(tmp_path: Path) -> Subject:
 def cohort(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_deployment, "installed", _deployment.locked)
     # This conformance fixture exercises identity against a synthetic deployment.
-    monkeypatch.setattr(
-        _preparation,
-        "compile_install_statements",
-        lambda _command: ["SELECT 1"],
-    )
 
 
 @pytest.fixture(params=[local, databricks], ids=["local", "databricks"])

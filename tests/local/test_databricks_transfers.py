@@ -10,6 +10,7 @@ from typing import Any
 import httpx2 as httpx
 import psycopg
 import pytest
+from _release import MATERIAL, without_tables
 from _transfer_hooks import BODY, hooks
 from batten.asgi import Transfers
 from batten.capabilities import (
@@ -33,7 +34,7 @@ from test_databricks_capabilities import Provider, approve
 from test_databricks_embedded import KEY, example
 from test_databricks_files import BINDING, LIMITS, Served
 from test_databricks_files import host as files_host
-from test_databricks_jobs_deployment import POLICY, build
+from test_databricks_jobs_deployment import EVERYONE, build
 from test_databricks_realtime import HOST, ORIGIN
 from test_local_transfers import SETTINGS, limits
 
@@ -54,7 +55,7 @@ STORES = {
 }
 OPERATIONS = ("attach", "attach_new", "fetch", "fetch_new", "overwrite", "look")
 ACTIONS: tuple[dict[str, object], ...] = tuple(
-    {"id": name, "authorization": POLICY} for name in OPERATIONS
+    {"id": name, "authorization": EVERYONE} for name in OPERATIONS
 )
 
 
@@ -143,7 +144,14 @@ class Place:
         audit = self.path / f"audit-{self.count}"
         if self.mode == "standalone":
             return standalone.create_app(
-                deployment, database, ORIGIN, audit, bindings, ledger_key=KEY, **more
+                deployment,
+                database,
+                ORIGIN,
+                audit,
+                bindings,
+                ledger_key=KEY,
+                host_material=MATERIAL,
+                **more,
             )
         assert self.released is not None
         directory, archive, approval = self.released
@@ -218,7 +226,7 @@ async def place(
             root.mkdir(exist_ok=True)
             yield Provider(), root
 
-        monkeypatch.setattr(_serving, "stage", stage)
+        without_tables(monkeypatch, _serving, stage)
         yield found
 
 

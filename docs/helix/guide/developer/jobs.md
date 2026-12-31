@@ -125,7 +125,6 @@ the operation.
 
 - A local run holds one of the host's `max_concurrency` places until it ends, and closing the host
   waits for it.
-- The prepared worker keeps its own limits: 20 seconds for one evaluation and for one SQL statement.
 - The Databricks job's own limit is ten minutes longer than `timeout_ms`, because it also counts the
   time the compute takes to start.
 
@@ -190,8 +189,6 @@ entry with any other role is refused when the host is built.
 - **A job reaches it through `job_main`.** A hook needs operator bindings. The stock
   `batten-databricks job` command takes none and refuses a release that declares hooks, so start the
   job from your own entry point (see [Jobs of a release with hooks](jobs-databricks.md#jobs-of-a-release-with-hooks)).
-
-Only a Python hook can ask. TypeScript hooks are withdrawn (SD-037).
 
 ## Limits
 

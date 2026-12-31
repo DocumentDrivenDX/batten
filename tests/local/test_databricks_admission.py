@@ -5,16 +5,18 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
+from _release import SHARED
 from batten.capabilities import PeopleError, Person
-from batten.contracts import Actor, Observations, OperationCall, audit_facts
+from batten.contracts import Actor, Observations, audit_facts
 from batten.hosting.databricks import _deployment
 from batten.hosting.databricks._admission import Door
 from batten.hosting.databricks._deployment import Deployment, load
 from batten.hosting.databricks._people import PinnedRoster
 from batten.hosting.databricks._platforms import APPS_PLATFORM
+from batten.hosting.databricks._relational import DataBinding
 from batten.hosting.databricks.identity import DatabricksIdentities, Verified
 from table_deployment import table_deployment
-from test_databricks_groups import GROUP, hosted_worker
+from test_databricks_groups import GROUP
 from test_databricks_identity import PERSON, TOKEN, app_for, call, headers
 from test_databricks_jobs_deployment import SP, USER, build, identities
 
@@ -25,6 +27,7 @@ STORES: dict[str, object] = {
 }
 ROLES: tuple[dict[str, object], ...] = (
     {"id": "run", "authorization": {"kind": "roles", "roles": ["worker"]}},
+    {"id": "look", "authorization": {"kind": "roles", "roles": ["member"]}},
 )
 ADMITS = {"group": GROUP, "roles": ["worker"], "admit": True}
 OTHER = "888"
@@ -42,6 +45,7 @@ def deploy(
     path: Path,
     entries: object,
     people: dict[str, object] | None = None,
+    data: DataBinding = SHARED,
     **capabilities: object,
 ) -> Deployment:
     path.mkdir(exist_ok=True)
@@ -53,6 +57,7 @@ def deploy(
         given,
         {name: value for name, value in declared.items() if value is not None},
         ROLES,
+        data=data,
     )
     return load(directory, archive, approval)
 
@@ -128,12 +133,11 @@ def place(tmp_path: Path) -> Place:
 
 
 async def test_a_member_of_an_admitting_group_is_admitted_without_being_named(
-    place: Place, tmp_path: Path
+    place: Place,
 ) -> None:
     assert place.identity.people == {}
     assert await place.get() == 200
     assert await place.identity.check(ANA, "run")
-    assert await place.identity.check(ANA, "snapshot")
     assert not await place.identity.check(ANA, "undeclared")
     assert dict(place.identity.effective_people) == {
         ANA.subject: {
@@ -146,10 +150,6 @@ async def test_a_member_of_an_admitting_group_is_admitted_without_being_named(
     }
     assert place.log.frames == [(ANA.subject, "identity:admitted", "admitted")]
     assert place.log.groups == [GROUP]
-    worker = hosted_worker(tmp_path, place.identity.effective_people)
-    asked = OperationCall("run", {}, ANA, "k1")
-    assert worker._accepts(asked)
-    assert worker._receipt_identity(asked)[2:] == ["workspace-user:11", ["worker"]]
 
 
 async def test_an_admission_is_recorded_once_for_each_read(place: Place) -> None:
@@ -259,18 +259,16 @@ async def test_a_long_call_reads_again_with_the_token_it_holds(place: Place) -> 
         assert place.log.reasons()[-1] == "unverified"
 
 
-async def test_the_worker_finds_the_entry_of_a_call_that_was_just_allowed(
-    place: Place, tmp_path: Path
+async def test_a_call_that_was_just_allowed_still_finds_its_entry(
+    place: Place,
 ) -> None:
-    worker = hosted_worker(tmp_path, place.identity.effective_people)
-    asked = OperationCall("run", {}, ANA, "k1")
+    people = place.identity.effective_people
     assert await place.get() == 200
     place.now = WINDOW + 1
-    assert worker._accepts(asked)
-    assert worker._identity_input(asked)["identity"]["roles"] == ["worker"]
+    assert people[ANA.subject]["roles"] == ["worker"]
     assert not await place.identity.check(ANA, "run")
     place.now = 2 * WINDOW
-    assert not worker._accepts(asked)
+    assert ANA.subject not in people
 
 
 async def test_a_roster_person_keeps_a_group_role_in_a_long_call(
@@ -286,7 +284,7 @@ async def test_a_roster_person_keeps_a_group_role_in_a_long_call(
         place.answers.clear()
         place.now = 2 * WINDOW
         assert not await place.identity.check(PERSON, "run")
-        assert await place.identity.check(PERSON, "snapshot")
+        assert await place.identity.check(PERSON, "look")
         assert place.reads == 3
         place.now += 10
         await place.identity.check(PERSON, "run")
@@ -316,19 +314,15 @@ MEMBER = {"role": "member", "principals": [ANA.subject]}
 )
 def test_an_admission_the_host_could_not_serve_refuses_the_start(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     entries: object,
-    more: dict[str, object],
+    more: dict[str, Any],
     why: str,
 ) -> None:
-    monkeypatch.setattr(
-        _deployment, "declared_settings", lambda extras, *_: dict.fromkeys(extras, {})
-    )
     with pytest.raises(ValueError, match=why):
         deploy(tmp_path, entries, NOBODY, **more)
 
 
-async def test_with_tables_a_group_admits_only_the_people_the_operator_added(
+async def test_without_a_shared_installation_a_group_admits_only_who_was_added(
     tmp_path: Path,
 ) -> None:
     people = {**NOBODY, "groupRoles": [{**ADMITS, "roles": ["member"]}]}

@@ -23,6 +23,7 @@ from _databricks_place import (
     headers,
 )
 from _loop_clock import LoopClock
+from _release import IDENTITY_KEY, SHARED, without_tables
 from _stream import eventually
 from batten.hosting.databricks import _serving, embedded
 from batten.hosting.databricks.identity import DatabricksIdentities
@@ -45,6 +46,8 @@ ADMITTING: dict[str, object] = {
 
 
 class Admitting(Place):
+    data = SHARED
+
     def __init__(self, *args: Any) -> None:
         super().__init__(*args)
         self.now = 0.0
@@ -95,6 +98,7 @@ async def place(
     pg_server: PgServer,
     new_database: Callable[[bool], str],
 ) -> AsyncGenerator[Admitting]:
+    monkeypatch.setenv("BATTEN_IDENTITY_KEY", IDENTITY_KEY)
     monkeypatch.setenv("BATTEN_LEDGER_KEY", base64.urlsafe_b64encode(KEY).decode())
     with FakeWorkspace() as workspace:
         found = Admitting(tmp_path, pg_server, new_database(True), ADMITTING, workspace)
@@ -103,7 +107,7 @@ async def place(
         def stage(*_: object) -> Generator[tuple[Worker, Path]]:
             yield found.worker, Path(mkdtemp(dir=tmp_path))
 
-        monkeypatch.setattr(_serving, "stage", stage)
+        without_tables(monkeypatch, _serving, stage)
         monkeypatch.setattr(
             embedded,
             "DatabricksIdentities",

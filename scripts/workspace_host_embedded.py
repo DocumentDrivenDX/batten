@@ -104,6 +104,7 @@ def prepare_job_release(
         })
     )
     settings = {
+        "connection": "lakebase",
         "endpoint": names.endpoint,
         "host": host,
         "database": "databricks_postgres",
@@ -115,7 +116,7 @@ def prepare_job_release(
         f"postgres:{names.project}/ledger",
         folder / "jobs.json",
         folder / "capabilities.json",
-        data_binding("batten.lakebase.prepared-worker", settings),
+        data_binding("batten.umf_postgres.hosted", settings),
         mode="embedded",
         wheels=folder / "wheels",
         authors=["user:author@example.invalid"],

@@ -6,8 +6,7 @@ import psycopg
 from batten.capabilities import GraphBindingConfig
 from batten.graph import parse_graph
 from batten.truss.graph import TrussGraphBackend
-from batten.umf_postgres.hosted import connect_once
-from batten.umf_postgres.local.hosted_worker import require_tls_dsn
+from batten.umf_postgres.hosted import connect_once, require_tls_dsn
 
 from ._deployment import Deployment
 

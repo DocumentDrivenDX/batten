@@ -1,18 +1,14 @@
 from __future__ import annotations
 
-import hashlib
 import json
 import threading
-from collections.abc import Mapping
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
 
 import pytest
-from _ungated import UNGATED
-from batten.contracts import Actor, OperationCall
+from batten.contracts import Actor
 from batten.hosting.databricks import _deployment
 from batten.hosting.databricks.__main__ import session
 from batten.hosting.databricks._deployment import Deployment, load
@@ -23,8 +19,6 @@ from batten.hosting.databricks.identity import (
     Verified,
     WorkspaceMe,
 )
-from batten.umf_postgres.local.hosted_worker import HostedWorkerPostgres
-from batten.umf_postgres.local.prepared import PreparedCommand
 from starlette.requests import Request
 from test_databricks_identity import PERSON, TOKEN, Log, app_for, call, headers
 from test_databricks_jobs_deployment import USER, build, identities
@@ -207,6 +201,22 @@ async def test_the_last_verified_token_sets_the_persons_groups(
     assert not await identity.check(Actor(USER, session="999@456"), "run")
 
 
+async def test_groups_outlive_the_check_by_one_window(deployment: Deployment) -> None:
+    now = [0.0]
+    identity = DatabricksIdentities(
+        deployment,
+        Workspace(frozenset({GROUP})).verifier(),
+        clock=lambda: now[0],
+        platform=APPS_PLATFORM,
+    )
+    assert identity.groups(PERSON) is None
+    assert await enter(identity)
+    now[0] = 119.0
+    assert identity.groups(PERSON) == {GROUP}
+    now[0] = 120.0
+    assert identity.groups(PERSON) is None
+
+
 class Me(BaseHTTPRequestHandler):
     body: bytes = b""
 
@@ -259,41 +269,8 @@ async def test_a_malformed_group_list_is_a_failed_read() -> None:
     )
 
 
-def hosted_worker(tmp_path: Path, people: Mapping[str, Mapping[str, Any]]) -> Any:
-    model = (
-        Path(__file__).resolve().parents[2]
-        / "examples/time-tracker/time-tracker.umf.json"
-    )
-    (tmp_path / "w.mjs").write_text("// not run")
-    (tmp_path / "a.json").write_text("{}")
-    prepared = PreparedCommand(
-        hashlib.sha256(b"fabricated prepared command").hexdigest(),
-        {
-            "physical": json.loads(model.read_text()),
-            "seed": [],
-            "targetTable": "entries",
-            "operation": "submit",
-            "operations": ["submit"],
-            "records": [],
-            "actors": [],
-            "roles": [],
-            "inputs": {},
-            "failureCodes": [],
-            "sql": "",
-        },
-    )
-    return HostedWorkerPostgres(
-        tmp_path / "w.mjs",
-        tmp_path / "a.json",
-        prepared,
-        None,
-        people,
-        allow_ungated_network=UNGATED,
-    )
-
-
-async def test_the_worker_the_receipt_and_session_see_the_effective_roles(
-    deployment: Deployment, tmp_path: Path
+async def test_people_and_session_show_the_effective_roles(
+    deployment: Deployment,
 ) -> None:
     now = [0.0]
     workspace = Workspace(frozenset({GROUP}))
@@ -303,17 +280,10 @@ async def test_the_worker_the_receipt_and_session_see_the_effective_roles(
         clock=lambda: now[0],
         platform=APPS_PLATFORM,
     )
-    worker = hosted_worker(tmp_path, identity.effective_people)
-    call = OperationCall(operation="submit", inputs={}, actor=PERSON, key="k1")
-    assert worker._identity_input(call)["identity"]["roles"] == ["member"]
+    people = identity.effective_people
+    assert people[USER]["roles"] == ["member"]
     assert await enter(identity)
-    assert worker._identity_input(call)["identity"]["roles"] == ["member", "worker"]
-    assert worker._receipt_identity(call) == [
-        USER,
-        "123@456",
-        "business-key",
-        ["member", "worker"],
-    ]
+    assert people[USER]["roles"] == ["member", "worker"]
     scope = {
         "type": "http",
         "state": {"actor": PERSON},
@@ -323,7 +293,7 @@ async def test_the_worker_the_receipt_and_session_see_the_effective_roles(
     assert shown["actor"]["roles"] == ["member", "worker"]
     assert deployment.identities[USER]["roles"] == ["member"]
     now[0] = 61.0
-    assert worker._identity_input(call)["identity"]["roles"] == ["member"]
+    assert people[USER]["roles"] == ["member"]
 
 
 async def test_a_slow_drip_response_is_cut_off_by_the_total_deadline() -> None:

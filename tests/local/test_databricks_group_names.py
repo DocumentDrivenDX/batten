@@ -1,14 +1,9 @@
 from __future__ import annotations
 
-import hashlib
-import json
 from pathlib import Path
-from typing import Any
 
 import pytest
-from _ungated import cli_args
-from batten.contracts import Actor, OperationCall, OperationOutcome
-from batten.hosting.databricks import _deployment, _stage
+from batten.hosting.databricks import _deployment
 from batten.hosting.databricks._deployment import Deployment, load
 from batten.hosting.databricks._platforms import APPS_PLATFORM
 from batten.hosting.databricks.identity import (
@@ -16,14 +11,9 @@ from batten.hosting.databricks.identity import (
     TokenVerifier,
     Verified,
 )
-from batten.hosting.local._app_cli import run_bundled_app
-from batten.hosting.local._bundle import _archive_contents
-from batten.hosting.local._directory import actors_directory
-from batten.hosting.local._release_entitlements import check_fixture_groups
-from release_fixture import LOCAL_USER, release
-from test_databricks_groups import hosted_worker, read_me
+from test_databricks_groups import read_me
 from test_databricks_identity import PERSON, TOKEN
-from test_databricks_jobs_deployment import JOBS, SP, build, identities
+from test_databricks_jobs_deployment import build, identities
 
 EDITORS, OTHER = "777", "888"
 LISTED = [{"group": EDITORS, "name": "editors"}]
@@ -59,33 +49,19 @@ class Workspace:
         return verify
 
 
-async def seen(
-    tmp_path: Path, names: object, groups: dict[str, str]
-) -> tuple[list[str], object]:
+async def seen(tmp_path: Path, names: object, groups: dict[str, str]) -> list[str]:
     identity = DatabricksIdentities(
         deploy(tmp_path, names), Workspace(groups).verifier(), platform=APPS_PLATFORM
     )
     assert await identity.refusal(PERSON, TOKEN) is None
-    worker = hosted_worker(tmp_path, identity.effective_people)
-    call = OperationCall(operation="submit", inputs={}, actor=PERSON, key="k1")
-    shown = worker._identity_input(call)["identity"]["attributes"]["groups"]
-    return shown, worker._receipt_identity(call)
+    return identity.effective_people[PERSON.subject]["attributes"]["groups"]
 
 
 async def test_a_listed_group_also_passes_its_name_and_an_unlisted_one_its_id_alone(
     tmp_path: Path,
 ) -> None:
-    shown, receipt = await seen(tmp_path, LISTED, NAMED)
-    assert shown == [EDITORS, OTHER, "editors"]
-    assert receipt == [
-        "user:person@example.org",
-        "123@456",
-        "business-key",
-        ["member"],
-        shown,
-    ]
-    ids_alone, _ = await seen(tmp_path, [], NAMED)
-    assert ids_alone == [EDITORS, OTHER]
+    assert await seen(tmp_path, LISTED, NAMED) == [EDITORS, OTHER, "editors"]
+    assert await seen(tmp_path, [], NAMED) == [EDITORS, OTHER]
 
 
 async def test_the_workspace_form_passes_display_names_it_can_tell_from_an_id(
@@ -98,96 +74,21 @@ async def test_the_workspace_form_passes_display_names_it_can_tell_from_an_id(
         "903": "x" * 257,
         "904": "",
     }
-    shown, _ = await seen(tmp_path, "workspace", groups)
+    shown = await seen(tmp_path, "workspace", groups)
     assert shown == sorted([*groups, "Editors", "Finance team"])
 
 
-async def test_without_group_names_the_worker_and_the_receipt_are_as_before(
+async def test_without_group_names_a_person_has_no_groups_attribute(
     tmp_path: Path,
 ) -> None:
     identity = DatabricksIdentities(
         deploy(tmp_path, None), Workspace(NAMED).verifier(), platform=APPS_PLATFORM
     )
     assert await identity.refusal(PERSON, TOKEN) is None
-    worker = hosted_worker(tmp_path, identity.effective_people)
-    call = OperationCall(operation="submit", inputs={}, actor=PERSON, key="k1")
-    assert "attributes" not in worker._identity_input(call)["identity"]
-    assert len(worker._receipt_identity(call)) == 4
+    assert "attributes" not in identity.effective_people[PERSON.subject]
 
 
-async def test_a_stored_id_matches_on_both_hosts(tmp_path: Path) -> None:
-    identity = DatabricksIdentities(
-        deploy(tmp_path, LISTED), Workspace(NAMED).verifier(), platform=APPS_PLATFORM
-    )
-    assert await identity.refusal(PERSON, TOKEN) is None
-    stored = identity.groups(PERSON)
-    assert stored is not None and stored == {EDITORS, OTHER}
-    worker = hosted_worker(tmp_path, identity.effective_people)
-    call = OperationCall(operation="submit", inputs={}, actor=PERSON, key="k1")
-    assert stored <= set(
-        worker._identity_input(call)["identity"]["attributes"]["groups"]
-    )
-
-    local, held = "user:alex@example.org", ["g-1"]
-    actors: dict[str, dict[str, Any]] = {
-        local: {
-            "id": local,
-            "name": "Alex",
-            "roles": ["member"],
-            "groups": held,
-            "attributes": {"groups": held},
-        }
-    }
-    check_fixture_groups(actors)
-    directory = actors_directory(actors, ())
-    page = await directory.backend.groups(Actor(local), 0, 10, user_id=local)
-    assert [g.id for g in page.items] == held
-
-
-class Receipts:
-    def __init__(self) -> None:
-        self.kept: tuple[str, dict[str, Any]] | None = None
-
-    def execute(self, *_: object) -> Receipts:
-        return self
-
-    def fetchone(self) -> tuple[str, dict[str, Any]] | None:
-        return self.kept
-
-
-async def test_a_retry_after_any_group_change_is_invocation_conflict(
-    tmp_path: Path,
-) -> None:
-    workspace = Workspace({EDITORS: "Editors"})
-    now = [0.0]
-    identity = DatabricksIdentities(
-        deploy(tmp_path, LISTED),
-        workspace.verifier(),
-        clock=lambda: now[0],
-        platform=APPS_PLATFORM,
-    )
-    worker = hosted_worker(tmp_path, identity.effective_people)
-    receipts = Receipts()
-
-    def commit(_: object, call: OperationCall, binding: str) -> OperationOutcome:
-        receipts.kept = (binding, {"ok": True})
-        return OperationOutcome("succeeded", call.key or "", {})
-
-    worker._commit = commit
-    call = OperationCall(operation="submit", inputs={}, actor=PERSON, key="k1")
-    assert await identity.refusal(PERSON, TOKEN) is None
-    assert worker._write(receipts, call).status == "succeeded"
-    again = worker._write(receipts, call)
-    assert (again.status, again.result["status"]) == ("succeeded", "recovered")
-    first = worker._scope(call)
-    workspace.groups = {EDITORS: "Editors", OTHER: "Finance team"}
-    now[0] = 61.0
-    assert await identity.refusal(PERSON, TOKEN) is None
-    assert worker._write(receipts, call).code == "invocation_conflict"
-    assert worker._scope(call) != first
-
-
-async def test_a_failed_read_refuses_where_the_worker_sees_groups(
+async def test_a_failed_read_refuses_where_group_names_are_shown(
     tmp_path: Path,
 ) -> None:
     deployment = deploy(tmp_path, LISTED)
@@ -239,38 +140,10 @@ def test_malformed_group_names_are_refused_at_start(
         deploy(tmp_path, names)
 
 
-def test_a_batch_actor_gets_an_empty_list(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    deployment = deploy(tmp_path, LISTED, jobs=JOBS, service=True)
-    given: list[Any] = []
-    monkeypatch.setattr(_stage, "HostedWorkerPostgres", lambda *a, **_: given.extend(a))
-    with _stage.stage(deployment, ""):
-        pass
-    worker = hosted_worker(tmp_path, given[4])
-    call = OperationCall(
-        operation="submit", inputs={}, actor=Actor(SP, kind="batch"), key="k"
-    )
-    assert worker._identity_input(call)["identity"]["attributes"] == {"groups": []}
-
-
-def test_a_fixture_actor_whose_groups_disagree_is_refused() -> None:
-    def actor(**declared: object) -> dict[str, dict[str, object]]:
-        return {"user:alex@example.org": {"id": "user:alex@example.org", **declared}}
-
-    check_fixture_groups(actor(groups=["g-1"]))
-    check_fixture_groups(actor(attributes={"groups": ["g-2"]}))
-    check_fixture_groups(
-        actor(groups=["g-1", "g-2"], attributes={"groups": ["g-2", "g-1"]})
-    )
-    with pytest.raises(ValueError, match="differ"):
-        check_fixture_groups(actor(groups=["g-1"], attributes={"groups": ["g-2"]}))
-
-
 async def test_the_workspace_form_names_a_shared_display_name_once(
     tmp_path: Path,
 ) -> None:
-    shown, _ = await seen(tmp_path, "workspace", {EDITORS: "Editors", OTHER: "Editors"})
+    shown = await seen(tmp_path, "workspace", {EDITORS: "Editors", OTHER: "Editors"})
     assert shown == [EDITORS, OTHER, "Editors"]
 
 
@@ -299,33 +172,3 @@ async def test_a_call_past_two_windows_reads_the_groups_again_without_group_role
     with identity.vault.hold(PERSON, TOKEN):
         assert await identity.check(PERSON, "submit")
     assert workspace.reads == 2
-
-
-async def test_the_local_host_refuses_a_release_whose_fixture_groups_disagree(
-    tmp_path: Path,
-) -> None:
-    archive, _, _ = release(tmp_path)
-    with archive.open("rb") as raw:
-        files = _archive_contents(raw)
-    prepared = json.loads(files["prepared.json"])
-    actor = prepared["actors"][0]
-    assert actor["groups"] == ["g-1"]
-    actor["attributes"] = {"groups": ["g-2"]}
-    files["prepared.json"] = json.dumps(prepared).encode()
-    manifest = json.loads(files["manifest.json"])
-    pinned = hashlib.sha256(files["prepared.json"]).hexdigest()
-    manifest["prepared"]["prepared.json"] = pinned
-    files["manifest.json"] = json.dumps(manifest).encode()
-    args = cli_args(
-        data=tmp_path / "data",
-        port=8999,
-        init=False,
-        readmit=False,
-        prepared=None,
-        prepared_sha256=None,
-        max_request_bytes=None,
-        operation="rename",
-        actor=LOCAL_USER,
-    )
-    with pytest.raises(ValueError, match="attributes.groups differ"):
-        await run_bundled_app(args, files)

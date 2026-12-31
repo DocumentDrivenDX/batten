@@ -11,7 +11,15 @@ from batten.hosting.databricks import __main__ as command
 from batten.hosting.databricks import _job_command
 from batten.hosting.databricks._deployment import Deployment, load
 from batten.hosting.databricks._job_principal import check_principal
-from test_databricks_jobs_deployment import JOBS, SP_ID, build, cohort, identities
+from test_databricks_jobs_deployment import (
+    AUDITED,
+    JOBS,
+    SP_ID,
+    bound,
+    build,
+    cohort,
+    identities,
+)
 
 __all__ = ["cohort"]
 
@@ -20,7 +28,9 @@ PERSON = "person@example.org"
 
 @pytest.fixture
 def argv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    archive, directory, approval = build(tmp_path, JOBS, identities())
+    archive, directory, approval = build(
+        tmp_path, JOBS, identities(), AUDITED, mode="embedded"
+    )
     monkeypatch.setenv("BATTEN_ENVIRONMENT_SHA256", approval)
     monkeypatch.setenv("BATTEN_POSTGRES_RESOURCE", "postgres:example/app")
     monkeypatch.setenv("BATTEN_AUDIT_DIRECTORY", str(tmp_path / "audit"))
@@ -61,7 +71,7 @@ def test_a_process_that_is_not_the_principal_is_refused_before_any_effect(
 
     monkeypatch.setattr(_job_command, "workspace_user", signed_in)
     monkeypatch.setattr(_job_command, "connection_for", opened)
-    assert command.job_command(argv) == 2
+    assert command.job_command(argv, bound) == 2
     printed = capsys.readouterr()
     assert message in printed.err and printed.out == ""
     for private in (PERSON, "dapi", "workspace.example.org"):
@@ -80,5 +90,5 @@ def test_a_missing_sdk_is_named(
     argv: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setitem(sys.modules, "databricks.sdk", None)
-    assert command.job_command(argv) == 2
+    assert command.job_command(argv, bound) == 2
     assert "databricks-sdk is needed" in capsys.readouterr().err

@@ -36,6 +36,10 @@ so are slice 3, in [#194](https://github.com/DocumentDrivenDX/batten/pull/194) a
 Databricks authenticator, slice 4, realtime channels that ask again
 ([#205](https://github.com/DocumentDrivenDX/batten/pull/205)), and slice 1, the person's groups for a prepared
 worker (`groupNames`, [#206](https://github.com/DocumentDrivenDX/batten/pull/206)). Nothing of it has run on a workspace.
+The prepared worker is since removed (SD-037 section 4). `groupNames` now reaches only `/session`, so
+sections 1, 3.1 and 3.2 are a record. Admission by group (3.3) stands, on installed UMF tables: with a
+role for each person it admits only people the operator added, and on a shared installation (SD-035)
+anybody in the group.
 It adds to the group claims of
 [CONTRACT-001](../contracts/CONTRACT-001-public-host-api.md) and covers R11 of the
 [remaining-work record](../databricks-remaining-work.md). It was first proposed in
@@ -68,8 +72,8 @@ This replaces the row above on admission by group with UMF tables.
   resumed it, for installations that choose it at install; the design is
   [SD-035](SD-035-a-person-added-while-the-host-runs.md), and with it a group admits anybody in it to such
   an installation.*
-- **Without UMF tables nothing changes.** With a prepared worker a group admits people without naming
-  them, as slice 2 built it (#193).
+- **Without UMF tables** a group admitted people without naming them, as slice 2 built it (#193). That
+  went with the prepared worker.
 
 ## 1. Why
 

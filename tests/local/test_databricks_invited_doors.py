@@ -270,8 +270,7 @@ async def test_an_invited_person_is_decided_under_their_permanent_id(
     key = doors.key()
     rows = Rows(room(key, "room-1"), room("workspace-user:99", "room-2"))
     served = ServedApplication(cast(Any, rows), cast(Any, None), ROOMS)
-    deployment = cast(Deployment, SimpleNamespace(entitlements=ROOMS))
-    found = entitlement_source(deployment, served, doors.identity)
+    found = entitlement_source(served, doors.identity)
     assert found is not None
 
     async def resolve(call: object) -> OperationOutcome:

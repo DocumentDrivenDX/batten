@@ -22,16 +22,16 @@ ddx:
 
 # SD-006: Multi-row actions and transactional messages
 
-**Status**: design, with a first slice built in PR 36. "Scope" below says once what is built, what ran
-on Databricks and what is not; do not describe anything outside it as supported. Where the shipped
-code differs from sections 3 to 8, the code and the UMF contracts govern (the departures are listed
-in Scope).
+**Status**: retired. A first slice was built (PR 36) and is removed. "Scope" below says what it
+held and what ran on Databricks. Where that code differed from sections 3 to 8, the departures are
+listed in Scope.
 
-**Transitional.** [SD-037](SD-037-python-only-backend-with-a-locked-module-set.md) removes the prepared
-worker, and the two `/2` profiles this design adds are retired with it. Applying several row
-changes and staged messages in one transaction under one receipt is kept; whether UMF's Python
-executor or Batten's existing Python does it is not decided. Nothing new is to be built on the
-worker's reply protocol.
+**The code is removed.** [SD-037](SD-037-python-only-backend-with-a-locked-module-set.md) section 4 removes
+the prepared worker, and the profiles, the write path, the local outbox consumer, the stage gate, receipt
+lookup and `receipts-prune` that this design built on it are gone with it. No Batten host applies
+several row changes and staged messages of one action in one transaction today. The rest of this note
+is the design as it stood, kept as a record of the semantics; "built" below means built then. What
+replaces it is designed in UMF (`umf.app`, UMF SD-038).
 
 **The question** (from a Studio app author): "Studio apps lean on actions that change several
 rows at once (submit a week and lock its entries, merge entries, message everyone whose week is

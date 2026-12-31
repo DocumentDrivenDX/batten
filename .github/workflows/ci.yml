@@ -110,7 +110,7 @@ jobs:
   # Native PostgreSQL (pgserver), browser scenarios and the README quickstart,
   # split into parallel shards that each set up what they need. The two pytest
   # shards hold the slow directories (tests/local and tests/hosted, about ten
-  # minutes each); the third runs graph, prepared-worker, browser and wheel steps.
+  # minutes each); the third runs graph, PostgreSQL, browser and wheel steps.
   #
   # Two duplicate-run cuts, both covered elsewhere:
   #   * a push to main re-runs the very tree the pull_request job just tested
@@ -222,7 +222,7 @@ jobs:
       - name: Truss graph integration tests
         if: matrix.shard == 'graph-browser-wheels' && steps.classify.outputs.skip-native != 'true'
         run: uv run pytest tests/graph -m integration
-      - name: Prepared-worker integration tests
+      - name: PostgreSQL integration tests
         if: matrix.shard == 'graph-browser-wheels' && steps.classify.outputs.skip-native != 'true'
         run: uv run pytest tests/umf_postgres -m integration
       - if: matrix.shard == 'graph-browser-wheels' && steps.classify.outputs.skip-native != 'true'

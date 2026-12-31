@@ -10,6 +10,7 @@ from pathlib import Path
 
 import httpx2 as httpx
 import pytest
+from _release import MATERIAL, without_tables
 from _stream import eventually, free_port, serving
 from batten.capabilities import RealtimeBindingConfig
 from batten.capabilities.compose import LateGate
@@ -76,9 +77,7 @@ async def ask_and_approve(
 
 def staged(tmp_path: Path):
     @contextmanager
-    def stage(
-        deployment: object, dsn: str, people: object = None
-    ) -> Generator[tuple[Provider, Path]]:
+    def stage() -> Generator[tuple[Provider, Path]]:
         yield Provider(), tmp_path
 
     return stage
@@ -93,7 +92,7 @@ async def running(
     keepalive: float = 15.0,
     verifier: TokenVerifier | None = None,
 ) -> AsyncGenerator[Running, None]:
-    monkeypatch.setattr(_serving, "stage", staged(tmp_path))
+    without_tables(monkeypatch, _serving, staged(tmp_path))
     deployment = deploy(tmp_path, SETTINGS)
     store = DurableStore()
     access = AudienceAccess(audiences or {"invoices": "everyone"}, PEOPLE.__contains__)
@@ -108,6 +107,7 @@ async def running(
         bindings,
         keepalive,
         verifier,
+        host_material=MATERIAL,
     )
     port = free_port()
     async with (

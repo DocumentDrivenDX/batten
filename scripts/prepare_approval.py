@@ -209,7 +209,6 @@ def main() -> None:
         pinned = (lintel_wheel, executor_wheel, adapter)
         extra = ("novirhyza-batten-local[lintel]==0.1.0a7",)
     install(root, cache / "approval-runtime", wheels, pins, [*host, app], pinned, extra)
-    install(root, cache / "prepared-runtime", wheels, pins, host)
 
 
 if __name__ == "__main__":

@@ -11,13 +11,10 @@ from batten.entitlements import EntitlementSettings
 from batten.hosting.local.artifacts import parse_json
 from batten.jobs import JobsError, JobSpec, ScheduleSpec, parse_jobs, parse_schedules
 from batten.runtime import job_limit
-from batten.umf_postgres.local.prepared import PreparedCommand
 
 from . import _declared, _lock, _stores_binding
 from ._admission import check_admission
 from ._authors import check_authors
-from ._channels import PROFILE as PROFILE
-from ._channels import declared_settings
 from ._documents import (
     admitting_groups,
     bounded,
@@ -158,7 +155,7 @@ def app_data(
             "consumer": consumer,
             "requirement": "app-data",
             "provider": data.provider,
-            "placement": data.placement,
+            "placement": "in-process",
             "ownership": "borrowed",
             "resource": resource,
             "settings": binding_settings(data),
@@ -174,15 +171,12 @@ def app_data(
 @dataclass(frozen=True)
 class Deployment:
     artifact: ArtifactRef
-    command: PreparedCommand | None
     operation_names: tuple[str, ...]
     identities: dict[str, dict[str, Any]]
     source: bytes
-    worker: bytes
     renderer: dict[str, bytes]
     title: str
     resource: str
-    ddl: tuple[str, ...]
     jobs: JobsPlan | None = None
     settings: Mapping[str, object] = field(default_factory=dict)
     hooks: tuple[str, ...] = ()
@@ -357,19 +351,15 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
         or "groupNames" in env
         or host["mode"] == EMBEDDED,
     )
-    if "batch_tables" in extras and not data.tables:
-        raise ValueError("batch_tables needs a deployment that serves UMF tables")
     renderer = {
         name: bounded(directory / name, MAX_ARCHIVE) for name in RENDERER[host["mode"]]
     }
     release = read_release(
         bounded(archive, MAX_ARCHIVE),
-        directory,
         renderer,
         (env["release"], app["artifacts"]),
-        tables=data.tables,
     )
-    if data.tables and jobs_extras and not release.own_operations:
+    if jobs_extras and not release.own_operations:
         raise ValueError(
             "a deployment that serves UMF tables takes jobs only when the release declares "
             "its own operations"
@@ -393,24 +383,21 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
         embedded=host["mode"] == EMBEDDED,
         scheduled=plan is not None and plan.scheduled,
     )
-    settings = declared_settings(extras, release.command, stores)
+    settings = {name: entry["settings"][name] for name, entry in extras.items()}
     if admitting:
-        check_admission(stores, release.command is not None or data.tables)
+        check_admission(stores)
     _stores_binding.check_shared_stores(data.shared, stores)
     invited = invitations_plan(
         settings, env["access"], release, stores, data.per_person, plan is not None
     )
     return Deployment(
         release.artifact,
-        release.command,
         operations,
         people,
         release.source,
-        release.worker,
         renderer,
         release.title,
         resource,
-        release.ddl,
         plan,
         settings,
         declared_hooks(app["hooks"], operations),

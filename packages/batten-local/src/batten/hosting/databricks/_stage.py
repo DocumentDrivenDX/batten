@@ -17,64 +17,19 @@ from batten.contracts import (
     OperationOutcome,
 )
 from batten.entitlements import EntitlementSettings, EntitlementSource
-from batten.postgres.messaging import StageTarget
 from batten.tables import TablePort
 from batten.tables.batch import parse_batch_tables
 from batten.tables.execution import TableExecution
 from batten.umf_postgres import Identify
 from batten.umf_postgres.hosted import HostedConnection, unreachable
 from batten.umf_postgres.hosted_tables import HostedTables
-from batten.umf_postgres.local.hosted_worker import HostedWorkerPostgres
-from batten.umf_postgres.local.worker_entitlements import worker_entitlements
 from batten.umf_postgres.signing import identity_signer
 
 from ._deployment import Deployment
 from ._documents import user_id
-from ._group_names import without_reads
 from ._invited import Doors
 
 Build = Callable[[TablePort, Mapping[str, InstalledPerson]], Execution]
-
-
-@contextmanager
-def stage(
-    deployment: Deployment,
-    database: HostedConnection | str,
-    people: Mapping[str, Mapping[str, Any]] | None = None,
-) -> Generator[tuple[HostedWorkerPostgres, Path], None, None]:
-    if deployment.command is None:
-        raise ValueError("this deployment serves UMF tables and has no prepared worker")
-    hosted = (
-        HostedConnection(database) if isinstance(database, str) and database else None
-    )
-    if isinstance(database, HostedConnection):
-        hosted = database
-    with TemporaryDirectory(prefix="batten-databricks-") as directory:
-        root = Path(directory)
-        worker = root / "worker.mjs"
-        source = root / "application.umf.json"
-        worker.write_bytes(deployment.worker)
-        source.write_bytes(deployment.source)
-        messaging = (
-            None
-            if deployment.stores is None
-            else StageTarget(deployment.stores.schema, deployment.artifact.id)
-        )
-        yield (
-            HostedWorkerPostgres(
-                worker,
-                source,
-                deployment.command,
-                hosted,
-                without_reads(deployment.identities, deployment.group_names)
-                if people is None
-                else people,
-                messaging,
-                ddl=deployment.ddl,
-                entitlements=deployment.entitlements is not None,
-            ),
-            root,
-        )
 
 
 @contextmanager
@@ -184,16 +139,12 @@ def batch_tables(execution: object) -> BatchTablesBindingConfig | None:
 
 
 def entitlement_source(
-    deployment: Deployment,
     provider: Execution,
     doors: Doors,
 ) -> EntitlementSource | None:
-    groups = doors.groups
     if isinstance(provider, ServedApplication):
-        return provider.entitlements(groups, doors.permanent_id)
-    return worker_entitlements(
-        deployment.entitlements, provider, groups, doors.permanent_id
-    )
+        return provider.entitlements(doors.groups, doors.permanent_id)
+    return None
 
 
 def roster_ids(people: Mapping[str, Mapping[str, Any]]) -> dict[str, str]:

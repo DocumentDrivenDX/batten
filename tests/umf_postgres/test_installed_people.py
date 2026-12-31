@@ -9,7 +9,6 @@ from typing import Any, cast
 
 import pytest
 from batten.contracts import InstalledPerson
-from batten.hosting.local._fixture_ids import fixture_id
 from batten.umf_postgres.hosted import HostedConnection
 from batten.umf_postgres.hosted_tables import HostedTables
 from batten.umf_postgres.signing import encode, identity_signer
@@ -54,8 +53,3 @@ def test_the_roster_wins_over_an_added_row_and_nobody_unnamed_starts() -> None:
 
 def test_a_shared_installation_has_no_installed_people() -> None:
     assert tables({}, signed=True).installed({"user:ana@example.org": "11"}) == {}
-
-
-def test_a_fixture_person_has_the_same_development_id_everywhere() -> None:
-    assert fixture_id("alex") == fixture_id("alex") != fixture_id("blake")
-    assert fixture_id("alex").startswith("local:") and len(fixture_id("alex")) == 38

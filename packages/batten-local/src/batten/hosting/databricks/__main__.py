@@ -23,7 +23,7 @@ from ._capabilities import (
     DatabricksBindings,
 )
 from ._credentials import CEILING_SECONDS
-from ._data_commands import data_commands, provision_arguments, provision_command
+from ._data_commands import data_commands
 from ._deployment import STANDALONE, Deployment
 from ._environment import (
     admit,
@@ -48,7 +48,6 @@ from ._person_cli import person_release_command
 from ._platform_cli import platform_command
 from ._platforms import APPS_PLATFORM
 from ._realtime import host_built_route, realtime_route
-from ._receipts_cli import receipts_prune_command
 from ._relational import ConnectionBudget, connection_for, provisioning_connection
 from ._routes import credentials_reply, operation_reply, session_reply
 from ._server import serve
@@ -64,7 +63,7 @@ from ._stores import (
     migrate_arguments,
     provision_stores,
 )
-from ._unreached import STATUS, UNREACHED, apart, run_command, unreached
+from ._unreached import STATUS, UNREACHED, run_command, unreached
 from .identity import DatabricksIdentities, TokenVerifier
 
 _HEADERS = {
@@ -308,7 +307,6 @@ def main() -> None:
         "stores-migrate": stores_migrate_command,
         **data_commands(admit, admit_operator),
         "platform": lambda argv: platform_command(argv, admit_operator),
-        "receipts-prune": lambda argv: receipts_prune_command(argv, admit_operator),
         "audit-retention": lambda argv: audit_retention_command(argv, admit_operator),
         "person-release": lambda argv: person_release_command(argv, admit_operator),
     }
@@ -318,35 +316,27 @@ def main() -> None:
     parser = ArgumentParser(prog="python -m batten.hosting.databricks")
     parser.add_argument("bundle", type=Path)
     parser.add_argument("deployment", type=Path)
-    provision_arguments(parser)
     args = parser.parse_args()
     try:
-        admitted = (admit_operator if args.provision else admit)(
-            args.bundle, args.deployment
+        admitted = admit(args.bundle, args.deployment)
+        stores = admitted.stores
+        budget = ConnectionBudget.from_environment(
+            agents=stores is not None and stores.agent_schema is not None
         )
-        if args.provision:
-            apart(provision_command, admitted, args)
-        elif args.seed_fixtures:
-            raise ValueError("fixture seeding requires explicit provisioning")
-        else:
-            stores = admitted.stores
-            budget = ConnectionBudget.from_environment(
-                agents=stores is not None and stores.agent_schema is not None
-            )
-            app = create_app(
-                admitted,
-                connection_for(admitted.data, max_concurrent=budget.calls),
-                origin_from_environment(),
-                audit_from_environment(),
-                verifier=verifier_from_environment(),
-                ledger_key=key_from_environment(admitted),
-                store_connections=budget.stores,
-                agent_connections=budget.agents,
-                token_seconds=token_seconds_from_environment(),
-                host_material=material_from_environment(admitted),
-                identity_key=identity_key_from_environment(admitted),
-            )
-            serve(app, int(os.environ["DATABRICKS_APP_PORT"]), app.state.drain)
+        app = create_app(
+            admitted,
+            connection_for(admitted.data, max_concurrent=budget.calls),
+            origin_from_environment(),
+            audit_from_environment(),
+            verifier=verifier_from_environment(),
+            ledger_key=key_from_environment(admitted),
+            store_connections=budget.stores,
+            agent_connections=budget.agents,
+            token_seconds=token_seconds_from_environment(),
+            host_material=material_from_environment(),
+            identity_key=identity_key_from_environment(admitted),
+        )
+        serve(app, int(os.environ["DATABRICKS_APP_PORT"]), app.state.drain)
     except UNREACHED as error:
         parser.exit(STATUS, f"deployment {unreached(error)}\n")
     except (KeyError, OSError, ValueError) as error:

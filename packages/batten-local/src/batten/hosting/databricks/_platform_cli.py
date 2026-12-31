@@ -26,8 +26,7 @@ from batten.platform import (
 from batten.platform.databricks import Binding, Check
 from batten.postgres import ConnectionSource, SourceSettings, StoreFamily
 from batten.postgres.platform import COMPONENT
-from batten.umf_postgres.hosted import HostedConnection
-from batten.umf_postgres.local.hosted_worker import require_tls_dsn
+from batten.umf_postgres.hosted import HostedConnection, require_tls_dsn
 
 from ._bundle import Rest, WorkspaceApi
 from ._deployment import Deployment

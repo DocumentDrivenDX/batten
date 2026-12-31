@@ -11,6 +11,7 @@ from typing import Any
 
 import httpx2 as httpx
 import pytest
+from _release import IDENTITY_KEY, MATERIAL, without_tables
 from _stream import free_port, serving
 from agent_support import binding, limits
 from batten.capabilities import ModelBindingConfig
@@ -25,6 +26,7 @@ from batten.hosting.databricks._deployment import Deployment, load
 from batten.hosting.databricks._environment import verification_from
 from batten.hosting.databricks._model_serving import serving_alias
 from batten.hosting.databricks._platforms import APPS_PLATFORM
+from batten.hosting.databricks._relational import DataBinding
 from batten.hosting.databricks.embedded import EmbeddedHost
 from batten.model import Budget
 from batten.permissions import PermissionsError
@@ -186,6 +188,8 @@ class Place:
         self.hosts: list[EmbeddedHost] = []
         self.signed_in = False
 
+    data = DataBinding()
+
     def deployment(self, mode: str = "embedded") -> Deployment:
         return load(*self.release(mode))
 
@@ -203,7 +207,13 @@ class Place:
 
     def release(self, mode: str) -> tuple[Path, Path, str]:
         archive, directory, pin = build(
-            self.path, None, self.roster(), self.settings, (SUBMIT,), mode
+            self.path,
+            None,
+            self.roster(),
+            self.settings,
+            (SUBMIT,),
+            mode,
+            data=self.data,
         )
         return directory, archive, pin
 
@@ -257,6 +267,7 @@ class Place:
             audit,
             bindings=self.bindings(),
             ledger_key=KEY,
+            host_material=MATERIAL,
         )
 
     @asynccontextmanager
@@ -291,6 +302,8 @@ class Place:
             self.bindings() if agents else None,
             KEY,
             _serving.Limits(),
+            MATERIAL,
+            IDENTITY_KEY if self.data.shared else None,
         )
         with pytest.raises(PermissionsError, match="permission_pending"):
             async with serving_.running(lambda _log: None):
@@ -320,7 +333,7 @@ async def place(
         def stage(*_: object) -> Generator[tuple[Worker, Path]]:
             yield found.worker, Path(mkdtemp(dir=tmp_path))
 
-        monkeypatch.setattr(_serving, "stage", stage)
+        without_tables(monkeypatch, _serving, stage)
         await found.prepare()
         yield found
 

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import argparse
-import asyncio
 import json
 from collections.abc import Callable
 from pathlib import Path
@@ -11,8 +10,6 @@ import psycopg
 from batten.hosting.local.artifacts import ArgumentParser, parse_json
 from batten.lakebase import LakebaseCredentials, LakebaseError
 from batten.umf_postgres.hosted import connect_once
-from batten.umf_postgres.local.provision import create_login_role
-from psycopg.conninfo import conninfo_to_dict
 
 from ._deployment import Deployment
 from ._documents import bounded, digest, user_id
@@ -24,52 +21,9 @@ from ._relational import (
     provisioning_connection,
     provisioning_dsn,
 )
-from ._stage import stage
-from ._stores import provision_stores
 
 Admit = Callable[[Path, Path], Deployment]
 MAX_ARTIFACT = 32 * 1024 * 1024
-
-
-def provision_command(admitted: Deployment, args: argparse.Namespace) -> None:
-    if admitted.data.tables:
-        raise ValueError(
-            "this deployment installs tables with tables-migrate --install"
-        )
-    session = provisioning_session(
-        admitted,
-        args,
-        Mode.CHECK if args.check else Mode.INSTALL,
-        provisioning_connection,
-    )
-    admin = session.connection
-    if args.create_login_role:
-        if admitted.data.pin is None:
-            raise ValueError("--create-login-role applies to Lakebase only")
-        with admin.connect() as db:
-            create_login_role(
-                db,
-                args.create_login_role,
-                str(conninfo_to_dict(admin.conninfo)["dbname"]),
-            )
-    with stage(admitted, "") as (provider, _):
-        if args.check:
-            print(
-                json.dumps(
-                    provider.check(admin.fresh_dsn(), args.provision), sort_keys=True
-                )
-            )
-            return
-        provider.provision(
-            admin.fresh_dsn(),
-            args.provision,
-            seed=args.seed_fixtures,
-            adopt_roles=args.adopt_roles,
-        )
-        if admitted.stores is not None:
-            asyncio.run(provision_stores(admitted, admin, [args.provision]))
-            provider.link_outbox(admin.fresh_dsn())
-        record_release(session, [args.provision])
 
 
 def _probe(connection: Any) -> str:
@@ -117,8 +71,6 @@ def probe_command(argv: list[str], admit: Admit) -> int:
 
 def admit_tables(args: argparse.Namespace, admit: Admit) -> Deployment:
     admitted = admit(args.bundle, args.deployment)
-    if not admitted.data.tables:
-        raise ValueError("deployment does not bind the TablePort provider")
     return admitted
 
 
@@ -480,14 +432,6 @@ def prepared_migration(
     record_release(marked, [args.login])
     print(json.dumps(done))
     return 0
-
-
-def provision_arguments(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--provision", metavar="RUNTIME_ROLE")
-    parser.add_argument("--seed-fixtures", action="store_true")
-    parser.add_argument("--check", action="store_true")
-    parser.add_argument("--adopt-roles", action="store_true")
-    parser.add_argument("--create-login-role", metavar="CLIENT_ID")
 
 
 def data_commands(admit: Admit, operator: Admit) -> dict[str, Any]:

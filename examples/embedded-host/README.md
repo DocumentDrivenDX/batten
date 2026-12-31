@@ -4,7 +4,7 @@
 its lifespan and mounts Batten's routes under `/api`. It shows the wiring and is not a finished
 application. It is tested on local PostgreSQL with fabricated headers
 (`tests/local/test_databricks_embedded.py`). It ran as an App on the
-dev workspace on 2026-12-15 with a stand-in worker, past one hour and through a restart.
+dev workspace on 2026-12-15 with a stand-in for its data, past one hour and through a restart.
 
 Every route needs a person signed in through Databricks, `/` included. The host answers `/healthz`
 without one, but the Databricks Apps proxy answers that path itself and never asks the host.
@@ -17,9 +17,9 @@ request whose answer you lost, and the action is not run twice.
 
 ## Prepare it
 
-You need a release bundle `app.bab` with an action named `submit` that declares an
-`authorization`, its hosted worker as `deployment/worker.mjs`, and a Lakebase database. The
-[time-tracker example](../time-tracker/databricks/README.md) shows how to build the worker and the
+You need a release bundle `app.bab` of UMF tables with an operation named `submit` that some role may
+call, and a Lakebase database. The
+[time-tracker example](../time-tracker/databricks/README.md) shows how to build the
 wheels, write `identities.json` and upload the source. An embedded deployment has no `app.js` or
 `app.css`.
 
@@ -33,13 +33,16 @@ wheels, write `identities.json` and upload the source. An embedded deployment ha
    ```
 
 2. Put the printed SHA-256, the App's exact HTTPS origin and the approved resource in
-   [app.yaml](app.yaml).
+   [app.yaml](app.yaml). The secret `batten-host-material` is 64 random bytes, base64url.
 
-3. Make every schema as the provisioning identity, before you deploy. The App never migrates.
+3. Install the stores and the tables as the provisioning identity, before you deploy. The App never
+   migrates.
 
    ```sh
-   BATTEN_PROVISION_DATABASE_URL=... python -m batten.hosting.databricks app.bab deployment \
-     --provision RUNTIME_ROLE
+   BATTEN_PROVISION_DATABASE_URL=... python -P -m batten.hosting.databricks stores-migrate app.bab \
+     deployment --login RUNTIME_ROLE
    ```
+
+   Then [install the tables](../../docs/helix/guide/developer/hosting-lakebase.md#install-umf-tables).
 
 4. Deploy the App. `GET /api/readiness`, signed in, says whether the host can record a call and, with UMF tables, whether the installed tables are still the ones the host started with.

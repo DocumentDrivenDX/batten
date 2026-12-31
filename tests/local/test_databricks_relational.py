@@ -6,12 +6,8 @@ from typing import cast
 
 import pytest
 from batten.hosting.databricks import _data_commands, _deployment
-from batten.hosting.databricks._deployment import load
-from batten.hosting.databricks._preparation import prepare
 from batten.hosting.databricks._relational import (
     HOSTED,
-    PREPARED,
-    PREPARED_LAKEBASE,
     ConnectionBudget,
     DataBinding,
     connection_for,
@@ -21,7 +17,6 @@ from batten.hosting.databricks._relational import (
 from batten.lakebase import LakebaseCredentials, LakebasePin
 from psycopg.conninfo import conninfo_to_dict
 from table_deployment import table_deployment
-from test_databricks_jobs_deployment import build, identities
 
 PIN = LakebasePin("db.example.net", "appdb", "projects/p/branches/b/endpoints/e")
 SETTINGS = {"endpoint": PIN.endpoint, "host": PIN.host, "database": PIN.database}
@@ -38,59 +33,32 @@ ENV = {
 @pytest.fixture(autouse=True)
 def cohort(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_deployment, "installed", _deployment.locked)
-    monkeypatch.setattr(
-        "batten.hosting.databricks._preparation.compile_install_statements",
-        lambda _command: ["SELECT 1"],
-    )
 
 
 def admitted(tmp_path: Path, data: DataBinding):
-    if data.tables:
-        return table_deployment(tmp_path, data)[0]
-    archive, directory, _ = build(tmp_path, None, identities(service=False))
-    approval = prepare(
-        archive,
-        directory,
-        directory / "identities.json",
-        "postgres:example/app",
-        None,
-        None,
-        data,
-        source=directory,
-        authors=("user:author@example.invalid",),
-    )
-    return load(directory, archive, approval)
+    return table_deployment(tmp_path, data)[0]
 
 
 @pytest.mark.parametrize(
     "data",
-    [
-        DataBinding(),
-        DataBinding(PREPARED_LAKEBASE, PIN),
-        DataBinding(HOSTED),
-        DataBinding(HOSTED, PIN),
-    ],
+    [DataBinding(), DataBinding(HOSTED, PIN)],
 )
-def test_each_provider_is_admitted_with_its_exact_settings(
+def test_each_binding_is_admitted_with_its_exact_settings(
     tmp_path: Path, data: DataBinding
 ) -> None:
     deployment = admitted(tmp_path, data)
     assert deployment.data == data
-    assert deployment.data.tables is (data.provider == HOSTED)
 
 
 @pytest.mark.parametrize(
     ("provider", "settings"),
     [
         ("batten.postgres.other", {}),
-        (PREPARED, {"endpoint": PIN.endpoint}),
-        (PREPARED_LAKEBASE, {}),
-        (PREPARED_LAKEBASE, {**SETTINGS, "tls": "require"}),
-        (PREPARED_LAKEBASE, {**SETTINGS, "host": ""}),
         (HOSTED, {}),
         (HOSTED, {"connection": "socket"}),
         (HOSTED, {"connection": "lakebase", "host": PIN.host}),
         (HOSTED, {"connection": "lakebase", **SETTINGS, "tls": "require"}),
+        (HOSTED, {"connection": "lakebase", **SETTINGS, "host": ""}),
         (HOSTED, {"connection": "dsn", "tls": "require"}),
     ],
 )
@@ -100,7 +68,7 @@ def test_anything_else_is_refused(provider: str, settings: object) -> None:
 
 
 def test_the_locked_cohort_carries_the_sdk_lakebase_needs(tmp_path: Path) -> None:
-    deployment = admitted(tmp_path, DataBinding(PREPARED_LAKEBASE, PIN))
+    deployment = admitted(tmp_path, DataBinding(HOSTED, PIN))
     assert deployment.data.pin == PIN
     assert "databricks-sdk" in _deployment.locked().distributions
 
@@ -152,7 +120,7 @@ def test_table_mutation_requires_prepared_pins_before_connect(
             ["bundle", "deployment", "--login", "runtime", *flags],
             lambda *_: cast(
                 _deployment.Deployment,
-                SimpleNamespace(data=SimpleNamespace(tables=True)),
+                SimpleNamespace(data=DataBinding()),
             ),
         )
         == 2
@@ -161,7 +129,7 @@ def test_table_mutation_requires_prepared_pins_before_connect(
 
 def test_provisioning_on_lakebase_mints_for_the_named_role() -> None:
     credentials = LakebaseCredentials(PIN.endpoint, generate=lambda _e: "tok")
-    binding = DataBinding(PREPARED_LAKEBASE, PIN)
+    binding = DataBinding(HOSTED, PIN)
     admin = provisioning_connection(
         binding, {"BATTEN_PROVISION_USER": "operator"}, credentials=credentials
     )
@@ -175,7 +143,7 @@ def test_provisioning_takes_one_source_of_credentials() -> None:
     dsn = "host=h dbname=d password=p sslmode=verify-full"
     both = {"BATTEN_PROVISION_DATABASE_URL": dsn, "BATTEN_PROVISION_USER": "operator"}
     with pytest.raises(ValueError, match="not both"):
-        provisioning_connection(DataBinding(PREPARED_LAKEBASE, PIN), both)
+        provisioning_connection(DataBinding(HOSTED, PIN), both)
     with pytest.raises(ValueError, match="is not set"):
         provisioning_connection(DataBinding(), {"BATTEN_PROVISION_USER": "operator"})
     with pytest.raises(ValueError, match="verify-full"):

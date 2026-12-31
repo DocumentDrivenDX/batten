@@ -142,22 +142,15 @@ def test_lintel_packages_come_from_the_local_wheels(
     approval = next(
         cmd for cmd in installs if "approval-runtime" in cmd[cmd.index("--python") + 1]
     )
-    prepared = next(
-        cmd for cmd in installs if "prepared-runtime" in cmd[cmd.index("--python") + 1]
-    )
     lintel = "lintel_api-0.1.0a8-py3-none-any.whl"
     executor = "umf_access_generated_executor-0.1.0a11-py3-none-any.whl"
     assert any(item.endswith(lintel) for item in approval)
     assert any(item.endswith(executor) for item in approval)
-    assert not any(
-        item.endswith(lintel) or item.endswith(executor) for item in prepared
-    )
     text = " ".join(approval)
     assert "lintel-api==" not in text
     assert "umf-access-generated-executor==" not in text
     assert "pypi.org" not in text
     assert "novirhyza-batten-local[lintel]==0.1.0a7" in approval
-    assert "novirhyza-batten-local[lintel]==0.1.0a7" not in prepared
 
 
 def _runtime(value: object) -> Path:

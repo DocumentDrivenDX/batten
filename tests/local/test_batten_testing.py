@@ -4,13 +4,15 @@ import asyncio
 import json
 import os
 import subprocess
+from base64 import urlsafe_b64encode
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any, TypeVar
 from unittest.mock import patch
 
 import pytest
-from batten.hosting.databricks import _deployment, _preparation
+from _release import MATERIAL
+from batten.hosting.databricks import _deployment
 from batten.hosting.databricks._capabilities import DatabricksBindings
 from batten.hosting.databricks._deployment import load
 from batten.hosting.databricks.embedded import EmbeddedHost
@@ -28,6 +30,7 @@ from pgsupport import LOGIN, PROVISIONER, PgServer
 from test_databricks_jobs_deployment import (
     JOBS,
     SP_ID,
+    bound,
     identities,
     release_archive,
 )
@@ -39,9 +42,7 @@ RESOURCE = "postgres:example/app"
 @pytest.fixture(autouse=True)
 def cohort(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_deployment, "installed", _deployment.locked)
-    monkeypatch.setattr(
-        _preparation, "compile_install_statements", lambda _command: ["SELECT 1"]
-    )
+    monkeypatch.setenv("BATTEN_HOST_MATERIAL", urlsafe_b64encode(MATERIAL).decode())
 
 
 STORES = {
@@ -134,6 +135,7 @@ def test_the_embedded_host_entry_loads_the_documents_and_reads_the_workspace(
             database="postgresql://unused",
             origin=ORIGIN,
             audit=tmp_path / "audit",
+            bindings=bound(),
             liveness="/up",
             realtime_keepalive=1.0,
         )
@@ -172,6 +174,7 @@ def test_a_job_run_needs_the_workspace_to_name_the_bound_principal(
                 audit=tmp_path / "audit",
                 function="submit",
                 run_key="r1",
+                bindings=bound(),
             )
 
 

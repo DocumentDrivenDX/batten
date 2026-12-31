@@ -131,11 +131,8 @@ the operator installs them as reviewed code, because a deployed host never takes
 from a bundle. A host MUST NOT run a TypeScript or JavaScript hook, MUST NOT start an
 interpreter of another language, and MUST NOT run a secondary runtime or serve an
 application's own server as a second, companion process beside itself (the SD-037 addendum;
-an embedding application that runs in the host's process is unaffected), except for the
-transitional code that SD-037 section 4 lists, which ships until the Node-free path replaces
-it.
-TypeScript is for controls that run in the browser. The local host's `batten.nodehook` is
-transitional code that SD-037 removes.
+an embedding application that runs in the host's process is unaffected).
+TypeScript is for controls that run in the browser.
 
 Application-local code MUST be included in the digest-covered artifact inventory
 and referenced by inert admitted entry IDs. Assessment MUST NOT import that code.

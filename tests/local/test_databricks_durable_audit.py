@@ -9,6 +9,7 @@ from typing import Any
 import httpx2 as httpx
 import psycopg
 import pytest
+from _release import MATERIAL, without_tables
 from batten.hosting.databricks import __main__ as main
 from batten.hosting.databricks import _deployment, _serving
 from batten.hosting.databricks._deployment import Deployment
@@ -50,6 +51,7 @@ class Host:
             ORIGIN,
             self.root / "audit",
             ledger_key=KEY,
+            host_material=MATERIAL,
         )
         async with (
             app.router.lifespan_context(app),
@@ -90,7 +92,7 @@ async def host(
     def stage(*_: object) -> Generator[tuple[Provider, Path]]:
         yield found.provider, Path(mkdtemp(dir=tmp_path))
 
-    monkeypatch.setattr(_serving, "stage", stage)
+    without_tables(monkeypatch, _serving, stage)
     with pytest.raises(PermissionsError, match="permission_pending"):
         async with found.running():
             pass

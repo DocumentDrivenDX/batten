@@ -1,14 +1,10 @@
 from __future__ import annotations
 
 from collections.abc import Collection, Iterable, Mapping
-from typing import Any
 
 from batten.capabilities import DirectoryBindingConfig
-from batten.contracts import Actor
 from batten.directory import GroupIdentity, UserIdentity
 from batten.directory.memory import FixturePerson, MemoryIdentityDirectory
-
-from ._release_entitlements import fixture_groups
 
 
 def people_directory(
@@ -25,16 +21,6 @@ def people_directory(
             groups = [g for g, held in memberships.items() if subject in held]
             found.append(_person(subject, name, groups, entry))
     return _bound(found, memberships, revoked)
-
-
-def actors_directory(
-    actors: Mapping[str, Mapping[str, Any]], revoked: Collection[str]
-) -> DirectoryBindingConfig:
-    found = [
-        _person(id, actor.get("name"), fixture_groups(actors, Actor(id)), actor)
-        for id, actor in actors.items()
-    ]
-    return _bound(found, {g for person in found for g in person.groups}, revoked)
 
 
 def _person(

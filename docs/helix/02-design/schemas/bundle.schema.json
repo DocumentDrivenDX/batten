@@ -9,10 +9,7 @@
   ],
   "properties": {
     "format": {
-      "enum": [
-        "batten.bundle/1",
-        "batten.bundle/2"
-      ]
+      "const": "batten.bundle/1"
     },
     "application": {
       "type": "object",
@@ -33,36 +30,6 @@
         "path": {
           "const": "application.umf.json"
         }
-      },
-      "additionalProperties": false
-    },
-    "prepared": {
-      "type": "object",
-      "required": [
-        "prepared.json",
-        "worker.mjs"
-      ],
-      "properties": {
-        "prepared.json": {
-          "$ref": "#/$defs/sha256"
-        },
-        "worker.mjs": {
-          "$ref": "#/$defs/sha256"
-        },
-        "app.js": {
-          "$ref": "#/$defs/sha256"
-        },
-        "app.css": {
-          "$ref": "#/$defs/sha256"
-        }
-      },
-      "dependentRequired": {
-        "app.js": [
-          "app.css"
-        ],
-        "app.css": [
-          "app.js"
-        ]
       },
       "additionalProperties": false
     },
@@ -220,57 +187,14 @@
     }
   },
   "additionalProperties": false,
-  "$defs": {
-    "sha256": {
-      "type": "string",
-      "pattern": "^[a-f0-9]{64}$"
-    }
-  },
-  "if": {
-    "properties": {
-      "format": {
-        "const": "batten.bundle/2"
-      }
-    }
-  },
-  "then": {
-    "required": [
-      "prepared"
-    ],
-    "not": {
-      "anyOf": [
-        {
-          "required": [
-            "authorization"
-          ]
-        },
-        {
-          "required": [
-            "operations"
-          ]
-        }
-      ]
-    }
-  },
-  "else": {
-    "not": {
-      "anyOf": [
-        {
-          "required": [
-            "prepared"
-          ]
-        },
-        {
-          "required": [
-            "authorization",
-            "operations"
-          ]
-        }
-      ]
-    }
-  },
   "dependentRequired": {
     "entitlements": [
+      "operations"
+    ]
+  },
+  "not": {
+    "required": [
+      "authorization",
       "operations"
     ]
   }

@@ -34,32 +34,22 @@ one wheel beside the lock, and only its own package (ADR-024). Do not edit
 `requirements.txt`: the platform installs exactly that file and runs any build code
 it names, which no check at start can undo.
 
-The App supplies Node.js for the bundled worker. [Databricks Apps environment](https://learn.microsoft.com/en-us/azure/databricks/dev-tools/databricks-apps/system-env)
+Copy the release `time-tracker.bab` into the app source directory. It is a `batten.bundle/1` archive
+whose manifest says which roles may call each table operation
+([Serve UMF tables](../../../docs/helix/guide/developer/hosting-lakebase-operate.md#serve-umf-tables)). A
+bundle that holds a `worker.mjs` is refused: no host runs Node (SD-037).
 
-Copy the original `time-tracker.bab` into the app source directory. Build the
-hosted worker and renderer from the Studio checkout with its dependencies
-installed. This writes deployment sidecars and preserves the archive bytes.
-
-```sh
-mkdir -p "$APP_SOURCE/deployment"
-bun build packages/app-definition/src/hosted-postgres-worker.mjs --target=node \
-  --outfile="$APP_SOURCE/deployment/worker.mjs"
-bun build packages/app-runtime/src/hosted-postgres.tsx --target=browser --minify \
-  --outdir="$APP_SOURCE/deployment"
-mv "$APP_SOURCE/deployment/hosted-postgres.js" "$APP_SOURCE/deployment/app.js"
-mv "$APP_SOURCE/deployment/hosted-postgres.css" "$APP_SOURCE/deployment/app.css"
-```
+Put your page's files in the deployment directory as `app.js` and `app.css`. Both are pinned.
 
 Use [identities.example.json](identities.example.json) as the shape for the
 operator's principal mapping. Use the exact email and Databricks user and
 workspace identifier supplied by the Apps proxy. The `key` is the primary
 key of the application's identity record. Assign only roles declared by the
-portable application. The worker receives the mapped principal, key, roles,
-and a host clock from the adapter.
+portable application.
 
-Every action in the release must declare an `authorization`, or every call to it is refused. The
-preparation script names any that do not. For an action with `roles`, give at least one person one
-of those roles here; nobody else may call it.
+Every operation must have an entry in the manifest's `authorization`, or every call to it is refused. The
+preparation script names any that do not. Give at least one person one
+of its roles here; nobody else may call it.
 
 Run the preparation script from the Batten checkout. The build environment
 uses the same runtime cohort as the deployed service plus the authoring extra.
@@ -75,11 +65,10 @@ separated. An author cannot approve the release. `--no-authors` is the explicit 
 one person rehearsing: the stop is then off for the deployment, and the script says so next to the
 digest.
 
-The script compiles PostgreSQL schema statements into `postgres-install.json`
-and writes three UMF deployment documents under `deployment/`.
+The script writes three UMF deployment documents under `deployment/`.
 
 - `application.umf.json` pins the unchanged archive, the portable UMF document
-  inside it, the schema install plan, and the hosted worker and renderer files.
+  inside it, and the page's files.
 - `host.umf.json` binds the Databricks Apps identity provider and the borrowed
   PostgreSQL resource.
 - `environment.umf.json` pins both deployment documents and the portable
@@ -131,21 +120,18 @@ command from compute that can reach it, such as a workspace job with Python
 Supply `BATTEN_PROVISION_DATABASE_URL` through the operator environment's secret
 mechanism. Set `BATTEN_ENVIRONMENT_SHA256` to the reviewed digest and
 `BATTEN_POSTGRES_RESOURCE` to the exact resource identifier in the deployment
-documents. From the app source directory, provision the database and grant
-the runtime login membership in the restricted execution role.
+documents. Then [install the tables](../../../docs/helix/guide/developer/hosting-lakebase.md#install-umf-tables)
+with the runtime login as `--login`. A deployment with a stores binding also runs `stores-migrate`.
 
-```sh
-python -m batten.hosting.databricks time-tracker.bab deployment --provision APP_LOGIN
-```
-
-For the fabricated time-tracker scenario, append `--seed-fixtures` at initial
-provisioning. Otherwise provide the application's initial data separately.
-Provisioning applies the approved schema install plan without a compiler and
-records the archive manifest digest in Lakebase. Store the runtime login's
+Installing applies the reviewed migration and writes no rows: add the application's first data through
+its operations. Store the runtime login's
 connection string in a workspace secret.
 Add it to the App as a Secret resource named `batten-postgres-dsn` with read
 access for the App's service principal. Grant the intended user `CAN USE`
 permission on the App.
+
+Put 64 random bytes, base64url, in a second Secret resource named `batten-host-material`. It signs the
+cursors of a list, so every instance needs the same value.
 
 Set `APP_NAME` to the
 Databricks App name, `WORKSPACE_SOURCE` to its workspace folder under `/Users`
@@ -165,27 +151,15 @@ databricks apps deploy "$APP_NAME" --source-code-path "/Workspace$WORKSPACE_SOUR
 ```
 
 Databricks Apps starts the service using `app.yaml` and its assigned
-`DATABRICKS_APP_PORT`. Startup checks the existing installation. Seeding and
-schema installation happen in the explicit provisioning step.
+`DATABRICKS_APP_PORT`. Startup checks the existing installation and never
+changes it.
 
 ## Verify the deployment
 
 Compare the original `.bab` SHA-256 with the copy exported from the workspace
-in `AUTO` format. Open the App URL, complete Databricks authorization and open
-an invoice. To check persistence independently, connect to Lakebase with the
-runtime login, select the restricted role, and query the installed pin, an
-invoice, and the action receipts in a read-only transaction.
-
-```sql
-BEGIN READ ONLY;
-SET LOCAL ROLE batten_guard_runner;
-SELECT digest FROM batten_guard.installation;
-SELECT id, status, paid_on FROM app_data.invoice WHERE id = 'inv-45';
-SELECT count(*) FROM batten_guard.receipts;
-COMMIT;
-```
-
-Compare the stored digest with the SHA-256 of `manifest.json` inside the archive.
+in `AUTO` format. Open the App URL, complete Databricks authorization, change a row and read it back.
+Restart the App and read it again. Ask `/api/readiness` as a signed-in person: it says whether the host
+can record a call and whether the installed tables are still the ones it started with.
 
 The sample audit directory is ephemeral. Configure a retained location if the
 deployment requires retained audit files. The adapter borrows PostgreSQL and
@@ -197,7 +171,7 @@ leaves its lifecycle to the operator.
 ## Deploy as a bundle
 
 [databricks.yml](databricks.yml) is a Databricks Asset Bundle for the App: a Lakebase
-Autoscaling project (PostgreSQL 18), a secret scope, and the App with the two secrets as
+Autoscaling project (PostgreSQL 18), a secret scope, and the App with the three secrets as
 resources. Name everything with the `var.name` prefix.
 
 ```sh
@@ -205,8 +179,8 @@ databricks bundle validate --var environment_sha256=DIGEST --var app_origin=ORIG
 databricks bundle deploy   --var environment_sha256=DIGEST --var app_origin=ORIGIN
 ```
 
-A bundle cannot create the runtime database login, run `--provision`, set the secret values
-(`postgres-dsn`, `ledger-key`, a base64url key of at least 32 bytes) or approve permissions.
+A bundle cannot create the runtime database login, install the tables and stores, set the secret values
+(`postgres-dsn`; `ledger-key`, a base64url key of at least 32 bytes; `host-material`, 64 bytes in base64url) or approve permissions.
 Do those in order after the project and scope exist and before the App starts serving.
 
 ## Permissions a release asks for
@@ -233,9 +207,8 @@ batten-databricks permissions --schema batten_stores check BUNDLE DEPLOYMENT --m
 It prints each key that is missing, not approved or not in the manifest, and exits 1; with none it
 prints `{"status": "matches"}` and exits 0.
 
-A release that stages messages in an action's transaction needs `messaging/resource/<resource>` and
-`messaging/stage/<resource>`. Revoking the stage grant refuses the next staging call
-(`permission_revoked`) without writing a receipt or a row. A new revision of the release submits new
+A declared messaging resource needs `messaging/resource/<resource>`, and `messaging/stage/<resource>`
+when it lists the `stage` operation. A new revision of the release submits new
 requests. The ledger rules hold: the approver is never the host or an author of the release
 (the authors in the environment document).
 
@@ -245,17 +218,5 @@ A release whose host document declares `messaging` needs the operator's codecs a
 which are code. Start the App with a small launcher instead of `python -P -m batten.hosting.databricks`
 (`command: [python, -P, run.py]`): it builds `DatabricksBindings(messaging=MessagingOperator({"json":
 JsonUtf8Codec()}, frozenset({"denied"})))` and calls `create_app` as `__main__` does. Declare each
-emitted channel with the operations `publish` and `stage` (and the features `idempotent_publish`,
+channel with the operation `publish` (and the features `idempotent_publish`,
 `delayed_retry`); `transactional_publish` is not supported by the host.
-
-## Pruning receipts
-
-Action receipts expire after the release's retention (a day by default). The App's runtime login
-may only insert and read them, so pruning is an operator command with the schema owner's login:
-
-```sh
-BATTEN_PROVISION_DATABASE_URL=... batten-databricks receipts-prune time-tracker.bab deployment
-```
-
-It deletes expired receipts, advances the horizon in the same transaction and prints the count.
-Schedule it (a workspace job) when the release uses `issued_at`; nothing prunes automatically.

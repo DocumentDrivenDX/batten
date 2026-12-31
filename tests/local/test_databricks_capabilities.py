@@ -5,6 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from _release import MATERIAL
 from batten.capabilities import Context, Proceed
 from batten.capabilities.compose import LateGate
 from batten.contracts import (
@@ -16,7 +17,7 @@ from batten.contracts import (
     OperationOutcome,
 )
 from batten.governed.databricks import DatabricksSql
-from batten.hosting.databricks import _deployment, _preparation
+from batten.hosting.databricks import _deployment
 from batten.hosting.databricks.__main__ import create_app
 from batten.hosting.databricks._capabilities import (
     DatabricksBindings,
@@ -63,11 +64,6 @@ class DurableStore(MemoryStore):
 @pytest.fixture(autouse=True)
 def cohort(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_deployment, "installed", _deployment.locked)
-    monkeypatch.setattr(
-        _preparation,
-        "compile_install_statements",
-        lambda _command: ["SELECT 1"],
-    )
 
 
 def deploy(
@@ -117,7 +113,10 @@ def bindings(api: Api, store: Store | None = None):
 
     return (
         DatabricksBindings(
-            store or DurableStore(), hooks={"submit": hook}, governed=sql
+            store or DurableStore(),
+            hooks={"submit": hook},
+            governed=sql,
+            execution=lambda *_: Provider(),
         ),
         seen,
     )
@@ -223,16 +222,27 @@ def test_the_host_refuses_to_serve_capabilities_without_a_durable_ledger(
     with pytest.raises(ValueError, match="operator bindings required"):
         check_bindings(deployment, None)
     with pytest.raises(ValueError, match="operator bindings required"):
-        create_app(deployment, "dsn", ORIGIN, tmp_path / "audit")
+        create_app(
+            deployment, "dsn", ORIGIN, tmp_path / "audit", host_material=MATERIAL
+        )
     for store in (MemoryStore(), SqliteEventStore(tmp_path / "ledger.sqlite3")):
         refused, _ = bindings(api, store)
         with pytest.raises(ValueError, match="durable permission ledger"):
-            create_app(deployment, "dsn", ORIGIN, tmp_path / "audit", refused)
+            create_app(
+                deployment,
+                "dsn",
+                ORIGIN,
+                tmp_path / "audit",
+                refused,
+                host_material=MATERIAL,
+            )
     other = DatabricksBindings(DurableStore(), hooks={})
     with pytest.raises(ValueError, match="differ from the hooks"):
         check_bindings(deployment, other)
     ready, _ = bindings(api)
-    create_app(deployment, "dsn", ORIGIN, tmp_path / "audit", ready)
+    create_app(
+        deployment, "dsn", ORIGIN, tmp_path / "audit", ready, host_material=MATERIAL
+    )
 
 
 async def test_required_permissions_gate_admission_until_approved(

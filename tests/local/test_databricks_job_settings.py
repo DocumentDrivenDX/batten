@@ -2,17 +2,28 @@ from __future__ import annotations
 
 import asyncio
 import sys
+from base64 import urlsafe_b64encode
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
+from _release import MATERIAL
 from batten.hosting.databricks import __main__ as command
 from batten.hosting.databricks import _job_command, _job_settings
 from batten.hosting.databricks._deployment import load
 from batten.hosting.databricks._job_settings import NAMES, apply, for_definition
 from batten.lakebase import LakebaseError, LakebasePin
-from test_databricks_jobs_deployment import JOBS, SP, SP_ID, build, cohort, identities
+from test_databricks_jobs_deployment import (
+    AUDITED,
+    JOBS,
+    SP,
+    SP_ID,
+    bound,
+    build,
+    cohort,
+    identities,
+)
 
 __all__ = ["cohort"]
 APPROVED = "BATTEN_ENVIRONMENT_SHA256"
@@ -32,13 +43,16 @@ def settings(environ: dict[str, str]) -> dict[str, str]:
 def test_the_printed_parameters_are_all_the_job_needs(
     tmp_path: Path, environ: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    archive, directory, approval = build(tmp_path, JOBS, identities())
+    archive, directory, approval = build(
+        tmp_path, JOBS, identities(), AUDITED, mode="embedded"
+    )
     environ[APPROVED] = approval
     given = for_definition(
         load(directory, archive, approval),
         [f"BATTEN_AUDIT_DIRECTORY={tmp_path / 'audit'}"],
     )
     environ.clear()
+    environ["BATTEN_HOST_MATERIAL"] = urlsafe_b64encode(MATERIAL).decode()
     reached: list[str] = []
     monkeypatch.setattr(_job_command, "workspace_user", lambda: SP_ID)
     monkeypatch.setattr(_job_command, "connection_for", lambda *_: "connection")
@@ -51,8 +65,8 @@ def test_the_printed_parameters_are_all_the_job_needs(
 
     monkeypatch.setattr(_job_command, "execute_job", execute)
     run = [str(archive), str(directory), "--function", "submit", "--run-id", "1"]
-    assert command.job_command(run) == 2 and reached == []
-    assert command.job_command([*run, *given]) == 0
+    assert command.job_command(run, bound) == 2 and reached == []
+    assert command.job_command([*run, *given], bound) == 0
     assert reached == ["connection", "audit"]
 
 
