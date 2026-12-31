@@ -18,7 +18,6 @@ from batten.tables.execution import TableExecution
 from batten.umf_postgres.local import PreparedLocalInstall, initialize
 
 from . import LocalApplication, LocalRuntime, LocalSettings
-from ._app_cli import run_bundled_app
 from ._arguments import ArgumentParser
 from ._bundle import Bundle, archive_files, load_bundle, parse_json, read_application
 from ._mcp import serve_mcp
@@ -107,39 +106,23 @@ def _check_install_args(args: argparse.Namespace, *, prepared: bool) -> None:
     if (args.postgres_install is None) != (args.postgres_install_sha256 is None):
         raise ValueError("supply both --postgres-install and --postgres-install-sha256")
     if args.postgres_install is not None:
-        if not (args.init or args.readmit):
-            raise ValueError("--postgres-install is only used with --init or --readmit")
+        if not args.init:
+            raise ValueError("--postgres-install is only used with --init")
         if not prepared:
-            raise ValueError("--postgres-install requires a prepared bundle or command")
-    elif prepared and (args.init or args.readmit):
+            raise ValueError("--postgres-install requires a prepared command")
+    elif prepared and args.init:
         raise ValueError(
             "prepared initialization requires an approved PostgreSQL install plan"
         )
     if args.shared and (prepared or not args.init):
-        raise ValueError("--shared applies to --init of a bundle without a worker")
+        raise ValueError("--shared applies to --init of a bundle of tables")
 
 
-def _refuse_worker_options(args: argparse.Namespace) -> None:
-    for given, flag in (
-        (args.profile, "--profile"),
-        (args.allow_ungated_network, "--allow-ungated-network"),
-        (args.max_request_bytes is not None, "--max-request-bytes"),
-    ):
-        if given:
-            raise ValueError(f"{flag} applies only to a bundle with a prepared worker")
-
-
-def _refuse_mcp_options(args: argparse.Namespace, files: set[str]) -> None:
-    other = (
-        "worker.mjs" in files
-        or args.readmit
-        or args.prepared is not None
-        or args.operation
-    )
-    if args.mcp_catalog is not None and other:
+def _refuse_mcp_options(args: argparse.Namespace) -> None:
+    if args.mcp_catalog is not None and (args.prepared is not None or args.operation):
         raise ValueError(
-            "--mcp-catalog serves a bundle without a worker; it takes no "
-            "--prepared, --readmit or --operation"
+            "--mcp-catalog serves a bundle of tables; it takes no "
+            "--prepared or --operation"
         )
 
 
@@ -154,13 +137,9 @@ async def _run_open(
 
 
 async def _run(args: argparse.Namespace) -> int:
-    files = archive_files(args.bundle)
-    prepared = "worker.mjs" in files or args.prepared is not None
-    _check_install_args(args, prepared=prepared)
-    _refuse_mcp_options(args, set(files))
-    if "worker.mjs" in files or args.readmit:
-        return await run_bundled_app(args, files)
-    _refuse_worker_options(args)
+    archive_files(args.bundle)
+    _check_install_args(args, prepared=args.prepared is not None)
+    _refuse_mcp_options(args)
     if args.prepared is not None:
         return await run_prepared(args)
     if args.prepared_sha256 is not None or args.actor is not None:
@@ -262,11 +241,6 @@ def main() -> None:
         help="with --init: install the tables on UMF's shared profile, naming nobody",
     )
     run.add_argument(
-        "--readmit",
-        action="store_true",
-        help="admit a new release on an existing store with the same tables and supported field additions",
-    )
-    run.add_argument(
         "--prepared", type=Path, help="separately trusted native command artifact"
     )
     run.add_argument("--prepared-sha256")
@@ -274,25 +248,6 @@ def main() -> None:
         "--postgres-install", type=Path, help="build-issued SQL installation plan"
     )
     run.add_argument("--postgres-install-sha256")
-    run.add_argument(
-        "--profile",
-        type=Path,
-        action="append",
-        help="operator profile layer for secrets and connections (repeatable; later wins)",
-    )
-    run.add_argument(
-        "--allow-ungated-network",
-        action="store_true",
-        help="local development only: run hooks on Node 22.13+ that does not deny the network "
-        "(egress allowlists are then not enforced at the process boundary)",
-    )
-    run.add_argument(
-        "--max-request-bytes",
-        type=int,
-        metavar="BYTES",
-        help="largest operation request body a bundled app takes "
-        "(default 16384, at most 1048576)",
-    )
     run.add_argument(
         "--mcp-catalog",
         type=Path,

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Generator
+from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from typing import Any
 
@@ -9,7 +9,11 @@ import psycopg
 import pytest
 from batten.hosting.databricks import __main__ as command
 from batten.hosting.databricks._relational import HOSTED, DataBinding
-from batten.hosting.databricks._stores import provision_stores, store_family
+from batten.hosting.databricks._stores import (
+    components_of,
+    provision_stores,
+    store_family,
+)
 from batten.hosting.databricks._stores_binding import StoresPlan
 from batten.postgres import Component, _extensions, migrate
 from batten.postgres.vector import PostgresVectorStore
@@ -35,6 +39,20 @@ OPEN = (
 
 def deployment(data: DataBinding, schema: str = "batten_store") -> Any:
     return documents(stores=StoresPlan(schema, ("vector",)), data=data)
+
+
+async def migrate_beside_no_tables(
+    admin: HostedConnection, platform: Sequence[str] = ()
+) -> None:
+    """A library caller's own stores, in a database that holds no UMF tables."""
+    await migrate(
+        admin.conninfo,
+        "batten_store",
+        [APP],
+        components_of(deployment(DataBinding())),
+        password=admin.async_password,
+        platform_extensions=platform,
+    )
 
 
 def superuser(fake: LakebaseFake, database: str) -> str:
@@ -102,7 +120,7 @@ async def test_functions_of_another_owner_are_refused_or_reported(
         with pytest.raises(ValueError, match="extension functions not owned: vector"):
             await provision_stores(deployment(DataBinding(HOSTED)), admin, [APP])
         with caplog.at_level(logging.WARNING, "batten.postgres"):
-            await provision_stores(deployment(DataBinding()), admin, [APP])
+            await migrate_beside_no_tables(admin)
         assert "UMF tables cannot be installed" in caplog.text
 
 
@@ -183,7 +201,7 @@ async def test_a_run_without_the_option_removes_the_recorded_name(
             lakebase_fake.conninfo(name, APP), lakebase_fake.credentials().password_sync
         )
         for named in (["vector"], []):
-            await provision_stores(target, admin, [APP], platform_extensions=named)
+            await migrate_beside_no_tables(admin, named)
             with psycopg.connect(superuser(lakebase_fake, name)) as db:
                 kept = db.execute(
                     "SELECT extension FROM batten_store.store_platform_extensions"

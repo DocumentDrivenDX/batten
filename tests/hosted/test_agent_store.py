@@ -9,7 +9,7 @@ import psycopg
 import pytest
 from approval_desk.cli import application
 from batten.hosting.databricks._agent_store import opened_agent_store
-from batten.hosting.databricks._relational import PREPARED_LAKEBASE, DataBinding
+from batten.hosting.databricks._relational import HOSTED, DataBinding
 from batten.hosting.databricks._stores import provision_stores, store_family
 from batten.hosting.databricks._stores_binding import StoresPlan
 from batten.lakebase import LakebasePin
@@ -31,7 +31,7 @@ CLIENT_ID = "3f0c2a9e-0000-4000-8000-00000000c0de"
 def deployment(fake: LakebaseFake, database: str, agent: str | None) -> Any:
     return SimpleNamespace(
         stores=StoresPlan("batten_store", ("permissions",), agent_schema=agent),
-        data=DataBinding(PREPARED_LAKEBASE, LakebasePin(fake.host, database, ENDPOINT)),
+        data=DataBinding(HOSTED, LakebasePin(fake.host, database, ENDPOINT)),
         artifact=SimpleNamespace(id="example.app"),
     )
 

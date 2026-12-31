@@ -127,10 +127,9 @@ call of its own.
 **Where it is declared.**
 - A local application passes the settings as `LocalApplication.entitlements`, and `resource` on
   each `Operation`.
-- A prepared release puts both in `capabilities.json`: `entitlements` (the settings) and
-  `resources` (`{<action>: {kind, input, action}}`). The actions its kinds name as `resolve` run in
-  the worker as reads: in a read-only transaction, with no key and no receipt, and an answer that
-  asks for a write is refused. `grants` names one of the release's records.
+- A release with the application's own operations holds both in its manifest: `entitlements` (the
+  settings) and `resource` on each operation (CONTRACT-015). The operations its kinds name as
+  `resolve` are among them, and `grants` names one of the release's tables.
 
 ### Entitlement rows (UMF records)
 
@@ -151,9 +150,7 @@ batch actor; people never read it directly.
 The columns have these names. The record's policy must let the batch role `select`, and the login
 of a hosted database must be allowed to `SET ROLE` to that role. For UMF tables no install grants
 it: an operator runs `tables-migrate --grant-batch` once, and a host that declares entitlements does
-not start without it. Provisioning a prepared release grants it for the worker's own batch role,
-and only when the release declares entitlements. In a prepared release the worker reads every
-record as one role, so its own code must not return these rows to a person.
+not start without it.
 
 A row that names an undeclared kind, action or effect refuses each call it might apply to with
 `entitlement_unavailable`, because it may be an exclusion with a misspelled name. Check constraints
@@ -167,8 +164,7 @@ nobody. UMF's check expressions (0.10.24) cannot state a pattern, so the record 
 row at the write; the host does it when a call reads the row, and at start the local host and a
 Databricks host serving UMF tables with an application `execution` read the record as their batch
 identity and refuse to start while any `person` row has a malformed `subject`, naming the count
-(SD-042 section 7). A prepared release's worker and the bundled-app runner have no such start check
-and refuse only at decision time.
+(SD-042 section 7).
 
 A seed set cannot hold a `person` row: it is installed before any person's id exists. The local
 host refuses it when it initializes the installation; an application writes its person rows after
@@ -375,13 +371,12 @@ noticed at the first gate after it that may not reuse an earlier answer. The oth
      prepared (`packages/batten-local/src/batten/hosting/local/_grants.py`). An operation absent
      from the map is refused before dispatch, also as a job function. An empty map allows nothing
      except the session snapshot.
-   - An action that names roles is refused, before any hook or worker runs, for a caller who holds
+   - An action that names roles is refused, before any hook runs, for a caller who holds
      none of them: a person, a local fixture actor, or the service principal of a job.
    - An action that declares no `authorization` is absent from the map. An `authorization` of a
      kind UMF does not define refuses the whole release.
-   - An action whose authorization is a policy rather than roles is "not narrowed by role" and
-     still reaches the worker, on every host. Entitlements may still narrow it.
-   - The local prepared runner is not exempt.
+   - An `authorization` that is a policy rather than roles refuses the release: the host has nothing
+     that would decide it.
    - The preparation script and each host's log name every action that will be refused.
    - Existing deployments may need a new release that declares grants. The
      [gap analysis](../gap-analysis-lakebase-databricks.md) lists what changes.
@@ -407,7 +402,7 @@ application sends that link or shows it, and never puts the token in a path or a
 `create`, `list` and `revoke` return is the invitation without the secret's hash, which stays in the
 host's record.
 
-A prepared release declares it in `capabilities.json` as `invitations`:
+A deployment declares it in its capability settings as `invitations`:
 
 ```text
 invitations: {

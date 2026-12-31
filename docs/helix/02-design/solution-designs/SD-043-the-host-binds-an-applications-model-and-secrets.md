@@ -251,7 +251,6 @@ runs `_job_command.py:job_command` in this order:
 - `load` reads only named files:
   - the three documents;
   - in standalone mode, the renderer files;
-  - for a non-table release, the worker and the install plan;
   - the declared install file, by path and hash.
 - Nothing lists the folder. The start check walks `site-packages`, not the folder, and refuses any
   `sys.path` entry outside the standard library and `site-packages`. So a file in the folder can
@@ -386,7 +385,7 @@ a second way to bind or a second writer of documents.
 | The principal check | Yes | `FakeWorkspace(..., principal=...)` |
 | The signed-in person's own read (groups), made by the verifier | Yes | `FakeWorkspace(..., people={token: Person(user, groups)})`; the verifier the test entries build reads it, so a test no longer patches the verifier |
 | The jobs API | Yes | The fake records the calls; the task factory refuses definitions, as in production |
-| Provisioning the stores | Yes | `batten.testing.provision(deployment, database)`, the same code as `stores-migrate --provision` |
+| Provisioning the stores | Yes | `batten.testing.provision(deployment, database)`, the same code as `stores-migrate` |
 | Approving requests | Yes | `batten.testing.approve(deployment, database, workspace, requests=...)`, signing with the ledger key the fake serves for the bound scope, so the host reads the same key back |
 | The bindings batten builds, without a host | Yes | `batten.testing.bindings(bundle, deployment, digest, workspace=...)` returns the built model, secrets and jobs bindings: the derived alias identity, the jobs client and its refusing task factory |
 | An in-memory store family | No | A test that serves requests or touches a store uses PostgreSQL |

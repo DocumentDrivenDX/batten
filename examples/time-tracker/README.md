@@ -97,40 +97,7 @@ This call returns `RECEIPTS`. To observe the same recorded rejection, omit
 and add `--phase observe`.
 The prepared runner admits the selected operation only.
 
-## Package the entire Studio app
+## Run it on Databricks
 
-Generate the preparation profile from the exported Studio UMF using
-`prepareLocalApp` in `packages/app-definition/src/local-postgres-program.mjs`.
-Use Bun to bundle `packages/app-definition/src/local-postgres-worker.mjs`
-for Node and `packages/app-runtime/src/local-postgres.tsx` for the browser
-with the Studio workspace dependencies built.
-
-Every action in the exported document must declare an `authorization`. The bundled runner and the
-Databricks host refuse every call to one that does not, and name it in their log. This repository
-does not hold the Studio export, so check yours.
-
-Use ZIP with this inventory:
-
-| Member | Source |
-| --- | --- |
-| `application.umf.json` | Exact exported UMF bytes |
-| `prepared.json` | JSON from `prepareLocalApp` |
-| `worker.mjs` | Bundled Node worker |
-| `app.js`, `app.css` | Bundled Studio renderer and stylesheet |
-| `manifest.json` | `batten.bundle/2` manifest with the original application pin and a `prepared` map from each of the four prepared member names to its SHA-256 |
-
-Review the executable artifact and compute the SHA-256 of the manifest.
-Then initialize it once and start it from the same workspace.
-
-```sh
-python scripts/prepare_postgres_install.py time-tracker.bab postgres-install.json
-batten run time-tracker.bab --init --prepared-sha256 REVIEWED_MANIFEST_SHA256 \
-  --postgres-install postgres-install.json --postgres-install-sha256 REVIEWED_INSTALL_SHA256
-batten run time-tracker.bab
-```
-
-The initialization command starts the app after provisioning the fresh
-local store. Stop it before running the second command.
-
-[Run the same archive on Databricks Apps](databricks/README.md) with separate
-deployment documents and hosted worker and renderer artifacts.
+[Run a release on Databricks Apps](databricks/README.md) with separate
+deployment documents.

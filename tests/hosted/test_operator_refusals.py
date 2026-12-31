@@ -13,20 +13,19 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from _release import without_tables
 from batten.hosting.databricks import __main__ as command
 from batten.hosting.databricks import (
     _data_commands,
     _graph,
     _job_command,
     _platform_cli,
-    _receipts_cli,
 )
 from batten.hosting.databricks._agent_store import (
     provision_agent_schema,
 )
 from batten.hosting.databricks._relational import (
     HOSTED,
-    PREPARED_LAKEBASE,
     DataBinding,
 )
 from batten.hosting.databricks._stores_binding import StoresPlan
@@ -35,29 +34,19 @@ from batten.tether import AgentStoreUnavailable, agent_store
 from batten.umf_postgres.hosted import (
     DatabaseUnreachable,
     HostedConnection,
-    connect_once,
 )
-from batten.umf_postgres.local.hosted_worker import HostedWorkerPostgres
-from batten.umf_postgres.local.prepared import PreparedCommand
 from hosted_fixtures import lakebase_fake
 from lakebase_fake import APP, ENDPOINT, PROVISIONER, LakebaseFake
 from refusals import ARTIFACT, REJECTED, STORES, WRONG, said_nothing_native
 
 pytestmark = pytest.mark.integration
 
-PROVISION = ["bundle", "deployment", "--provision", APP]
+STORES_MIGRATE = ["stores-migrate", "bundle", "deployment", "--login", APP]
+STORED: dict[str, object] = {"stores": STORES, "artifact": ARTIFACT}
 
 
 class Provider:
-    def provision(self, dsn: str, *_: object, **__: object) -> None:
-        connect_once(dsn).close()
-
-    def link_outbox(self, dsn: str) -> None:
-        connect_once(dsn).close()
-
-    async def prune(self, dsn: str) -> int:
-        connect_once(dsn).close()
-        return 0
+    pass
 
 
 @contextmanager
@@ -82,8 +71,7 @@ def stopped(
     for module in (command, _job_command):
         monkeypatch.setattr(module, "admit", lambda *_: admitted)
     monkeypatch.setattr(command, "admit_operator", lambda *_: admitted)
-    monkeypatch.setattr(_data_commands, "stage", stage)
-    monkeypatch.setattr(_job_command, "stage", stage)
+    without_tables(monkeypatch, _job_command, stage)
     monkeypatch.setattr(sys, "argv", ["batten-databricks", *argv])
     with pytest.raises(SystemExit) as left:
         command.main()
@@ -109,9 +97,9 @@ def test_a_rejected_login_is_a_code(
     with lakebase_fake.database() as name:
         wrong = lakebase_fake.conninfo(name, APP) + " password=fabricated-wrong"
         monkeypatch.setenv("BATTEN_PROVISION_DATABASE_URL", wrong)
-        provision = stopped(monkeypatch, capsys, PROVISION, DataBinding())
+        stores = stopped(monkeypatch, capsys, STORES_MIGRATE, DataBinding(), **STORED)
         migrate = stopped(monkeypatch, capsys, tables(tmp_path), DataBinding(HOSTED))
-    assert provision == f"deployment {REJECTED}"
+    assert stores == f"stores-migrate {REJECTED}"
     assert migrate == f"tables-migrate {REJECTED}"
 
 
@@ -124,10 +112,10 @@ def test_a_server_that_does_not_answer_is_a_code(
     away = lakebase_fake.conninfo("nowhere", APP, port=1) + " password=fabricated"
     monkeypatch.setenv("BATTEN_PROVISION_DATABASE_URL", away)
     for argv, data in (
-        (PROVISION, DataBinding()),
+        (STORES_MIGRATE, DataBinding()),
         (tables(tmp_path), DataBinding(HOSTED)),
     ):
-        said = stopped(monkeypatch, capsys, argv, data)
+        said = stopped(monkeypatch, capsys, argv, data, **STORED)
         assert said.endswith("stopped: database_unavailable (no SQLSTATE)\n")
 
 
@@ -140,13 +128,14 @@ def test_a_password_that_cannot_be_minted_is_a_code(
     def admin(*_: Any) -> HostedConnection:
         return HostedConnection("host=db.test sslmode=verify-full", mint)
 
-    monkeypatch.setattr(_data_commands, "provisioning_connection", admin)
+    for module in (command, _data_commands):
+        monkeypatch.setattr(module, "provisioning_connection", admin)
     monkeypatch.setattr(
         _data_commands, "provisioning_dsn", lambda _data: admin().fresh_dsn()
     )
     refused = "refused: credential_unavailable\n"
-    provision = stopped(monkeypatch, capsys, PROVISION, DataBinding())
-    assert provision == f"deployment {refused}"
+    stores = stopped(monkeypatch, capsys, STORES_MIGRATE, DataBinding(), **STORED)
+    assert stores == f"stores-migrate {refused}"
     migrate = stopped(monkeypatch, capsys, tables(tmp_path), DataBinding(HOSTED))
     assert migrate == f"tables-migrate {refused}"
 
@@ -188,9 +177,12 @@ def test_a_rejected_pooled_login_is_a_code_in_the_log_too(
             DataBinding(),
             stores=STORES,
             artifact=ARTIFACT,
-            jobs=SimpleNamespace(scheduled=False),
+            jobs=SimpleNamespace(scheduled=False, run_as="job", functions=frozenset()),
             composed=False,
             own_operations=False,
+            identities={"job": {"id": "job", "roles": []}},
+            invitations=None,
+            grants={},
             hooks=None,
         )
     assert said == f"{name} {REJECTED}"
@@ -214,7 +206,8 @@ def after(
 
 
 @pytest.mark.parametrize(
-    ("accepted", "agents"), [(0, True), (1, True), (2, True), (3, True), (2, False)]
+    ("accepted", "agents"),
+    [(0, True), (1, True), (2, True), (3, True), (0, False), (1, False), (2, False)],
 )
 def test_any_provisioning_connection_can_be_the_rejected_one(
     accepted: int,
@@ -226,21 +219,19 @@ def test_any_provisioning_connection_can_be_the_rejected_one(
 ) -> None:
     caplog.set_level(logging.DEBUG, "psycopg.pool")
     with lakebase_fake.database() as name, lakebase_fake.provisioner() as credentials:
-        password, asked = after(accepted + 1, credentials.password_sync)
+        password, asked = after(accepted, credentials.password_sync)
         admin = HostedConnection(lakebase_fake.conninfo(name, PROVISIONER), password)
-        monkeypatch.setattr(
-            _data_commands, "provisioning_connection", lambda _data: admin
-        )
+        monkeypatch.setattr(command, "provisioning_connection", lambda _data: admin)
         pin = LakebasePin(lakebase_fake.host, name, ENDPOINT)
         said = stopped(
             monkeypatch,
             capsys,
-            PROVISION,
-            DataBinding(PREPARED_LAKEBASE, pin),
+            STORES_MIGRATE,
+            DataBinding(HOSTED, pin),
             stores=STORES if agents else replace(STORES, agent_schema=None),
             artifact=ARTIFACT,
         )
-    assert said == f"deployment {REJECTED}"
+    assert said == f"stores-migrate {REJECTED}"
     assert len(asked) > accepted
     if (accepted, agents) == (2, True):
         assert len(asked) > 3
@@ -262,7 +253,7 @@ async def test_the_agent_pool_recovers_when_a_later_attempt_is_accepted(
 
         admin = HostedConnection(lakebase_fake.conninfo(name, PROVISIONER), password)
         pin = LakebasePin(lakebase_fake.host, name, ENDPOINT)
-        data = DataBinding(PREPARED_LAKEBASE, pin)
+        data = DataBinding(HOSTED, pin)
         deployment: Any = SimpleNamespace(stores=STORES, data=data)
         await provision_agent_schema(deployment, admin, [APP])
         assert len(asked) > 1
@@ -281,46 +272,23 @@ async def test_the_agent_store_names_no_server_text_without_a_host(
     said_nothing_native(lakebase_fake, caplog.text + str(refused.value))
 
 
-@pytest.mark.parametrize(
-    "name", ["stores-migrate", "receipts-prune", "audit-retention", "login-role"]
-)
-def test_the_other_provisioning_commands_refuse_alike(
-    name: str,
+def test_the_retention_command_refuses_alike(
     lakebase_fake: LakebaseFake,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    argv = {
-        "stores-migrate": ["stores-migrate", "bundle", "deployment", "--login", APP],
-        "receipts-prune": ["receipts-prune", "bundle", "deployment"],
-        "audit-retention": [
-            "audit-retention",
-            "bundle",
-            "deployment",
-            "--as",
-            "user:ana@example.com",
-            "--older-than-days",
-            "30",
-        ],
-        "login-role": [*PROVISION, "--create-login-role", "fabricated-client"],
-    }[name]
+    argv = ["audit-retention", "bundle", "deployment", "--as", "user:ana@example.com"]
     with lakebase_fake.database() as database:
         wrong = lakebase_fake.conninfo(database, APP) + WRONG
         monkeypatch.setenv("BATTEN_PROVISION_DATABASE_URL", wrong)
-        monkeypatch.setattr(_receipts_cli, "stage", stage)
-        pin = LakebasePin(lakebase_fake.host, database, ENDPOINT)
         said = stopped(
             monkeypatch,
             capsys,
-            argv,
-            DataBinding(PREPARED_LAKEBASE, pin)
-            if name == "login-role"
-            else DataBinding(),
-            stores=STORES,
-            artifact=ARTIFACT,
+            [*argv, "--older-than-days", "30"],
+            DataBinding(),
+            **STORED,
         )
-    command_name = "deployment" if name == "login-role" else name
-    assert said == f"{command_name} {REJECTED}"
+    assert said == f"audit-retention {REJECTED}"
 
 
 def test_the_platform_command_refuses_alike(
@@ -364,21 +332,7 @@ def test_every_single_connection_fails_with_a_code(
 ) -> None:
     with lakebase_fake.database() as name:
         wrong = lakebase_fake.conninfo(name, APP) + WRONG
-        worker = HostedWorkerPostgres(
-            tmp_path / "w.mjs",
-            tmp_path / "a.json",
-            PreparedCommand("0" * 64, {"operation": "x", "records": []}),
-            HostedConnection(wrong),
-            {},
-            ddl=("SELECT 1",),
-        )
-        worker.channels = {"fabricated": {}}
         steps: dict[str, Callable[[], object]] = {
-            "check": lambda: worker.check(wrong, APP),
-            "provision": lambda: worker.provision(wrong, APP, seed=False),
-            "link": lambda: worker.link_outbox(wrong),
-            "prepare": lambda: asyncio.run(worker.prepare()),
-            "prune": lambda: asyncio.run(worker.prune(wrong)),
             "graph": lambda: _graph.connect_once(wrong, password="fabricated"),
             "tables": lambda: asyncio.run(HostedConnection(wrong).aconnect()),
         }

@@ -7,10 +7,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from _release import POLICY, release_archive
+from _release import EVERYONE, release_archive, without_tables
 from batten.contracts import Actor, OperationCall, OperationOutcome
-from batten.hosting.databricks import _deployment, _install, _preparation
-from batten.hosting.databricks.__main__ import definitions_command, job_command, main
+from batten.hosting.databricks import _deployment, _install, _job_command
+from batten.hosting.databricks.__main__ import definitions_command, job_command
+from batten.hosting.databricks._capabilities import DatabricksBindings
 from batten.hosting.databricks._deployment import Deployment, load
 from batten.hosting.databricks._job import (
     invocation_key,
@@ -20,6 +21,8 @@ from batten.hosting.databricks._job import (
 )
 from batten.hosting.databricks._platforms import APPS_PLATFORM
 from batten.hosting.databricks._preparation import prepare
+from batten.hosting.databricks._relational import DataBinding
+from batten.hosting.databricks.embedded import job_main
 from batten.hosting.databricks.identity import DatabricksIdentities, JobIdentity
 from batten.umf_postgres.hosted import DatabaseUnreachable
 
@@ -33,6 +36,15 @@ JOBS = {
     ],
     "prefix": "batten-example",
     "resource": "jobs:workspace/example",
+}
+
+
+AUDITED = {
+    "stores": {
+        "schema": "batten_store",
+        "components": ["audit"],
+        "sharesApplicationData": True,
+    }
 }
 
 
@@ -65,10 +77,11 @@ def build(
     people: object,
     capabilities: object | None = None,
     actions: tuple[dict[str, object], ...] = (
-        {"id": "submit", "authorization": POLICY},
+        {"id": "submit", "authorization": EVERYONE},
     ),
     mode: str = "standalone",
     authors: tuple[str, ...] = ("user:author@example.invalid",),
+    data: DataBinding | None = None,
 ) -> tuple[Path, Path, str]:
     archive = release_archive(tmp_path, actions)
     people_file = tmp_path / "identities.json"
@@ -81,14 +94,7 @@ def build(
     if capabilities is not None:
         capabilities_file = tmp_path / "capabilities.json"
         capabilities_file.write_text(json.dumps(capabilities))
-    with (
-        patch.object(
-            _preparation,
-            "compile_install_statements",
-            return_value=["SELECT 1"],
-        ),
-        patch.object(_install, "published_wheels", published),
-    ):
+    with patch.object(_install, "published_wheels", published):
         approval = prepare(
             archive,
             tmp_path,
@@ -96,7 +102,8 @@ def build(
             "postgres:example/app",
             jobs_file,
             capabilities_file,
-            mode=mode,
+            data,
+            mode,
             source=tmp_path,
             authors=authors,
         )
@@ -110,8 +117,18 @@ def cohort(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def admitted(tmp_path: Path) -> tuple[Deployment, Path, Path, str]:
-    archive, directory, approval = build(tmp_path, JOBS, identities())
+    archive, directory, approval = build(
+        tmp_path, JOBS, identities(), AUDITED, mode="embedded"
+    )
     return load(directory, archive, approval), archive, directory, approval
+
+
+def bound() -> DatabricksBindings:
+    return DatabricksBindings(
+        execution=lambda *_: Provider(),
+        jobs_api=object(),
+        jobs_task=lambda *_: {},
+    )
 
 
 def test_admits_jobs_with_one_service_principal_outside_access(
@@ -179,7 +196,7 @@ def test_a_function_named_with_an_underscore_is_admitted(tmp_path: Path) -> None
         ],
     }
     actions: tuple[dict[str, object], ...] = (
-        {"id": "views_refresh", "authorization": POLICY},
+        {"id": "views_refresh", "authorization": EVERYONE},
     )
     archive, directory, approval = build(tmp_path, jobs, identities(), actions=actions)
     plan = load(directory, archive, approval).jobs
@@ -339,6 +356,8 @@ def test_definitions_command_prints_one_job_per_declaration(
         "/v/app.bab",
         "--deployment-path",
         "/v/deploy",
+        "--entry-point",
+        "example_app:main",
     ])
     assert code == 0
     printed = json.loads(capsys.readouterr().out)
@@ -368,14 +387,17 @@ def test_job_command_refuses_without_the_approved_environment(
     _, archive, directory, _ = admitted
     monkeypatch.setenv("BATTEN_ENVIRONMENT_SHA256", "wrong")
     monkeypatch.setenv("BATTEN_POSTGRES_RESOURCE", "postgres:example/app")
-    code = job_command([
-        str(archive),
-        str(directory),
-        "--function",
-        "submit",
-        "--run-id",
-        "1",
-    ])
+    code = job_command(
+        [
+            str(archive),
+            str(directory),
+            "--function",
+            "submit",
+            "--run-id",
+            "1",
+        ],
+        bound,
+    )
     assert code == 2
     assert "environment approval digest differs" in capsys.readouterr().err
 
@@ -394,14 +416,16 @@ def test_job_command_runs_the_function_as_the_batch_identity_with_a_stable_key(
         async_password = None
 
     @contextmanager
-    def fabricated_stage(
-        _deployment: Deployment, _database: object
-    ) -> Generator[tuple[Provider, Path], None, None]:
+    def fabricated_stage() -> Generator[tuple[Provider, Path], None, None]:
         yield provider, tmp_path
 
-    monkeypatch.setattr(
-        "batten.hosting.databricks._job_command.stage", fabricated_stage
-    )
+    without_tables(monkeypatch, _job_command, fabricated_stage)
+
+    @asynccontextmanager
+    async def no_stores(*_: object) -> AsyncGenerator[None]:
+        yield None
+
+    monkeypatch.setattr(_job_command, "store_family", no_stores)
     monkeypatch.setattr(
         "batten.hosting.databricks._job_command.connection_for",
         lambda _binding: FabricatedConnection(),
@@ -422,12 +446,12 @@ def test_job_command_runs_the_function_as_the_batch_identity_with_a_stable_key(
         "--run-key",
         "run-42",
     ]
-    assert job_command(argv) == 0
+    assert job_command(argv, bound) == 0
     assert json.loads(capsys.readouterr().out) == {
         "status": "succeeded",
         "code": "nope",
     }
-    assert job_command(argv) == 0
+    assert job_command(argv, bound) == 0
     capsys.readouterr()
     (first, second) = provider.calls
     assert first.actor == Actor(SP, session=SP_ID, kind="batch")
@@ -438,7 +462,7 @@ def test_job_command_runs_the_function_as_the_batch_identity_with_a_stable_key(
     )
     assert len(first.key or "") == 32
     provider.status = "failed"
-    assert job_command(argv) == 1
+    assert job_command(argv, bound) == 1
     assert json.loads(capsys.readouterr().out)["status"] == "failed"
 
     async def rejected() -> None:
@@ -446,9 +470,9 @@ def test_job_command_runs_the_function_as_the_batch_identity_with_a_stable_key(
 
     ran = len(provider.calls)
     monkeypatch.setattr(provider, "prepare", rejected)
-    monkeypatch.setattr("sys.argv", ["batten-databricks", "job", *argv])
+    monkeypatch.setattr("sys.argv", ["example-job", *argv])
     with pytest.raises(SystemExit) as left:
-        main()
+        job_main(bound)
     assert left.value.code == 2 and len(provider.calls) == ran
     printed = capsys.readouterr()
     assert printed.out == ""

@@ -45,7 +45,7 @@ def test_the_deployment_folder_is_created_when_it_is_missing(tmp_path: Path) -> 
         authors=("user:author@example.invalid",),
     )
     assert (folder / "application.umf.json").is_file()
-    assert load(folder, archive, approval).data.tables
+    assert load(folder, archive, approval).data == DataBinding(HOSTED)
 
 
 def test_jobs_without_a_service_principal_name_what_is_missing(

@@ -59,7 +59,7 @@ def main() -> None:
         "--data-binding",
         type=Path,
         help='JSON {"provider": ..., "settings": ...} for the app-data binding '
-        "(Lakebase or the TablePort provider); default is the prepared worker by DSN",
+        "(UMF tables on Lakebase or by DSN); default is by DSN",
     )
     parser.add_argument(
         "--embedded",

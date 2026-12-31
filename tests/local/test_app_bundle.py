@@ -102,3 +102,16 @@ def test_archive_with_an_extra_entry_is_refused(tmp_path: Path) -> None:
     assert "expected exactly manifest.json and application.umf.json" in bad.stderr
     assert not data.exists()
     assert not (tmp_path.parent / "other.umf.json").exists()
+
+
+def test_a_bundle_that_holds_a_node_worker_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "old.bab"
+    data = tmp_path / "data"
+    with ZipFile(path, "w") as archive:
+        archive.writestr("manifest.json", json.dumps({"format": "batten.bundle/2"}))
+        archive.writestr("prepared.json", "{}")
+        archive.writestr("worker.mjs", "")
+    bad = run(path, data, "--init", "--operation", "list_time")
+    assert bad.returncode != 0
+    assert "holds a Node worker, which Batten no longer runs" in bad.stderr
+    assert not data.exists()

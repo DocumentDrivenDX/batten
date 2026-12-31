@@ -184,7 +184,6 @@ async def scheduling(
         family,
         identities,
         config,
-        stage=False,
     ) as (host, capabilities):
         scheduler = Scheduler(
             deployment, plan, host, identities, capabilities, run_store(family)

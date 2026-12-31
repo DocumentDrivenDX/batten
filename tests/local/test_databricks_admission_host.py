@@ -9,6 +9,7 @@ from typing import Any
 
 import psycopg
 import pytest
+from _release import IDENTITY_KEY, MATERIAL, without_tables
 from batten.contracts import OperationCall, OperationOutcome
 from batten.hosting.databricks import __main__ as standalone
 from batten.hosting.databricks import _person_cli, _serving
@@ -74,6 +75,8 @@ class Host:
             f"https://{HOST}",
             self.path / "audit",
             verifier=self.verify,
+            host_material=MATERIAL,
+            identity_key=IDENTITY_KEY,
         )
         with TestClient(app, base_url=f"https://{HOST}") as client:
             yield client
@@ -122,7 +125,7 @@ def host(
         root.mkdir()
         yield found.worker, root
 
-    monkeypatch.setattr(_serving, "stage", stage)
+    without_tables(monkeypatch, _serving, stage)
     monkeypatch.setattr(
         standalone,
         "DatabricksIdentities",

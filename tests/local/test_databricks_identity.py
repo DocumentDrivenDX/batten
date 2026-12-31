@@ -18,7 +18,6 @@ from batten.hosting.databricks.identity import (
     TokenVerifier,
     WorkspaceMe,
 )
-from batten.hosting.local._grants import action_grants
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
@@ -48,43 +47,10 @@ def with_grants(
     return replace(deployment, grants=grants)
 
 
-def action(identifier: str, authorization: object) -> dict[str, object]:
-    return {"id": identifier, "authorization": authorization}
-
-
-def document(*actions: dict[str, object]) -> dict[str, Any]:
-    return {"modules": [{"extensions": {"umf.actions": {"actions": list(actions)}}}]}
-
-
-def test_grants_come_from_the_roles_each_action_declares() -> None:
-    doc = document(
-        action("submit", {"kind": "roles", "profile": "p", "roles": ["member"]}),
-        action("audit", {"kind": "policy", "profile": "p", "resources": ["r"]}),
-        {"id": "bare"},
-    )
-    assert action_grants(doc) == {
-        "submit": frozenset({"member"}),
-        "audit": None,
-    }
-    with pytest.raises(ValueError, match="invalid action authorization"):
-        action_grants(document(action("x", {"kind": "roles", "roles": "member"})))
-
-
-@pytest.mark.parametrize(
-    "authorization", [None, {}, "roles", {"kind": "anyone"}, {"kind": "roles"}]
-)
-def test_an_authorization_umf_does_not_define_refuses_the_release(
-    authorization: object,
-) -> None:
-    with pytest.raises(ValueError, match="invalid action authorization"):
-        action_grants(document(action("x", authorization)))
-
-
-async def test_an_empty_grant_map_allows_only_the_snapshot(
+async def test_an_empty_grant_map_allows_nothing(
     deployment: Deployment,
 ) -> None:
     identity = DatabricksIdentities(with_grants(deployment, {}), platform=APPS_PLATFORM)
-    assert await identity.check(PERSON, "snapshot")
     assert not await identity.check(PERSON, "submit")
 
 
@@ -103,7 +69,6 @@ async def test_a_person_is_allowed_only_the_operations_their_roles_grant(
         platform=APPS_PLATFORM,
     )
     assert await identity.check(PERSON, "submit")
-    assert await identity.check(PERSON, "snapshot")
     assert await identity.check(PERSON, "audit")
     assert not await identity.check(PERSON, "approve")
     assert not await identity.check(PERSON, "undeclared")

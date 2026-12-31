@@ -30,61 +30,21 @@ runtime.
 
 ## Who may call an action
 
-Operations are denied by default on every host that serves a prepared release: `batten run`,
-the Databricks host and its jobs. Each action in the release's `umf.actions` must declare an
-`authorization`:
-
-| Declared | What the host does |
-|---|---|
-| `roles` | Only a caller holding one of the roles passes. Anyone else is refused before a hook runs |
-| `policy` | The call reaches the worker, which decides |
-| nothing | Every call is refused, and the worker never sees it |
-
-The caller of a `roles` action can be a person, a local fixture actor, or the job's service principal.
+Operations are denied by default on the Databricks host and in its jobs. A release declares, in its
+manifest, the roles that may call each operation. Only a caller holding one of the roles passes, and
+anyone else is refused before a hook runs. An operation that names no role is refused for everyone.
+The caller can be a person or the job's service principal.
 
 The caller sees `denied`. To find the cause, read the host's log or the output of
 `prepare_databricks_app.py`: each names every action that will be refused. The fix belongs to
 the application: declare the authorization, export a new release, and have the operator prepare
 it again and update the pinned digest. An operator cannot add a grant to a deployment.
 
-## Re-admit a local bundle
+## A bundle from before the Node worker was removed
 
-Stop the local host and run `batten run BUNDLE --data STORE --readmit` with
-the reviewed `--prepared-sha256`, `--postgres-install` and
-`--postgres-install-sha256`. You can add nullable fields to existing tables.
-A new required field needs a literal default.
-
-Readmission refuses new tables,
-changes to existing fields and rules, and computed defaults. Batten prints the
-generated DDL before applying it. It reserves 64 KiB of the worker's 4 MiB
-message budget for operation inputs.
-
-If readmission is killed, its disposable PostgreSQL cluster can remain in
-a `batten-readmit-*` directory under your system's temporary directory.
-After confirming the directory belongs to the stopped readmission, use
-pgserver's PostgreSQL 18 `pg_ctl -D DIRECTORY/pgdata -m fast -w stop`
-if the scratch server is still running. Then remove that temporary directory.
-
-Use the scratch path here. Your application data is in the separate `--data`
-directory.
-
-## Take larger requests in a bundled app
-
-A bundled app takes operation request bodies up to 16 KiB. To take more, start it with
-`batten run BUNDLE --max-request-bytes BYTES`, up to 1048576. The release cannot raise
-the bound itself. Hooks get a message bound to match (four times the request bound, at
-least 1 MiB).
-
-The worker still takes at most 64 KiB of operation and inputs, because the
-rest of its message is the snapshot. A larger call is refused as `invalid`
-(`inputs_too_large`) unless a hook proceeds with smaller inputs. Send a large structure
-as one JSON string. See CONTRACT-015.
-
-The hooks of a bundled app are TypeScript modules run in a Node process, on the local host
-only. They and the prepared worker are transitional:
-[SD-037](../../02-design/solution-designs/SD-037-python-only-backend-with-a-locked-module-set.md)
-rules that no Node process runs on a host and withdraws them. Write new hooks in Python,
-as operator-installed code that the deployment names. Do not build on bundled `.mjs` hooks.
+`batten run` refuses a bundle that holds a `worker.mjs`, and says so. No Batten host runs Node
+([SD-037](../../02-design/solution-designs/SD-037-python-only-backend-with-a-locked-module-set.md)). Batten does not convert such a bundle or the database it made. To keep running it, stay on
+the Batten release that built it.
 
 ## Keep agent sessions
 
@@ -107,7 +67,7 @@ local.mount(api, drain=runtime.aclose)
 
   `open` never creates or
   migrates the schema: it refuses one that is missing or out of date. On Databricks no application
-  code creates it: an operator runs `--provision` or `stores-migrate` with an identity of their own.
+  code creates it: an operator runs `stores-migrate` with an identity of their own.
 - **After a crash.** `store=` gives the local host the recovery of the Databricks host. A turn
   whose process was killed can be resumed. It becomes `interrupted` within about 30 seconds of its
   lease ending (a lease lasts 30 seconds), the next time the person uses the app.

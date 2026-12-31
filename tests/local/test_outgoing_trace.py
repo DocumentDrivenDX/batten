@@ -1,5 +1,4 @@
-"""The call's own span on requests to other services, and a release's attribute slots
-(CONTRACT-001)."""
+"""The call's own span on requests to other services (CONTRACT-001)."""
 
 from __future__ import annotations
 
@@ -8,23 +7,18 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-import pytest
 from batten.contracts import (
     Actor,
     ArtifactRef,
     HostConfig,
     HostServices,
+    Operation,
     OperationCall,
     OperationOutcome,
     correlated,
     outgoing_traceparent,
 )
-from batten.hosting.local._bundle_capabilities import BundleCapabilities
-from batten.hosting.local.artifacts import (
-    LocalObservations,
-    prepare_release,
-    release_operations,
-)
+from batten.hosting.local.artifacts import LocalObservations
 from batten.model import Message, Request
 from batten.model.https import ChatCompletionsBackend
 from batten.network.egress import (
@@ -34,11 +28,9 @@ from batten.network.egress import (
     create_egress,
 )
 from batten.runtime import create_host
-from test_bundle_hooks import release
 
 TRACE, CALLER = "ab" * 16, "cd" * 8
 REPLY = json.dumps({"choices": [{"message": {"content": "ok"}}]}).encode()
-AUDIT = {"audit": {"save": {"engagement": "engagement_id"}}}
 
 
 class Wire:
@@ -82,9 +74,8 @@ def lines(path: Path) -> list[dict[str, Any]]:
 async def test_egress_and_model_calls_carry_the_operations_span(tmp_path: Path) -> None:
     wire, log = Wire(), LocalObservations(tmp_path, "app", timeout_ms=1000)
     artifact = ArtifactRef("app", "d" * 64)
-    operations = release_operations(
-        ["save"], {"save": (("engagement", "engagement_id"),)}
-    )
+    slots = (("engagement", "engagement_id"),)
+    operations = (Operation("save", True, attributes=slots),)
     host = create_host(
         HostConfig(artifact, operations, 4, 5.0),
         HostServices(People(), log, Calling(wire), "owned"),
@@ -112,27 +103,3 @@ async def test_nothing_is_sent_outside_a_call() -> None:
         assert outgoing_traceparent() is None
         await Calling(wire).connection.request("GET", "/a")
     assert "traceparent" not in wire.sent[0]
-
-
-def test_a_release_declares_its_slots_for_every_host() -> None:
-    raw = json.dumps(AUDIT).encode()
-    assert prepare_release(release({"capabilities.json": raw}))[5] == {
-        "save": (("engagement", "engagement_id"),)
-    }
-    read = BundleCapabilities.read({"capabilities.json": raw}, {})
-    assert (read.settings, dict(read.slots)) == (
-        {},
-        {"save": (("engagement", "engagement_id"),)},
-    )
-
-
-@pytest.mark.parametrize("declared", [[], {"save": []}, {"save": {"Bad": "x"}}])
-def test_invalid_slots_refuse_the_release(declared: object) -> None:
-    raw = json.dumps({"audit": declared}).encode()
-    with pytest.raises(ValueError, match="invalid audit attributes"):
-        prepare_release(release({"capabilities.json": raw}))
-
-
-def test_slots_for_an_undeclared_action_refuse_the_release() -> None:
-    with pytest.raises(ValueError, match="does not declare: other"):
-        release_operations(["save"], {"other": (("a", "b"),)})

@@ -2,11 +2,10 @@ import hashlib
 import json
 from collections.abc import Sequence
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 from .prepared import PreparedCommand
 
-INSTALL_PLAN = "postgres-install.json"
 _MAX_BYTES = 4 * 1024 * 1024
 
 
@@ -16,6 +15,29 @@ def _pins(command: PreparedCommand) -> dict[str, object]:
         "bundleManifestSha256": command.digest,
         "sourceSha256": command.value["sourceSha256"],
     }
+
+
+def compile_install_statements(command: PreparedCommand) -> list[str]:
+    from umf_codegen import compile_table_deployment
+
+    physical = command.value.get("physical")
+    if not isinstance(physical, dict):
+        raise ValueError("prepared command has no physical PostgreSQL model")
+    compiled = compile_table_deployment(
+        json.dumps(physical),
+        configuration={
+            "module": physical["modules"][0]["id"],
+            "schema": "app_data",
+            "ownerRole": "batten_guard_owner",
+            "personRole": "batten_guard_runner",
+            "batchRole": "batten_guard_batch",
+            "groupRoles": {},
+        },
+    )
+    if compiled["status"] != "compiled":
+        raise ValueError("UMF physical deployment compilation refused")
+    bundle = cast(dict[str, Any], compiled["bundle"])
+    return [step["sql"] for step in bundle["steps"]]
 
 
 def write_install_plan(command: PreparedCommand, statements: Sequence[str]) -> bytes:
@@ -62,7 +84,7 @@ def load_install_plan(
 
 
 __all__ = [
-    "INSTALL_PLAN",
+    "compile_install_statements",
     "load_install_plan",
     "read_install_plan",
     "write_install_plan",

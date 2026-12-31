@@ -247,13 +247,9 @@ batten-databricks permissions list BUNDLE DEPLOYMENT --unenforced --application 
 batten-databricks permissions revoke BUNDLE DEPLOYMENT <grant id> --as user:ana@example.com --reason "narrowing not enforced"
 ```
 
-A release that stages messages in an action's transaction asks for two routine permissions per
-declared messaging resource: `messaging/resource/<resource>` and `messaging/stage/<resource>`
-(the latter only when the declared requirement lists the `stage` operation). The host checks the
-stage permission once per resource before an action runs: a revoked or expired grant refuses the
-call (`permission_revoked`, `permission_expired`) and a ledger that cannot be read refuses it as
-`unavailable`; no receipt, row or message is written. The deployment example lists both keys in
-`examples/time-tracker/databricks/permissions.json`.
+A declared messaging resource asks for `messaging/resource/<resource>`, and for
+`messaging/stage/<resource>` when the requirement lists the `stage` operation. Both are routine. No
+host stages a message in an action's transaction now (SD-006).
 
 `batten.asgi.approval.approval_app(ledger, identify, roles, origin)` is the portable approval app:
 `GET /api/requests` (what the signed-in approver may decide), `GET /api/grants`, `POST

@@ -38,7 +38,7 @@ from batten.invitations import Person as Invitee
 from batten.invitations.memory import MemoryStore
 from batten.postgres.invitations import PostgresInvitations
 from test_databricks_identity import JOBS_PLAN, ORIGIN, Log, app_for, headers
-from test_databricks_jobs_deployment import POLICY, USER, build, identities
+from test_databricks_jobs_deployment import EVERYONE, USER, build, identities
 
 NOW = datetime(2026, 12, 22, 9, 0, tzinfo=UTC)
 ROOM = Scope("room", "room-1")
@@ -431,8 +431,8 @@ async def test_the_jobs_principal_may_run_joined_only_where_invitations_are_allo
     tmp_path: Path,
 ) -> None:
     actions: tuple[dict[str, object], ...] = (
-        {"id": "submit", "authorization": POLICY},
-        {"id": "grant_invited", "authorization": POLICY},
+        {"id": "submit", "authorization": EVERYONE},
+        {"id": "grant_invited", "authorization": EVERYONE},
     )
     archive, directory, approval = build(
         tmp_path, JOBS_PLAN, identities(), actions=actions

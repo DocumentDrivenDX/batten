@@ -45,7 +45,6 @@ from ._stage import (
     check_execution,
     entitlement_source,
     roster_ids,
-    stage,
     stage_tables,
 )
 from ._stores import durable_audit, roster_pins, store_family, with_settings
@@ -175,7 +174,7 @@ class Serving:
         host_material: bytes | None = None,
         identity_key: str | None = None,
     ) -> None:
-        if deployment.data.tables and host_material is None:
+        if host_material is None:
             raise ValueError("serving UMF tables needs the host material")
         if deployment.data.shared != (identity_key is not None):
             raise ValueError(
@@ -198,20 +197,18 @@ class Serving:
     def _staged(
         self, hosted: HostedConnection
     ) -> AbstractContextManager[tuple[Execution, Path]]:
-        if self._material is not None and self.deployment.data.tables:
-            shared = self._identity_key is not None
-            return stage_tables(
-                self.deployment,
-                hosted,
-                self.identities,
-                self._material,
-                self._own,
-                added=None if shared else self.identities.admit_added,
-                identity_key=self._identity_key,
-                identify=signed_person(self.identities) if shared else None,
-                roster=roster_ids(self.identities.people),
-            )
-        return stage(self.deployment, hosted, self.identities.effective_people)
+        shared = self._identity_key is not None
+        return stage_tables(
+            self.deployment,
+            hosted,
+            self.identities,
+            self._material,
+            self._own,
+            added=None if shared else self.identities.admit_added,
+            identity_key=self._identity_key,
+            identify=signed_person(self.identities) if shared else None,
+            roster=roster_ids(self.identities.people),
+        )
 
     def _served(self, family: StoreFamily | None, log: LocalObservations) -> Served:
         identities, plan = self.identities, self.deployment.invitations
@@ -303,7 +300,7 @@ class Serving:
                             limits.timeout_seconds,
                         ),
                         HostServices(self.identities, log, execution, "owned"),
-                        entitlement_source(deployment, provider, self.identities),
+                        entitlement_source(provider, self.identities),
                     )
                     gate.bind(host)
                     self._joining(gate)

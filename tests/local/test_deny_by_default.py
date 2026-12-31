@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import logging
 from collections.abc import Generator
 from contextlib import contextmanager
@@ -8,7 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from _ungated import cli_args
+from _release import EVERYONE, MATERIAL, without_tables
 from batten.capabilities import Context, Hook, Proceed
 from batten.contracts import OperationCall, OperationOutcome
 from batten.hosting.databricks import __main__ as standalone
@@ -16,9 +15,6 @@ from batten.hosting.databricks import _deployment, _serving
 from batten.hosting.databricks._capabilities import DatabricksBindings
 from batten.hosting.databricks._deployment import load
 from batten.hosting.databricks._job import request_from, run_job
-from batten.hosting.local import _app_cli
-from batten.hosting.local._app_cli import _prepared, _run
-from batten.hosting.local._bundle import _archive_contents
 from batten.permissions import PermissionsError
 from starlette.testclient import TestClient
 from test_databricks_capabilities import DurableStore, approve
@@ -39,7 +35,7 @@ ACTIONS: tuple[dict[str, object], ...] = (
     },
     {
         "id": "judged",
-        "authorization": {"kind": "policy", "profile": "p", "resources": []},
+        "authorization": EVERYONE,
     },
 )
 
@@ -78,64 +74,13 @@ class Hooks:
         return {str(action["id"]): self for action in ACTIONS}
 
 
-@pytest.mark.parametrize(
-    ("actor", "operation", "status"),
-    [
-        ("alex", "bare", "denied"),
-        ("alex", "roled", "succeeded"),
-        ("alex", "chores", "denied"),
-        ("alex", "judged", "succeeded"),
-        ("sam", "roled", "denied"),
-        ("sam", "chores", "succeeded"),
-    ],
-)
-async def test_the_local_prepared_runner(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    actor: str,
-    operation: str,
-    status: str,
-) -> None:
-    archive, _, _ = build(tmp_path, None, identities(service=False), None, ACTIONS)
-    with archive.open("rb") as raw:
-        artifact, command, _, extras, grants = _prepared(_archive_contents(raw))
-    command.value["actors"] = [
-        {"id": "alex", "name": "A", "roles": ["member"]},
-        {"id": "sam", "name": "S", "roles": ["worker"]},
-    ]
-    worker, hooks = Worker(), Hooks()
-    monkeypatch.setattr(_app_cli, "AppWorkerPostgres", lambda *_, **__: worker)
-    args = cli_args(
-        port=8999,
-        init=False,
-        readmit=False,
-        operation=operation,
-        actor=actor,
-        inputs="{}",
-        key=KEY,
-        phase="invoke",
-        issued_at=None,
-        cursor=None,
-        profile=None,
-    )
-    capsys.readouterr()
-    await _run(
-        args, artifact, command, tmp_path, tmp_path, extras, hooks.named(), grants
-    )
-    assert json.loads(capsys.readouterr().out)["status"] == status
-    assert hooks.ran == worker.ran == ([operation] if status == "succeeded" else [])
-
-
-@pytest.mark.parametrize("actions", [ACTIONS, ACTIONS[:1]], ids=["mixed", "none"])
 def test_the_standalone_host(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
-    actions: tuple[dict[str, object], ...],
 ) -> None:
     archive, directory, approval = build(
-        tmp_path, None, identities(service=False), None, actions
+        tmp_path, None, identities(service=False), None, ACTIONS
     )
     worker = Worker()
 
@@ -144,13 +89,14 @@ def test_the_standalone_host(
         (tmp_path / "stage").mkdir()
         yield worker, tmp_path / "stage"
 
-    monkeypatch.setattr(_serving, "stage", stage)
+    without_tables(monkeypatch, _serving, stage)
     with caplog.at_level(logging.WARNING, "batten.hosting"):
         app = standalone.create_app(
             load(directory, archive, approval),
             "host=unused",
             f"https://{HOST}",
             tmp_path / "audit",
+            host_material=MATERIAL,
         )
     assert NOTICE in caplog.text
     headers = {
@@ -164,9 +110,9 @@ def test_the_standalone_host(
             name: client.post(
                 f"/api/operations/{name}", json={"inputs": {}, "key": KEY}
             ).json()["status"]
-            for name in (*(action["id"] for action in actions), "snapshot")
+            for name in (action["id"] for action in ACTIONS)
         }
-    allowed = [n for n in ("roled", "judged", "snapshot") if n in found]
+    allowed = [n for n in ("roled", "judged") if n in found]
     assert found == {n: "succeeded" if n in allowed else "denied" for n in found}
     assert worker.ran == allowed
 

@@ -2,21 +2,10 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable, Mapping, Sequence
-from typing import Any
 
 LOG = logging.getLogger("batten.hosting")
 
 Grants = dict[str, frozenset[str] | None]
-
-
-def action_grants(doc: Mapping[str, Any]) -> Grants:
-    grants: Grants = {}
-    for module in doc.get("modules", []):
-        actions = module.get("extensions", {}).get("umf.actions", {}).get("actions", [])
-        for action in actions:
-            if "authorization" in action:
-                grants[action["id"]] = _roles(action["authorization"])
-    return grants
 
 
 def _roles(authorization: object) -> frozenset[str] | None:
@@ -79,7 +68,6 @@ def warn_refused(operations: Sequence[str], grants: Mapping[str, object]) -> Non
 
 __all__ = [
     "Grants",
-    "action_grants",
     "may_call",
     "named_roles",
     "refusal_notice",

@@ -1,10 +1,10 @@
 """A fabricated embedded application's job entry point, for `scripts/workspace_host.py` only.
 
-Its one operation, `write`, is a hook that answers without a worker, so the run leaves the
+Its one operation, `write`, is a hook that answers without the application's tables, so the run leaves the
 host's own audit record as the observable effect. `main` gives `job_main` bindings that read the
 ledger key from the secret scope named in `scope` (written into the wheel when it is built),
-as the job's service principal. The Studio worker is replaced by a stand-in, as in the host
-probe App."""
+as the job's service principal. The tables are replaced by a stand-in, as in the host probe
+App."""
 
 from __future__ import annotations
 
@@ -29,14 +29,14 @@ class StandIn:
         return None
 
     async def invoke(self, call: OperationCall) -> OperationOutcome:
-        raise RuntimeError("no Studio worker in this probe")
+        raise RuntimeError("no application in this probe")
 
     async def aclose(self) -> None:
         return None
 
 
 @contextmanager
-def stage(*_: object) -> Generator[tuple[StandIn, Path], None, None]:
+def stage(*_: object, **__: object) -> Generator[tuple[StandIn, Path], None, None]:
     yield StandIn(), Path("/tmp")
 
 
@@ -52,6 +52,7 @@ def bindings() -> DatabricksBindings:
     os.environ["BATTEN_LEDGER_KEY"] = base64.b64decode(raw).decode()
     return DatabricksBindings(
         hooks={"write": write},
+        execution=lambda *_: StandIn(),
         jobs_api=client.jobs,
         jobs_task=lambda _name, _function: {},
     )
@@ -59,5 +60,6 @@ def bindings() -> DatabricksBindings:
 
 def main() -> None:
     print(f"machine {platform.machine()} python {sys.version.split()[0]}", flush=True)
-    setattr(_job_command, "stage", stage)
+    setattr(_job_command, "stage_tables", stage)
+    os.environ["BATTEN_HOST_MATERIAL"] = base64.b64encode(os.urandom(64)).decode()
     job_main(bindings)

@@ -219,7 +219,7 @@ class EmbeddedHost:
                 budget.agents,
                 token_seconds=token_seconds_from_environment(),
             ),
-            host_material=material_from_environment(admitted),
+            host_material=material_from_environment(),
             identity_key=identity_key_from_environment(admitted),
         )
 

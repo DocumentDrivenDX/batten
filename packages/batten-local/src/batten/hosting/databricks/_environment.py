@@ -50,9 +50,7 @@ def key_from_environment(deployment: Deployment) -> bytes | None:
     return ledger_key(os.environ["BATTEN_LEDGER_KEY"])
 
 
-def material_from_environment(deployment: Deployment) -> bytes | None:
-    if not deployment.data.tables:
-        return None
+def material_from_environment() -> bytes:
     return host_material(os.environ["BATTEN_HOST_MATERIAL"])
 
 

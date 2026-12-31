@@ -48,9 +48,7 @@ The host reads the rows as the application's batch role, so the record's UMF pol
 A host that opens `HostedTables` itself passes `entitlements=True`. Its login must be allowed to
 act as the batch role, and no install grants that: an operator runs `batten-databricks
 tables-migrate BUNDLE DEPLOYMENT --login ROLE --grant-batch` once. Without it the tables do not
-open. A local host needs no grant, and for a prepared release that declares
-entitlements `--provision` gives it. A prepared release that adds them is a new release, and a
-database holds one: provision a new database for it. A host does not start on the old one.
+open. A local host needs no grant.
 
 A person row's `subject` is the person's permanent id, the string the host puts in
 `call.person_id`: `workspace-user:<workspace user number>` on Databricks, `invited:<32 hex>` for a
@@ -58,8 +56,7 @@ person an invitation admits, and `local:<32 hex>` for a fixture person on the lo
 the sign-in name. A row whose `subject` is not of that form, such as `user:<email>` or a bare login,
 matches nobody, and a deny written that way would let its person in, so the host refuses every
 call on the resource it names (`entitlement_unavailable`). The local host and a Databricks host serving UMF tables
-with an `execution` also refuse to start while the record holds one; a prepared release and the
-bundled-app runner refuse only at the call. Name people through `call.person_id` (the caller), the map of installed people that
+with an `execution` also refuse to start while the record holds one. Name people through `call.person_id` (the caller), the map of installed people that
 `execution(tables, people)` receives (each native role's `InstalledPerson`, with `id` and `login`,
 on an installation with a database role per person), or, on the local host, `runtime.person_id(login)`
 after `open`. A local seed set cannot hold a person row, because no id exists yet; write it after
@@ -75,12 +72,11 @@ misspelled name.
 | Host | Settings | Resources | Groups |
 | --- | --- | --- | --- |
 | `LocalRuntime` | `LocalApplication(entitlements=...)` | `Operation(resource=...)` | `memberships` |
-| A prepared release, with `batten run` | `entitlements` in `capabilities.json` | `resources` in `capabilities.json` | each fixture actor's `groups` |
-| The same release on Databricks, standalone or embedded | the same | the same | the workspace's group ids, read with the person's token |
+| An application's own operations on Databricks, standalone or embedded | `entitlements` in the bundle's manifest | `Operation(resource=...)`, in the manifest | the workspace's group ids, read with the person's token |
 
-An application's own operations on Databricks have no `capabilities.json`. Preparation writes the
-settings and each `Operation(resource=...)` into the bundle's manifest; see
-"Run an application's own operations" in [hosting](hosting.md). Its groups are the workspace's too.
+Preparation writes the settings and each `Operation(resource=...)` into the bundle's manifest; see
+"Run an application's own operations" in [hosting](hosting.md). For `Operation("change_item", True,
+resource=...)` it holds:
 
 ```json
 {
@@ -89,9 +85,7 @@ settings and each `Operation(resource=...)` into the bundle's manifest; see
 }
 ```
 
-In a prepared release `locate_item` is an ordinary action of the worker that answers
-`{"ok": true, "id": ..., "parent_id": ...}` with no effects, or the code `NOT_FOUND`. It becomes a
-read, so it takes no key. A Databricks host needs token verification (`BATTEN_IDENTITY_VERIFICATION`)
+`locate_item` is a read, so it takes no key. A Databricks host needs token verification (`BATTEN_IDENTITY_VERIFICATION`)
 for this, because the groups come with it. The approval desk is a worked example.
 
 ## What a caller sees

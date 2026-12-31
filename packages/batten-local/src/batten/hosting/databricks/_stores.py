@@ -179,7 +179,7 @@ async def provision_stores(
         components_of(deployment),
         password=admin.async_password,
         adopt_roles=adopt_roles,
-        private_extensions=deployment.data.tables,
+        private_extensions=True,
         platform_extensions=platform_extensions,
     )
     await provision_agent_schema(deployment, admin, logins)
