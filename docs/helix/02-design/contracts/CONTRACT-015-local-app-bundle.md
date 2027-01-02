@@ -195,15 +195,23 @@ new manifest's reviewed digest and the approved PostgreSQL install plan and its
 digest. The host prints the generated DDL, including literal defaults and grants,
 before applying it. The reviewed manifest also authorizes the incoming worker
 and its application access rules. Batten does not compare the behavior of two
-workers. A build may keep the tables unchanged or add a nullable field or a
-required field with a literal storage default. Re-admission refuses new tables
-and changes to existing fields, types, keys or database rules. Refusals identify
-the affected table and field when applicable.
+workers. A build may keep the tables unchanged, or it may add:
+
+- a nullable field, or a required field with a literal storage default;
+- a check or a foreign key whose fields are all new in this build;
+- values to a check that only lists what one field may be (`status IN ('open', 'done')`);
+- a table, with its keys, indexes, policies and grants to the guard roles. It starts empty: the
+  build's sample rows are not added.
+
+Existing rows must pass a new check or link, or the build is refused. Re-admission refuses every other
+change to existing fields, types, keys or database rules, such as removing or renaming, a value taken off
+a list, or a new unique key on an existing table. Refusals identify
+the affected table and field when applicable. A build cannot be undone by re-admitting the one before it.
 
 Bundled stores have no deployed UMF migration history or installation
 reference. Batten interprets the supported install statements in a disposable
-PostgreSQL cluster with no application data. It generates the additions from
-that catalog and runs them on the store as its non-login application owner.
+PostgreSQL cluster with no application data. It generates the additions to existing
+tables from that catalog, takes a new table's statements from the approved plan, and runs them on the store as its non-login application owner.
 Batten checks that the original rows and their version marks are unchanged
 and that the incoming worker's snapshot fits the 1,000-row-per-table and 4 MiB
 limits, with 64 KiB reserved for operation inputs. A write that would cross

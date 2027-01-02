@@ -51,12 +51,12 @@ it again and update the pinned digest. An operator cannot add a grant to a deplo
 
 Stop the local host and run `batten run BUNDLE --data STORE --readmit` with
 the reviewed `--prepared-sha256`, `--postgres-install` and
-`--postgres-install-sha256`. You can add nullable fields to existing tables.
-A new required field needs a literal default.
+`--postgres-install-sha256`. You can add tables, nullable
+fields, links and choice lists on new fields, and values to an existing choice list. A new table starts
+empty. A new required field needs a literal default.
 
-Readmission refuses new tables,
-changes to existing fields and rules, and computed defaults. Batten prints the
-generated DDL before applying it. It reserves 64 KiB of the worker's 4 MiB
+Readmission refuses other changes to existing fields and rules, and computed defaults (CONTRACT-015).
+Batten prints the generated DDL before applying it. It reserves 64 KiB of the worker's 4 MiB
 message budget for operation inputs.
 
 If readmission is killed, its disposable PostgreSQL cluster can remain in
@@ -67,6 +67,43 @@ if the scratch server is still running. Then remove that temporary directory.
 
 Use the scratch path here. Your application data is in the separate `--data`
 directory.
+
+## Run an app with an engine of your own
+
+An application's logic can be a Python object in the host's process instead of a worker. You install it;
+the bundle carries `prepared.json` (`umf.app.local-postgres/2`) and no `worker.mjs`:
+
+```python
+from batten.hosting.local.engine import main
+from batten.umf_postgres.local.app_engine import AppAnswer, AppCall
+
+
+class Engine:
+    def __init__(self, definition):
+        self.definition = definition
+
+    def answer(self, call: AppCall) -> AppAnswer:
+        if call.operation == "snapshot":
+            return AppAnswer({"ok": True, "records": call.records})
+        change = {"kind": "update", "record": "week", "key": "w1", "values": {"state": "sent"}}
+        return AppAnswer({"ok": True}, [change])
+
+
+main(Engine)
+```
+
+Run that program with the arguments of `batten run`, `--init` and `--readmit` included. Batten checks the
+person and their roles, reads the rows, applies every change of the answer or none, and records the
+receipt, in one transaction. Refuse a call with `AppAnswer({"ok": False, "code": "WEEK_CLOSED"})`.
+
+The engine runs with the host's authority. An answer that takes over 10 seconds is not applied: its
+transaction is ended, waiting writes go through, and the log says `the app engine has not answered ACTION`.
+If the action never answers, its caller waits and it keeps one of the host's four concurrent calls. After
+such a line, restart the host. It waits for the hung call when asked to stop, so kill it. Committed changes and receipts are kept. Then fix that action, or it
+will hang again.
+
+Local host only. Proposed in
+[SD-050](../../02-design/solution-designs/SD-050-an-app-engine-in-the-hosts-process.md).
 
 ## Take larger requests in a bundled app
 

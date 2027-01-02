@@ -1,5 +1,5 @@
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -9,124 +9,8 @@ import psycopg
 from pgserver import get_server
 from psycopg import sql
 
+from ._storage_rules import Column, Constraint, Table, catalog, schema_permissions
 from .provision import GUARD_ROLES, create_guard_roles
-
-
-@dataclass(frozen=True)
-class Column:
-    type: str
-    collation: str
-    required: bool
-    default: str | None
-    special: tuple[str, str, bool]
-    grants: list[tuple[str, str | None, bool]]
-
-    def definition(self) -> sql.Composed:
-        return sql.SQL("{}{}{}{}").format(
-            sql.SQL(cast(LiteralString, self.type)),
-            sql.SQL(" COLLATE ") + sql.SQL(cast(LiteralString, self.collation))
-            if self.collation
-            else sql.SQL(""),
-            sql.SQL(" DEFAULT ") + sql.SQL(cast(LiteralString, self.default))
-            if self.default is not None
-            else sql.SQL(""),
-            sql.SQL(" NOT NULL" if self.required else ""),
-        )
-
-
-@dataclass(frozen=True)
-class Constraint:
-    kind: str
-    fields: tuple[str, ...]
-    definition: str
-
-
-@dataclass(frozen=True)
-class Table:
-    columns: dict[str, Column]
-    constraints: dict[str, Constraint]
-    rules: tuple[Any, ...]
-    grants: list[tuple[str, str, bool]]
-
-
-def _catalog(db: psycopg.Connection[Any]) -> dict[str, Table]:
-    tables = {
-        name: Table({}, {}, tuple(rules), grants)
-        for name, grants, *rules in db.execute("""
-            SELECT c.relname, COALESCE((SELECT jsonb_agg(jsonb_build_array(
-                     acl.privilege_type, pg_get_userbyid(acl.grantee), acl.is_grantable
-                   ) ORDER BY acl.privilege_type, pg_get_userbyid(acl.grantee), acl.is_grantable)
-                   FROM aclexplode(c.relacl) acl WHERE acl.grantee <> c.relowner), '[]'::jsonb),
-                   c.relkind, c.relrowsecurity, c.relforcerowsecurity,
-                   EXISTS (SELECT 1 FROM pg_inherits i WHERE i.inhrelid = c.oid),
-                   ARRAY(SELECT pg_get_triggerdef(t.oid) || t.tgenabled::text FROM pg_trigger t
-                         WHERE t.tgrelid = c.oid AND NOT t.tgisinternal ORDER BY t.tgname),
-                   ARRAY(SELECT pg_get_indexdef(i.indexrelid) FROM pg_index i
-                         JOIN pg_class idx ON idx.oid = i.indexrelid
-                         WHERE i.indrelid = c.oid AND NOT EXISTS (
-                             SELECT 1 FROM pg_constraint k WHERE k.conindid = i.indexrelid
-                               AND k.conrelid = c.oid
-                         ) ORDER BY idx.relname),
-                   ARRAY(SELECT row(p.polname, p.polcmd, p.polpermissive, ARRAY(
-                                      SELECT pg_get_userbyid(role) FROM unnest(p.polroles) role
-                                      ORDER BY pg_get_userbyid(role)
-                                    ),
-                                    pg_get_expr(p.polqual, p.polrelid),
-                                    pg_get_expr(p.polwithcheck, p.polrelid))::text
-                         FROM pg_policy p WHERE p.polrelid = c.oid ORDER BY p.polname)
-            FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-            WHERE n.nspname = 'app_data' AND c.relkind NOT IN ('i', 'I', 'S')
-            ORDER BY c.relname
-        """)
-    }
-    for (
-        table,
-        field,
-        kind,
-        collation,
-        required,
-        default,
-        generated,
-        identity,
-        custom_type,
-        grants,
-    ) in db.execute("""
-        SELECT c.relname, a.attname, format_type(a.atttypid, a.atttypmod),
-               CASE WHEN a.attcollation = 0 THEN '' ELSE a.attcollation::regcollation::text END,
-               a.attnotnull, pg_get_expr(d.adbin, d.adrelid),
-               a.attgenerated, a.attidentity, typ.typnamespace <> 'pg_catalog'::regnamespace,
-               COALESCE((SELECT jsonb_agg(jsonb_build_array(
-                   acl.privilege_type, role.rolname, acl.is_grantable
-               ) ORDER BY acl.privilege_type, role.rolname, acl.is_grantable)
-               FROM aclexplode(a.attacl) acl LEFT JOIN pg_roles role ON role.oid = acl.grantee),
-               '[]'::jsonb)
-        FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
-        JOIN pg_type typ ON typ.oid = a.atttypid
-        LEFT JOIN pg_attrdef d ON d.adrelid = c.oid AND d.adnum = a.attnum
-        WHERE c.relnamespace = 'app_data'::regnamespace AND c.relkind = 'r'
-          AND a.attnum > 0 AND NOT a.attisdropped
-        ORDER BY c.relname, a.attnum
-    """):
-        tables[table].columns[field] = Column(
-            kind,
-            collation,
-            required,
-            default,
-            (generated, identity, custom_type),
-            grants,
-        )
-    for table, name, kind, fields, definition in db.execute("""
-        SELECT c.relname, k.conname, k.contype,
-               ARRAY(SELECT a.attname FROM unnest(k.conkey) WITH ORDINALITY AS f(num, ord)
-                     JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = f.num
-                     ORDER BY f.ord),
-               pg_get_constraintdef(k.oid)
-        FROM pg_constraint k JOIN pg_class c ON c.oid = k.conrelid
-        WHERE c.relnamespace = 'app_data'::regnamespace AND k.contype <> 'n'
-        ORDER BY c.relname, k.conname
-    """):
-        tables[table].constraints[name] = Constraint(kind, tuple(fields), definition)
-    return tables
 
 
 def _refuse(table: str, field: str, reason: str) -> Never:
@@ -164,6 +48,20 @@ _INSTALL = re.compile(
     rf"|COMMENT ON (?:TABLE {_TABLE}|COLUMN {_TABLE}\.{_IDENTIFIER}) IS {_TEXT}\Z",
     re.IGNORECASE,
 )
+_TARGET = re.compile(
+    rf"(?:CREATE TABLE|CREATE (?:UNIQUE )?INDEX {_IDENTIFIER} ON|CREATE POLICY {_IDENTIFIER} ON"
+    rf"|ALTER TABLE|(?:GRANT|REVOKE) [^;]+? ON(?: TABLE)?|COMMENT ON (?:TABLE|COLUMN))"
+    rf" {_SCHEMA}\.({_IDENTIFIER})",
+    re.IGNORECASE,
+)
+
+
+def _table_of(statement: str) -> str | None:
+    found = _TARGET.match(statement.strip())
+    if found is None:
+        return None
+    name = found[1]
+    return name[1:-1].replace('""', '"') if name.startswith('"') else name.lower()
 
 
 def _install_statement(statement: str) -> bool:
@@ -177,17 +75,6 @@ def _install_statement(statement: str) -> bool:
             r"\b(?:LIKE|INHERITS|PARTITION)\b|\)\s+AS\b", unquoted, re.I
         )
     return True
-
-
-def _schema_permissions(db: psycopg.Connection[Any]) -> list[Any]:
-    return list(
-        db.execute("""
-        SELECT pg_get_userbyid(acl.grantee), acl.privilege_type, acl.is_grantable
-        FROM pg_namespace n CROSS JOIN LATERAL aclexplode(n.nspacl) acl
-        WHERE n.nspname = 'app_data' AND acl.grantee <> n.nspowner
-        ORDER BY 1, 2, 3
-    """)
-    )
 
 
 def _candidate(
@@ -213,13 +100,13 @@ def _candidate(
                         ) from None
                 grant(db)
                 db.execute("RESET ROLE")
-                tables = _catalog(db)
+                tables = catalog(db)
                 for table in tables:
                     if db.execute(
                         sql.SQL("SELECT 1 FROM {} LIMIT 1").format(_relation(table))
                     ).fetchone():
                         _refuse(table, "", "install statement populated a table")
-                return tables, _schema_permissions(db)
+                return tables, schema_permissions(db)
 
 
 def _check_column(table: str, field: str, column: Column) -> None:
@@ -240,13 +127,79 @@ def _check_column(table: str, field: str, column: Column) -> None:
         _refuse(table, field, "new field default must be a literal")
 
 
-def _check_constraints(table: str, old: Table, new: Table) -> None:
-    for name in old.constraints.keys() | new.constraints.keys():
+_VALUE = r"\(?('(?:[^']|'')*'|[+-]?[0-9]+(?:\.[0-9]+)?)((?:::[a-z0-9 ]+)?(?: COLLATE [^,()\[\]]+)?)\)?"
+_ONE = re.compile(rf"CHECK \(\(({_IDENTIFIER}) = {_VALUE}\)\)")
+_ANY = re.compile(rf"CHECK \(\(({_IDENTIFIER}) = ANY \(ARRAY\[(.*)\]\)\)\)", re.DOTALL)
+_ITEM = re.compile(rf"{_VALUE}(?:, |\Z)")
+
+
+def _allowed(rule: Constraint) -> tuple[str, str, set[str]] | None:
+    """The field, the values' type and the values of a check that only lists what a field may be."""
+    if rule.kind != "c":
+        return None
+    if one := _ONE.fullmatch(rule.definition):
+        return one[1], one[3], {one[2]}
+    listed = _ANY.fullmatch(rule.definition)
+    if listed is None:
+        return None
+    values: set[str] = set()
+    types: set[str] = set()
+    at = 0
+    while at < len(listed[2]):
+        item = _ITEM.match(listed[2], at)
+        if item is None:
+            return None
+        values.add(item[1])
+        types.add(item[2])
+        at = item.end()
+    return (listed[1], types.pop(), values) if len(types) == 1 else None
+
+
+def _widens(prior: Constraint, target: Constraint) -> bool:
+    before, after = _allowed(prior), _allowed(target)
+    return (
+        before is not None
+        and after is not None
+        and before[:2] == after[:2]
+        and before[2] < after[2]
+    )
+
+
+def _constraint_changes(
+    table: str, old: Table, new: Table, added: Iterable[str]
+) -> tuple[list[sql.Composed], set[str]]:
+    statements: list[sql.Composed] = []
+    targets: set[str] = set()
+    fields = set(added)
+    for name in sorted(old.constraints.keys() | new.constraints.keys()):
         prior, target = old.constraints.get(name), new.constraints.get(name)
-        if prior != target:
-            rule = prior or target
-            assert rule is not None
+        if prior == target:
+            continue
+        rule = prior or target
+        assert rule is not None
+        only_new = bool(rule.fields) and fields.issuperset(rule.fields)
+        if target is None or not (
+            _widens(prior, target)
+            if prior is not None
+            else target.kind in {"c", "f"} and only_new
+        ):
             _refuse(table, ", ".join(rule.fields), "key or constraint changed")
+        if prior is not None:
+            statements.append(
+                sql.SQL("ALTER TABLE {} DROP CONSTRAINT {}").format(
+                    _relation(table), sql.Identifier(name)
+                )
+            )
+        statements.append(
+            sql.SQL("ALTER TABLE {} ADD CONSTRAINT {} {}").format(
+                _relation(table),
+                sql.Identifier(name),
+                sql.SQL(cast(LiteralString, target.definition)),
+            )
+        )
+        if target.target is not None:
+            targets.add(target.target)
+    return statements, targets
 
 
 def _relation(table: str) -> sql.Identifier:
@@ -254,7 +207,7 @@ def _relation(table: str) -> sql.Identifier:
 
 
 def _grants(
-    table: str, grants: Sequence[tuple[str, str | None, bool]], field: str
+    table: str, grants: Sequence[tuple[str, str | None, bool]], field: str = ""
 ) -> list[sql.Composed]:
     statements: list[sql.Composed] = []
     for privilege, grantee, grantable in grants:
@@ -266,15 +219,18 @@ def _grants(
                 "SELECT",
                 "INSERT",
                 "UPDATE",
+                "DELETE",
                 "REFERENCES",
             }
         ):
             _refuse(table, field, "unsupported new grant")
         assert grantee is not None
         statements.append(
-            sql.SQL("GRANT {} ({}) ON {} TO {}").format(
+            sql.SQL("GRANT {}{} ON {} TO {}").format(
                 sql.SQL(cast(LiteralString, privilege)),
-                sql.Identifier(field),
+                sql.SQL(" ({})").format(sql.Identifier(field))
+                if field
+                else sql.SQL(""),
                 _relation(table),
                 sql.Identifier(grantee),
             )
@@ -282,30 +238,55 @@ def _grants(
     return statements
 
 
-def _plan(
-    old: dict[str, Table], new: dict[str, Table]
-) -> tuple[list[sql.Composed], dict[str, list[str]]]:
-    statements: list[sql.Composed] = []
+@dataclass
+class Plan:
+    statements: list[sql.Composed]
+    additions: dict[str, list[str]]
+    created: list[str]
+    touched: set[str]
+    """The existing tables that are altered, or that a new link points at."""
+
+
+def _plan(old: dict[str, Table], new: dict[str, Table], ddl: Sequence[str]) -> Plan:
+    columns: list[sql.Composed] = []
+    constraints: list[sql.Composed] = []
     additions: dict[str, list[str]] = {}
+    touched: set[str] = set()
     for table, previous in old.items():
         if table not in new:
             _refuse(table, "", "table was removed or renamed")
         fields = _new_fields(table, previous, new[table])
-        _check_constraints(table, previous, new[table])
+        changes, targets = _constraint_changes(table, previous, new[table], fields)
+        constraints.extend(changes)
+        touched |= targets
+        if fields or changes:
+            touched.add(table)
         if fields:
             additions[table] = list(fields)
         for field, column in fields.items():
-            statements.append(
+            columns.append(
                 sql.SQL("ALTER TABLE {} ADD COLUMN {} {}").format(
                     _relation(table),
                     sql.Identifier(field),
                     column.definition(),
                 )
             )
-            statements.extend(_grants(table, column.grants, field))
-    for table in sorted(new.keys() - old.keys()):
-        _refuse(table, "", "new tables are not supported by readmission")
-    return statements, additions
+            columns.extend(_grants(table, column.grants, field))
+    created = [table for table in new if table not in old]
+    # In the plan's order over all new tables, which may link to each other.
+    tables = [
+        sql.Composed([sql.SQL(cast(LiteralString, statement))])
+        for statement in ddl
+        if _table_of(statement) in created
+    ]
+    for table in created:
+        tables.extend(_grants(table, new[table].grants))
+        touched |= {
+            rule.target for rule in new[table].constraints.values() if rule.target
+        }
+    return Plan(
+        [*columns, *tables, *constraints], additions, created, touched & old.keys()
+    )
 
 
 def _rows(db: psycopg.Connection[Any], table: str, fields: list[str]) -> list[Any]:
@@ -321,41 +302,65 @@ def _rows(db: psycopg.Connection[Any], table: str, fields: list[str]) -> list[An
     return rows
 
 
-def _apply(
-    db: psycopg.Connection[Any],
-    statements: list[sql.Composed],
-    additions: dict[str, list[str]],
-) -> None:
-    owners = {}
-    grant_usage = db.execute(
-        "SELECT has_schema_privilege('batten_guard_owner', 'app_data', 'USAGE')"
-    ).fetchone() == (False,)
-    if grant_usage:
-        db.execute("GRANT USAGE ON SCHEMA app_data TO batten_guard_owner")
-    for table in additions:
+def _apply(db: psycopg.Connection[Any], plan: Plan) -> None:
+    owners: dict[str, str] = {}
+    lent: list[LiteralString] = []
+    privileges: tuple[LiteralString, ...] = (
+        ("USAGE", "CREATE") if plan.created else ("USAGE",)
+    )
+    for privilege in privileges:
+        if db.execute(
+            "SELECT has_schema_privilege('batten_guard_owner', 'app_data', %s)",
+            (privilege,),
+        ).fetchone() == (False,):
+            lent.append(privilege)
+            db.execute(
+                sql.SQL("GRANT {} ON SCHEMA app_data TO batten_guard_owner").format(
+                    sql.SQL(privilege)
+                )
+            )
+    for table in sorted(plan.touched):
         row = db.execute(
             "SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = %s::regclass",
             (_relation(table).as_string(db),),
         ).fetchone()
         assert row is not None
         owners[table] = row[0]
-        db.execute(
-            sql.SQL("ALTER TABLE {} OWNER TO batten_guard_owner").format(
-                _relation(table)
-            )
-        )
+        _own(db, table, "batten_guard_owner")
+    if plan.created:
+        # As on --init: PostgreSQL checks links as the tables' owner, who must reach the schema.
+        row = db.execute(
+            "SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname = 'app_data'"
+        ).fetchone()
+        assert row is not None
+        owners.update(dict.fromkeys(plan.created, row[0]))
     db.execute("SET LOCAL ROLE batten_guard_owner")
-    for statement in statements:
-        db.execute(statement)
+    for statement in plan.statements:
+        try:
+            db.execute(statement, prepare=True)
+        except psycopg.errors.IntegrityError as error:
+            _refuse(
+                error.diag.table_name or "app_data",
+                "",
+                "existing rows do not pass a new rule",
+            )
     db.execute("RESET ROLE")
     for table, owner in owners.items():
+        _own(db, table, owner)
+    for privilege in lent:
         db.execute(
-            sql.SQL("ALTER TABLE {} OWNER TO {}").format(
-                _relation(table), sql.Identifier(owner)
+            sql.SQL("REVOKE {} ON SCHEMA app_data FROM batten_guard_owner").format(
+                sql.SQL(privilege)
             )
         )
-    if grant_usage:
-        db.execute("REVOKE USAGE ON SCHEMA app_data FROM batten_guard_owner")
+
+
+def _own(db: psycopg.Connection[Any], table: str, owner: str) -> None:
+    db.execute(
+        sql.SQL("ALTER TABLE {} OWNER TO {}").format(
+            _relation(table), sql.Identifier(owner)
+        )
+    )
 
 
 def apply_additions(
@@ -366,20 +371,20 @@ def apply_additions(
 ) -> None:
     new, acl = _candidate(ddl, grant)
     db.execute("SET LOCAL search_path = pg_catalog")
-    old = _catalog(db)
-    if _schema_permissions(db) != acl:
+    old = catalog(db)
+    if schema_permissions(db) != acl:
         raise ValueError("cannot readmit app_data: schema access rules changed")
-    statements, additions = _plan(old, new)
-    show([statement.as_string(db) for statement in statements])
-    if not statements:
+    plan = _plan(old, new, ddl)
+    show([statement.as_string(db) for statement in plan.statements])
+    if not plan.statements:
         return
     before = {table: _rows(db, table, []) for table in old}
     create_guard_roles(db, adopt=True)
-    _apply(db, statements, additions)
+    _apply(db, plan)
     for table, rows in before.items():
-        if rows != _rows(db, table, additions.get(table, [])):
+        if rows != _rows(db, table, plan.additions.get(table, [])):
             _refuse(table, "", "existing rows changed during re-admission")
-    actual = _catalog(db)
+    actual = catalog(db)
     for table in actual.keys() | new.keys():
         if actual.get(table) != new.get(table):
             _refuse(table, "", "storage rules differ after applying the additions")

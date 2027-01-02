@@ -18,7 +18,7 @@ from batten.tables.execution import TableExecution
 from batten.umf_postgres.local import PreparedLocalInstall, initialize
 
 from . import LocalApplication, LocalRuntime, LocalSettings
-from ._app_cli import run_bundled_app
+from ._app_cli import EngineFactory, run_bundled_app
 from ._arguments import ArgumentParser
 from ._bundle import Bundle, archive_files, load_bundle, parse_json, read_application
 from ._mcp import serve_mcp
@@ -131,7 +131,7 @@ def _refuse_worker_options(args: argparse.Namespace) -> None:
 
 def _refuse_mcp_options(args: argparse.Namespace, files: set[str]) -> None:
     other = (
-        "worker.mjs" in files
+        "prepared.json" in files
         or args.readmit
         or args.prepared is not None
         or args.operation
@@ -153,13 +153,15 @@ async def _run_open(
     return await _serve(runtime)
 
 
-async def _run(args: argparse.Namespace) -> int:
+async def _run(args: argparse.Namespace, engine: EngineFactory | None = None) -> int:
     files = archive_files(args.bundle)
-    prepared = "worker.mjs" in files or args.prepared is not None
+    prepared = "prepared.json" in files or args.prepared is not None
     _check_install_args(args, prepared=prepared)
     _refuse_mcp_options(args, set(files))
-    if "worker.mjs" in files or args.readmit:
-        return await run_bundled_app(args, files)
+    if "prepared.json" in files or args.readmit:
+        return await run_bundled_app(args, files, engine)
+    if engine is not None:
+        raise ValueError("a host with an app engine takes a prepared bundle")
     _refuse_worker_options(args)
     if args.prepared is not None:
         return await run_prepared(args)
@@ -246,7 +248,7 @@ async def _tables_install(args: argparse.Namespace) -> int:
     return 0
 
 
-def main() -> None:
+def main(engine: EngineFactory | None = None) -> None:
     parser = ArgumentParser(prog="batten")
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run")
@@ -321,7 +323,9 @@ def main() -> None:
     args = parser.parse_args()
     try:
         status = asyncio.run(
-            _tables_install(args) if args.command == "tables-install" else _run(args)
+            _tables_install(args)
+            if args.command == "tables-install"
+            else _run(args, engine)
         )
     except (OSError, ValueError, RecursionError) as error:
         parser.exit(1, f"batten: {error}\n")
