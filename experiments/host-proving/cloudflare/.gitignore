@@ -1,0 +1,4 @@
+node_modules/
+.state/
+results/
+worker/wrangler.deploy.jsonc

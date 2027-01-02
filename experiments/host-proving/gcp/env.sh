@@ -1,0 +1,25 @@
+: "${GCP_PROJECT:?set GCP_PROJECT to the project id that may hold throwaway resources}"
+GCP_REGION="${GCP_REGION:-us-central1}"
+NAME_PREFIX="${NAME_PREFIX:-bhp}"
+IAP_USER_EMAIL="${IAP_USER_EMAIL:-${OUTSIDE_EMAIL:-}}"
+LABEL="experiment=host-proving"
+
+P="$NAME_PREFIX"
+PU="${NAME_PREFIX//-/_}"
+NETWORK="${P}-net"
+SUBNET="${P}-subnet"
+PSA_RANGE="${P}-psa"
+AR_REPO="${P}-repo"
+SQL_INSTANCE="${SQL_INSTANCE:-${P}-pg}"
+SERVICE="${P}-host"
+JOB="${P}-provision"
+RUN_SA_NAME="${P}-run"
+RUN_SA="${RUN_SA_NAME}@${GCP_PROJECT}.iam.gserviceaccount.com"
+BUCKET="${P}-sql-${GCP_PROJECT}"
+RUNTIME_USER="batten_app_login"
+PROVISION_USER="${PU}_provision"
+IMAGE="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT}/${AR_REPO}/batten-host-proving:proof"
+SECRETS=("${P}-database-url" "${P}-provision-url" "${P}-host-material" "${P}-sql-ca" "${P}-runtime-password" "${P}-provision-password" "${P}-public-database-url")
+
+export CLOUDSDK_CORE_PROJECT="$GCP_PROJECT"
+export CLOUDSDK_CORE_DISABLE_PROMPTS=1
