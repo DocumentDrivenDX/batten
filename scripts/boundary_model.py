@@ -332,8 +332,8 @@ VENDORS = {
         "umf_codegen",
     },
     "hosting.invited": {"starlette"},
+    "hosting.signin": {"certifi", "cryptography"},
     "hosting.sources": {"starlette"},
-    "hosting.signin": {"cryptography"},
     "hosting.local": {
         "opentelemetry",
         "grpc",
