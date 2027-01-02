@@ -1319,6 +1319,7 @@
         "Hooks receive the context, but the approval desk defines none",
         "A person cannot connect their own account at another service: there is no sign-in flow and no store for their refresh token. SD-021 proposes host routes, tokens the host keeps and refreshes per person, and connections that send them; not built",
         "A connection that carries the signed-in person's own token works on the Databricks host only, with an exchange the operator supplies (`tests/network/test_person_egress.py`, `tests/local/test_databricks_person_egress.py`, fakes). No real identity provider or workspace has been called",
+        "A TypeScript hook cannot read a website a person names: SD-018 proposes `fetch` on the public-fetch connection in the hook table; not built",
         "The public-fetch connection (any public host on 443, one per application, approved, rate limited and audited per fetch) is tested with fakes only (`tests/network/test_public_fetch.py`, `tests/permissions/test_public_fetch_permissions.py`); it has not run on a workspace, its rate is counted per process, not across replicas, and only Python hooks can call `fetch`"
       ],
       "interface": {
