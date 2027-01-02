@@ -18,6 +18,8 @@ from batten.umf_postgres.hosted import connection_failure
 from psycopg import AsyncConnection, AsyncCursor, sql
 from psycopg.pq import TransactionStatus
 
+from .signin import MIGRATION as SIGN_IN
+
 CREATE = (
     "CREATE TABLE {schema}.identity_pins ("
     ' application text COLLATE "C" NOT NULL, subject text COLLATE "C" NOT NULL,'
@@ -109,6 +111,7 @@ COMPONENT = Component(
         Migration(
             3, (SEEN,), (Grant("people_seen", ("SELECT", "INSERT")),), additive=True
         ),
+        SIGN_IN,
     ),
 )
 FIRST: LiteralString = (

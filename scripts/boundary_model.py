@@ -28,7 +28,7 @@ ROOTS = {
     "tables.execution": ("contracts", "tables"),
     "d1": ("contracts",),
     "workers": ("contracts", "runtime"),
-    "postgres": ("contracts", "umf_postgres.hosted"),
+    "postgres": ("contracts", "umf_postgres.hosted", "hosting.signin"),
     "postgres.permissions": ("postgres", "permissions"),
     "postgres.notify": ("postgres", "notify"),
     "postgres.realtime": ("postgres", "realtime"),
@@ -93,6 +93,7 @@ ROOTS = {
         "postgres.messaging",
     ),
     "hosting.sources": ("contracts",),
+    "hosting.signin": ("secrets",),
     "hosting.invited": (
         "contracts",
         "capabilities",
@@ -332,6 +333,7 @@ VENDORS = {
     },
     "hosting.invited": {"starlette"},
     "hosting.sources": {"starlette"},
+    "hosting.signin": {"cryptography"},
     "hosting.local": {
         "opentelemetry",
         "grpc",

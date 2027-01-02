@@ -1056,6 +1056,10 @@
     "pinned",
     "release"
   ],
+  "batten.postgres.signin": [
+    "MIGRATION",
+    "PostgresSignInStore"
+  ],
   "batten.postgres.model": [
     "COMPONENT",
     "PostgresSpend"
@@ -1320,6 +1324,31 @@
   ],
   "batten.testing.workspace": [
     "main"
+  ],
+  "batten.hosting.signin": [
+    "MemorySignInData",
+    "MemorySignInStore",
+    "Attempt",
+    "CredentialError",
+    "EndReason",
+    "NewSession",
+    "Outcome",
+    "RenewalClaim",
+    "RenewalKeys",
+    "RenewalRecord",
+    "RenewalStatus",
+    "RenewalStore",
+    "Revocation",
+    "SealedCredential",
+    "Session",
+    "SignInStore",
+    "StoredSession",
+    "claim_record",
+    "complete_record",
+    "digest",
+    "handle_hash",
+    "new_record",
+    "revocation"
   ],
   "batten.hosting.sources": [
     "IdentitySource",

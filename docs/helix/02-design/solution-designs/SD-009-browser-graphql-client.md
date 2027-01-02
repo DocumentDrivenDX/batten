@@ -165,7 +165,7 @@ browser client on the [roadmap](../../../../ROADMAP.md) when a second app needs 
 
 One pull request each, in order; each corrects the documents it makes false. Sizes are estimates of
 tracked bytes added. Keep large generated files out of git: `scripts/check_tree_size.py` caps each
-tracked file at 250,000 bytes and all tracked data files together at 1,500,000 bytes.
+tracked file at 250,000 bytes and all tracked data files together at 1,550,000 bytes.
 
 | # | Job | Files | Tests that prove it | Size | Small model, one step |
 | --- | --- | --- | --- | --- | --- |
