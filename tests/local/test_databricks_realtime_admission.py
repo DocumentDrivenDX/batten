@@ -16,6 +16,7 @@ from batten.hosting.databricks import __main__ as standalone
 from batten.hosting.databricks import _serving, embedded
 from batten.hosting.databricks._capabilities import DatabricksBindings, with_realtime
 from batten.hosting.databricks._deployment import Deployment, load
+from batten.hosting.databricks._platforms import APPS_PLATFORM
 from batten.hosting.databricks._realtime import realtime_route
 from batten.hosting.databricks.identity import DatabricksIdentities
 from batten.realtime import Broker
@@ -86,6 +87,7 @@ def application(
         workspace=host.workspace,
         database=host.server.conninfo(LOGIN, host.database),
         origin=f"https://{HOST}",
+        platform=APPS_PLATFORM,
         audit=host.path / "audit",
         bindings=bindings,
         realtime_keepalive=KEEPALIVE,

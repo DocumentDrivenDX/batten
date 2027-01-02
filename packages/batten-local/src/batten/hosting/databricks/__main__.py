@@ -12,6 +12,7 @@ from pathlib import Path
 from batten.contracts import Observations
 from batten.hosting.local.artifacts import ArgumentParser, LocalObservations
 from batten.jobs.databricks import DatabricksJobs, JsonFactories
+from batten.lakebase import serve_as_service_principal
 from batten.umf_postgres.hosted import HostedConnection
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -329,6 +330,7 @@ def main() -> None:
         elif args.seed_fixtures:
             raise ValueError("fixture seeding requires explicit provisioning")
         else:
+            serve_as_service_principal()
             stores = admitted.stores
             budget = ConnectionBudget.from_environment(
                 agents=stores is not None and stores.agent_schema is not None

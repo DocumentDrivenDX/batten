@@ -46,7 +46,6 @@ from batten.permissions import (
 )
 from batten.permissions.sqlite import SqliteEventStore
 from batten.runtime import create_host
-from starlette.requests import Request
 from test_databricks_jobs_deployment import JOBS, SP, USER, Log, build, identities
 
 OPS = Approver("ops", frozenset({"operator"}))
@@ -136,11 +135,6 @@ class Provider:
 
     async def aclose(self) -> None:
         return None
-
-
-def request_for(token: str | None) -> Request:
-    headers = [(b"x-forwarded-access-token", token.encode())] if token else []
-    return Request({"type": "http", "headers": headers})
 
 
 async def approve(

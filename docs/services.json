@@ -1717,7 +1717,7 @@
       "imports": [
         "batten.lakebase"
       ],
-      "summary": "Lakebase endpoint approved by the pinned host document, and a cached database credential minted through the workspace SDK (batten.lakebase).",
+      "summary": "Lakebase endpoint approved by the pinned host document, and a cached database credential minted through the workspace SDK, one way of building that client and one reader for secrets given as a variable or a mounted file (batten.lakebase).",
       "contract": null,
       "design": "docs/helix/02-design/architecture.md",
       "guide": null,
